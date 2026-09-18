@@ -867,14 +867,30 @@ function renderKpis(u,rounds,tools,live){
 let PROVS=null;
 const REASON_LABEL={off:'思考：关',auto:'思考：自动',high:'思考：高'};
 function modelPickerHtml(){
-  const p=(PROVS&&(PROVS.providers||[]).find(x=>x.id===PROVS.current))||null;
+  // 清单来源与会话实际用哪条一致：会话钉的 provider 还在就用它（llm 侧同此：
+  // 取不到就退回当前渠道商），否则用当前渠道商。切渠道商之后这里要跟着换清单。
+  const list=(PROVS&&PROVS.providers)||[];
+  const pid=(META.provider&&list.some(x=>x.id===META.provider)?META.provider:'')
+    ||(PROVS&&PROVS.current)||'';
+  const p=list.find(x=>x.id===pid)||null;
   const models=(p&&p.models)||[];
   const cur=META.model||(models[0]||'');
   if(!models.length){
     return `<span class="chip" title="还没有渠道商模型——点左上 ⚙ 配置">模型：未配置</span>`;
   }
   const lvl=META.reasoning||'auto';
-  return `<select class="model-pick" id="pick-model" title="本会话的模型（下一轮生效，切会话即切）">`
+  // 会话记着的名字不在当前清单里（刚切过渠道商就是这种）→ 补一条占位：
+  // 下拉要显示**真正在用的那个名字**，而不是默默选中清单第一条。只在前面加一个
+  // 记号——`select` 有宽度上限，带后缀的长文案会被截成"（不在清单…"。
+  const stray=(META.model&&models.indexOf(META.model)<0);
+  const strayOpt=stray
+    ? `<option value="${esc(META.model)}" selected>⚠ ${esc(META.model)}</option>`
+    : '';
+  const title=stray
+    ? `本会话的模型「${META.model}」不在渠道商 ${p.name||p.id} 的清单里（下一轮生效，切会话即切）`
+    : `本会话的模型（下一轮生效，切会话即切）；清单来自渠道商 ${esc(p.name||p.id)}`;
+  return `<select class="model-pick" id="pick-model" title="${esc(title)}">`
+    + strayOpt
     + models.map(m=>`<option value="${esc(m)}"${m===cur?' selected':''}>${esc(m)}</option>`).join('')
     + `</select>`
     + `<select class="model-pick" id="pick-reason" title="本会话的思考强度（下一轮生效）">`
@@ -896,7 +912,8 @@ async function saveModelPick(patch){
   }catch(e){toast('保存失败：'+e.message)}
 }
 async function loadProvidersForPicker(){
-  try{ PROVS=await api('/api/providers'); }catch(e){ PROVS=null; }
+  // 取不到就留着上一份：顶栏清单不该因为一次失败的网络请求变成"未配置"
+  try{ PROVS=await api('/api/providers'); }catch(e){}
 }
 
 function renderHeader(){
@@ -4018,7 +4035,7 @@ function bindProviders(){
   const box=$('#cfg-prov');
   box.querySelectorAll('[data-save]').forEach(el=>el.addEventListener('click',()=>provSave(el.dataset.save)));
   box.querySelectorAll('[data-del]').forEach(el=>el.addEventListener('click',()=>provDelete(el.dataset.del)));
-  box.querySelectorAll('[data-use]').forEach(el=>el.addEventListener('click',()=>provPost({action:'current',id:el.dataset.use})));
+  box.querySelectorAll('[data-use]').forEach(el=>el.addEventListener('click',()=>provUse(el.dataset.use)));
   box.querySelectorAll('[data-fetch]').forEach(el=>el.addEventListener('click',()=>provFetch(el.dataset.fetch)));
   box.querySelectorAll('[data-test]').forEach(el=>el.addEventListener('click',()=>provTest(el.dataset.test)));
 }
@@ -4031,8 +4048,32 @@ async function provPost(payload){
     const r=await fetch('/api/providers',{method:'POST',
       headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).then(x=>x.json());
     if(r.providers)PROV=r;
+    await syncPickerProviders();
     return r;
   }catch(e){toast('渠道商保存失败：'+e.message);return null}
+}
+/* 「设为当前」：写 providers.json 的 current，然后**当场重画**渠道商卡片——
+   徽章/「设为当前」入口都是渲染出来的，不重画就要关掉面板再打开才看见
+   （2026-09-18 用户报"点了没反应"）。 */
+async function provUse(id){
+  const before=PROV&&PROV.current;
+  const r=await provPost({action:'current',id});
+  if(!r)return;
+  renderProviders();
+  let msg=before===id?`渠道商 ${id} 已经是当前`
+    :`已切到渠道商 ${PROV&&PROV.current||id}——聊天页模型清单已更新`;
+  // 会话记着的模型名多半不在新渠道商的清单里（换了端点，模型名不通用）——
+  // 提醒一句，别让人下一轮撞上"端点不认识这个模型"。
+  const cur=PROVS&&(PROVS.providers||[]).find(x=>x.id===(PROV&&PROV.current));
+  if(META&&META.model&&cur&&(cur.models||[]).indexOf(META.model)<0)
+    msg+=`；本会话的模型「${META.model}」不在它的清单里，请在顶栏选一个`;
+  toast(msg);
+}
+/* 渠道商一变（切当前 / 改模型 / 增删），聊天页顶栏那份模型清单跟着变——
+   它取的是当前渠道商的 models，不重画就要刷新整页才看见（2026-09-18 用户报）。 */
+async function syncPickerProviders(){
+  await loadProvidersForPicker();
+  if(META&&typeof renderHeader==='function')renderHeader();
 }
 async function provSave(id){
   const entry=provValues(id);

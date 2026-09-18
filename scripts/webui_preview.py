@@ -43,17 +43,25 @@ META = {
               "completion": 12000, "ttft_sum": 40.0, "ttft_work_sum": 30.0, "ttft_work_n": 10},
     "round_list": [], "registry": [{"id": "Main", "name": "主agent", "status": "active"}],
     "safety_mode": "approve", "approved_tags": [], "escalations": 0,
-    "model": "deepseek-reasoner", "reasoning": "high", "provider": "deepseek",
+    "model": "deepseek-reasoner", "reasoning": "high", "provider": "",
 }
 
 STUB = """<script>
 (function(){
   const DATA = %s;
-  window.fetch = function(url){
+  window.fetch = function(url, opts){
     const u = String(url);
     let body = {};
     if (u.indexOf('/api/settings') >= 0) body = DATA.settings;
-    else if (u.indexOf('/api/providers') >= 0) body = DATA.providers;
+    else if (u.indexOf('/api/providers') >= 0){
+      // 与真后端同款：POST 改清单（切当前 / 改一条），GET 回当前清单
+      if (opts && opts.method === 'POST' && opts.body){
+        let act = {};
+        try { act = JSON.parse(opts.body) || {}; } catch(e){ act = {}; }
+        if (act.action === 'current') DATA.providers.current = act.id;
+      }
+      body = DATA.providers;
+    }
     else if (/\\/api\\/sessions\\/[^/]+$/.test(u)) body = DATA.meta;
     else if (u.indexOf('/api/sessions') >= 0)
       body = {sessions: [], scanning: false, server_started: '2026-09-18 09:00'};
@@ -64,10 +72,21 @@ STUB = """<script>
 </script>
 """
 
+# 点「设为当前」（火山方舟）→ 面板徽章与聊天页顶栏模型清单应当场跟着换。
+_CLICK_USE = ("function(){ openConfig(); var t=setInterval(function(){"
+              " var el=document.querySelector('#cfg-prov .prov-card[data-prov=\"ark\"] [data-use]');"
+              " if(!el)return; clearInterval(t); el.click();"
+              " if(%(close)s) setTimeout(closeConfig, 120); }, 50); }")
+
 BOOT = {
     "chat": ("setTimeout(function(){ META = DATA.meta; PROVS = DATA.providers;"
              " CUR = DATA.meta.id; renderHeader(); }, 80);"),
     "config": "setTimeout(function(){ openConfig(); }, 80);",
+    # 渠道商区块：**真点一下**「设为当前」——面板开着（看徽章挪没挪）／关掉（看顶栏清单）
+    "prov-use": "setTimeout(" + (_CLICK_USE % {"close": "false"}) + ", 80);",
+    "prov-use-chat": ("setTimeout(function(){ META = DATA.meta; PROVS = DATA.providers;"
+                      " CUR = DATA.meta.id; renderHeader(); }, 60);"
+                      "setTimeout(" + (_CLICK_USE % {"close": "true"}) + ", 140);"),
 }
 
 

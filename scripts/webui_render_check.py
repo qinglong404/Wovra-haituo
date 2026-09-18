@@ -2618,6 +2618,85 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
   console.log('   BC 模型=' + (m ? m.value : '无') + ' 强度=' + (r ? r.value : '无'));
 }));
 
+console.log('场景 BD｜渠道商「设为当前」当场生效：面板徽章 + 聊天页顶栏模型清单（2026-09-18 用户报）');
+// 用户报两条：点「设为当前」没反应（要关掉设置面板重开才看见），顶栏模型清单
+// 要刷新整页才生效。两条都是"改了状态没重画"，所以这条场景**真点一下**按钮，
+// 再查两处界面：① 面板里 `.prov-card.on` 是否挪到新的一项；② 顶栏下拉的选项
+// 是否换成新渠道商的清单。
+__deferred.push(Promise.all(__deferred.slice()).then(async () => {
+  const prevFetch = global.fetch;
+  const aProv = {id:'a', name:'甲', base_url:'https://a.example/v1', api_key:'', masked:'******2345',
+                 set:true, models:['m-a1','m-a2'], reasoning_field:'auto', missing:[]};
+  const bProv = {id:'b', name:'乙', base_url:'https://b.example/v1', api_key:'', masked:'******9999',
+                 set:true, models:['m-b1'], reasoning_field:'thinking', missing:[]};
+  let snap = {current:'b', file:'/repo/providers.json', from_env:false,
+              levels:['off','auto','high'], providers:[aProv, bProv]};
+  let pending = null;              // POST 成功后服务端换成什么（GET 回的就是它）
+  global.fetch = (u, o) => {
+    if (!String(u).includes('/api/providers')) return Promise.reject(new Error('no net in check'));
+    if (o && o.method === 'POST' && pending) { snap = {...snap, ...pending}; pending = null; }
+    return Promise.resolve({ok:true, json:async()=>snap});
+  };
+  PROV = snap;
+  CFG = {env_file:'/repo/.env', pending_restart:[], groups:[{id:'model', title:'模型与密钥'}],
+         items:[{key:'Wovra_MODEL', label:'模型', group:'model', kind:'str', scope:'live',
+                 value:'x', masked:'', set:true, default:'x', hint:''}]};
+  META = {id:'s1', goal:'g', status:'in_progress', mode:'managed', workspace:'/tmp',
+          provider:'', updated_at:'', round_list:[], registry:[], usage:{},
+          model:'m-b1', reasoning:'auto'};
+  CUR = 's1';
+  PROVS = snap;                    // 顶栏清单：切换前来自 b
+  renderConfig();
+  renderHeader();
+
+  const box = DOM.body.querySelector('#cfg-prov');
+  const before = [...DOM.body.querySelectorAll('#chips #pick-model option')]
+    .map(o => String(o.textContent||''));
+  if (!box) problems.push('BD: 前置条件不对（没有 #cfg-prov）');
+  else if (before.join('/') !== 'm-b1') problems.push('BD: 前置条件不对（切换前顶栏=' + before.join('/') + '）');
+
+  const useBtn = box && box.querySelector('.prov-card[data-prov="a"] [data-use]');
+  if (!useBtn || !useBtn._h || !useBtn._h.click) problems.push('BD: "设为当前"没接上点击处理器');
+  else {
+    pending = {current:'a'};       // 服务端把 current 换成 a
+    await useBtn._h.click();       // 真点一下，走绑定那条路
+  }
+
+  // ① 设置面板当场翻新
+  const on = box && box.querySelector('.prov-card.on');
+  if (!on || on.dataset.prov !== 'a')
+    problems.push('BD: 点完「设为当前」面板没翻新（关掉重开才看见 = 用户报的"没反应"）');
+  const aCard = box && box.querySelector('.prov-card[data-prov="a"]');
+  if (aCard && !aCard.querySelector('.b-live')) problems.push('BD: 设成当前的那条没带「当前」徽章');
+  if (aCard && aCard.querySelector('[data-use]')) problems.push('BD: 已经是当前的那条还留着「设为当前」');
+  if (box && !box.querySelector('.prov-card[data-prov="b"] [data-use]'))
+    problems.push('BD: 原来的当前项没恢复出「设为当前」入口');
+  const toastEl = DOM.body.querySelector('#toast');
+  if (!toastEl || !/已切到渠道商 a/.test(String(toastEl.textContent||'')))
+    problems.push('BD: 点完没有回显（用户看不出点没点上）');
+
+  // ② 聊天页顶栏清单当场跟着换（不用刷新整页）
+  const after = [...DOM.body.querySelectorAll('#chips #pick-model option')]
+    .map(o => String(o.textContent||''));
+  for (const need of ['m-a1','m-a2'])
+    if (!after.includes(need)) problems.push('BD: 切完渠道商顶栏还是旧清单（缺 ' + need + '）');
+  if (after.includes('m-b1')) problems.push('BD: 切完渠道商顶栏还列着旧渠道商的模型');
+  const pick = DOM.body.querySelector('#chips #pick-model');
+  if (pick && String(pick.value) !== 'm-b1')
+    problems.push('BD: 会话记的模型不在新清单里时没补占位（下拉会假装选中第一条）');
+
+  // ③ 改当前渠道商的模型清单（保存这条）→ 顶栏同样当场跟着变
+  pending = {current:'a', providers:[{...aProv, models:['m-a1','m-a2','m-a3']}, bProv]};
+  await provPost({provider:{id:'a', name:'甲', models:['m-a1','m-a2','m-a3']}});
+  const grew = [...DOM.body.querySelectorAll('#chips #pick-model option')]
+    .map(o => String(o.textContent||''));
+  if (!grew.includes('m-a3'))
+    problems.push('BD: 改完当前渠道商的模型清单，顶栏没跟着刷新（还是要重开页面）');
+
+  console.log('   BD 当前=' + (on && on.dataset.prov) + ' 顶栏=' + after.join('/'));
+  global.fetch = prevFetch;
+}));
+
 Promise.all(__deferred).then(()=>{
   if (problems.length) {
     console.log('渲染核对：失败 ' + problems.length + ' 项');
@@ -2625,7 +2704,7 @@ Promise.all(__deferred).then(()=>{
     process.exitCode = 1;
     return;
   }
-  console.log('渲染核对：通过（56 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量全查）');
+  console.log('渲染核对：通过（57 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量全查）');
 });
 """
 
