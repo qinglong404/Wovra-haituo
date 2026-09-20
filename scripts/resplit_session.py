@@ -15,6 +15,15 @@
     uv run --no-sync python scripts/resplit_session.py <会话id>           # 副本上跑，只打印
     uv run --no-sync python scripts/resplit_session.py <会话id> --apply   # 落在会话上（先备份 task.json）
 
+**删掉一轮重测**（`--drop-round N`）：`/undo` 只撤"开放中"的轮（闭合轮一律 409
+`已闭合轮不可撤`），而"这一轮结果不对、我要重发一遍"是常态需求——本模式就是那个出口：
+
+    uv run --no-sync python scripts/resplit_session.py <会话id> --drop-round 5
+    uv run --no-sync python scripts/resplit_session.py <会话id> --drop-round 5 --apply
+
+删轮时一并做的收尾：把"以该轮为 fork 轮"的注册表盖章（`forked_at == N`）清零——
+否则那个盖章指向一条已经不存在的轮；历史（`history`）不动（它是流水，不是事实来源）。
+
 `--apply` 前会把 `task.json` 备份成 `task.json.bak-<时间戳>`（回滚＝把备份拷回去）。
 
 **活跃会话注意**：正在跑的 `wovra serve` 内存里握着旧数据，它下一次落盘会把
@@ -83,11 +92,55 @@ def _print_registry(task) -> None:
         print(f"      职责：{str(entry.get('description') or '')[:110]}")
 
 
+def _drop_round(task, seq: int, *, apply: bool) -> int:
+    """删掉第 `seq` 轮（含它的事件/段落/域树），并把指向它的盖章收尾。
+
+    与 `serve._undo_round` 同一套语义（弹轮 ＋ `_persist_rounds`），只是**不限于开放轮**
+    ——`/undo` 对闭合轮一律 409，而"这轮结果不对、重发一遍"是常态。
+    一并做的收尾：
+    * 注册表里 `forked_at == seq` 的条目清零（那个盖章指的是"在这一轮首次激活"，
+      轮没了它就指向虚空；重发后 `route_to` 会重新盖）；
+    * `history` 不动（流水账，不是事实来源；`/undo` 也不动它）。
+    """
+    rounds = task.rounds or []
+    seqs = [int(r.get("seq") or 0) for r in rounds]
+    if seq not in seqs:
+        print(f"第 {seq} 轮不存在。现有轮：{seqs}")
+        return 2
+    target = rounds[seqs.index(seq)]
+    print(f"将删：R{seq}（{len(target.get('events') or [])} 事件，"
+          f"end_state={target.get('end_state')!r}，"
+          f"note={'有' if (target.get('note') or target.get('note_segments')) else '无'}）")
+    if not apply:
+        print("（演练：要真删，加 --apply）")
+        return 0
+    rounds.pop(seqs.index(seq))
+    task.rounds = rounds
+    cleared = []
+    for entry in (task.registry or []):
+        if not isinstance(entry, dict):
+            continue
+        if int(entry.get("forked_at") or 0) == seq:
+            entry["forked_at"] = 0
+            cleared.append(str(entry.get("id")))
+    if cleared:
+        task.record("maintenance",
+                    f"删轮 R{seq}：清零以它为 fork 轮的盖章 {cleared}（重发后会重新盖）")
+    task.record("maintenance", f"删轮 R{seq}（{len(target.get('events') or [])} 事件）——"
+                               "重测用；/undo 只撤开放轮，闭合轮走本工具")
+    task.save()
+    print(f"已删 R{seq}。剩 {[int(r.get('seq') or 0) for r in rounds]} 轮"
+          + (f"；清零 fork 盖章：{cleared}" if cleared else ""))
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="重跑会话的分裂并替换结果")
     ap.add_argument("session_id")
     ap.add_argument("--apply", action="store_true",
                     help="落在会话上（默认只在副本上跑，原会话一个字节不碰）")
+    ap.add_argument("--drop-round", type=int, default=0, metavar="N",
+                    help="删掉第 N 轮并收尾（/undo 只撤开放轮，闭合轮用这个）")
     ap.add_argument("--keep-agents", action="store_true",
                     help="**保留现有注册表**，只清 split_state——验『增量演进』（名字即身份、"
                          "只增不重排）时用；默认是全量重置（清掉子 agent 再重跑）")
@@ -113,6 +166,9 @@ def main() -> int:
 
     task_module.TASKS_ROOT = root
     task = task_module.Task.load(args.session_id)
+
+    if args.drop_round:
+        return _drop_round(task, args.drop_round, apply=args.apply)
     rounds_n, dropped = _reset_split_state(task, args.keep_agents)
     print(f"清掉旧产物：{rounds_n} 轮标记、注册表子 agent {dropped or '（无）'}")
 
