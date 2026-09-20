@@ -2819,6 +2819,27 @@ resetLive();
   if (!/Runtime 自动归类/.test(html)) {
     problems.push('BF: 没说清只读/已删的文件挂在「xx（Runtime 自动归类）」节点上');
   }
+  // ⑥ 多个「Runtime 自动归类」桶合并成一块显示（2026-09-20 用户："不用分开显示三个"）
+  META = { id:'s1', round_list:[{seq:1, split:{
+    domains:[
+      {name:'甲', files:['src/a.py']},
+      {name:'docs（Runtime 自动归类）', runtime_auto:true, history_files:['docs/one.md']},
+      {name:'src（Runtime 自动归类）', runtime_auto:true, history_files:['src/x.py']},
+      {name:'tests（Runtime 自动归类）', runtime_auto:true, history_files:['tests/y.py']},
+    ],
+    live_files:['src/a.py'], unassigned:[], assessment:{},
+  }}], registry:[{id:'A', name:'甲', status:'active', files:['src/a.py'], history_files:[]}],
+    chat:[], public_files:[] };
+  renderProject(byId('content'));
+  html = byId('content').innerHTML;
+  const autoCount = (html.match(/（Runtime 自动归类）/g) || []).length;
+  // 合并后只剩节点名 1 处（public_files 为空 → 公共区说明文案不渲染）；不合并会是 3 处
+  if (autoCount !== 1) problems.push('BF: 多个 Runtime 自动归类桶没合并显示（出现 ' + autoCount + ' 处）');
+  if (!/只读\/已删文件（Runtime 自动归类）/.test(html))
+    problems.push('BF: 合并后的节点名不对');
+  for (const f of ['docs/one.md','src/x.py','tests/y.py'])
+    if (!html.includes(f)) problems.push('BF: 合并节点没带全各桶的历史文件（缺 ' + f + '）');
+  console.log('   BF 合并归类=' + autoCount + '处 历史文件齐全');
   console.log('   BF 有主不报=true 没人管要报=true 公共区不报=true 摘牌时机=写/改那刻'
     + ' 两个面=活性↔只读/已删');
 }

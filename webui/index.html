@@ -3611,7 +3611,22 @@ function ctxViz(){
   const lastSplit=splitRounds.length?splitRounds[splitRounds.length-1].split:null;
   let splitHtml='<div class="empty" style="padding:8px 0">本会话尚无分裂分析产物</div>';
   if(lastSplit){
-    const doms=(lastSplit.domains||[]).filter(d=>d&&d.name);
+    let doms=(lastSplit.domains||[]).filter(d=>d&&d.name);
+    // **多个「Runtime 自动归类」桶合并成一块显示**（2026-09-20 用户："最后一个是只读
+    // 或者不存在文件，其统一显示到一块就可以来，不用分开显示三个"）。它们都是同一类：
+    // 只读/已删的历史文件按顶层目录先挂着的机械桶，分开画三个节点只会让人以为有
+    // 三摊活。只合并显示层，不改数据。
+    const autoB=doms.filter(d=>d.runtime_auto);
+    if(autoB.length>1){
+      const merged={name:'只读/已删文件（Runtime 自动归类）',
+        description:'Runtime 自动归类：分裂产物没有认领这些文件，按顶层目录先挂这里当记录（不落主 agent）；下一批分裂可以把它拆细。',
+        runtime_auto:true, files:[], history_files:[]};
+      autoB.forEach(b=>{
+        (b.files||[]).forEach(f=>{if(!merged.files.includes(f))merged.files.push(f)});
+        (b.history_files||[]).forEach(f=>{if(!merged.history_files.includes(f))merged.history_files.push(f)});
+      });
+      doms=doms.filter(d=>!d.runtime_auto).concat([merged]);
+    }
     const un=(lastSplit.unassigned||[]), a=lastSplit.assessment||{};
     // 机械核对（与 Runtime 同口径）：**没进树的活性文件不再算缺陷**
     // （2026-09-18 用户："不是说不卡那么死了吗？如果有这样的就放到公共里面"）。
