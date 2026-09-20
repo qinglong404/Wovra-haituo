@@ -249,6 +249,36 @@ class _AssemblyMixin:
         if todo_lines:
             block = todo_lines + block
 
+        # **身份卡 ＋ 全局职责表 ＋ 执行者索引**（2026-09-18 修，V4 断线）。
+        # 这三样原先只由 `_assemble_view_messages`（按域视图那条路）注入，而 V4
+        # **取消了重组**、装配根本不走那条路——于是分裂落地后，主 agent 手里
+        # 既没有"你只做路由、不干活"的身份卡，也没有可查的职责表，**它只能自己干**
+        # （实测会话 20260918-165925-fe2e72：R5 分裂已生效、A/B 都在注册表里，
+        # 用户只回了「A」一个字母，主 agent 自己跑了 9 步去改 B 名下的
+        # `docs/worklog-20260911.md` 并提交，`route_to` 一次没调）。
+        # 三者与视图路径**同源**（同一个 `identity_card` / `responsibility_lines`
+        # / `executor_index_lines`），只是挂到这里；放**尾部信封**——它们是随文件
+        # 认领与归属落地而变的状态，动它们只作废信封，不连累历史与当前轮（同下面的
+        # 缓存布局注释）。
+        # **只在 V4 注入**：旧链路（`WOVRA_V4=0`）仍走视图装配，身份/职责表在那里
+        # 已经由 `_assemble_view_messages` 给过；这里再加会重复、且破坏"开关关掉 =
+        # 字节与旧版一致"的退路契约（test_active_view_off_uses_legacy_assembly）。
+        if v4_enabled() and self.task is not None:
+            identity = routing_module.identity_card(view_name, self.task.registry)
+            if identity:
+                block = list(identity) + block
+            resp = routing_module.responsibility_lines(self.task.registry)
+            if resp:
+                block = ([
+                    "[全局职责表]（跨 agent 唯一公共信息；路由与转交都以此为依据）"
+                ] + resp + block)
+                index = views_module.executor_index_lines(self.rounds)
+                if index:
+                    block = ([
+                        "[执行者索引]（事实态：谁实际碰过哪些文件 → 哪几轮；"
+                        "与上面的职责表对不上时，以这张为准）"
+                    ] + index + block)
+
         msgs.extend(view_msgs)
         # 当前轮与上一已整理轮之间的同一处补缝（检查点把 tool_call 留在
         # 上轮、结果落在本轮开头的形态）

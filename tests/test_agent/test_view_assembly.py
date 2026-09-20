@@ -158,6 +158,32 @@ def _agent(task: Task) -> Agent:
     return agent
 
 
+def test_v4_assembly_carries_identity_card_and_duty_table(monkeypatch):
+    """**V4 下身份卡与全局职责表必须进装配**（2026-09-18 修，实测断线）。
+
+    这三样原先只由 `_assemble_view_messages`（按域视图那条路）注入，而 V4 取消了
+    重组、装配不走那条路——于是分裂落地后主 agent 手里没有"你只做路由、不干活"
+    的身份卡，也没有可查的职责表，**它只能自己干**。
+
+    实测（会话 20260918-165925-fe2e72）：分裂在 R4 与 R5 之间落地，A/B 都已建，
+    用户 R5 只回了「A」一个字母，主 agent 自己跑了 9 步去改 **B 名下的**
+    `docs/worklog-20260911.md` 并提交，`route_to` 一次没调。
+    """
+    monkeypatch.setenv("WOVRA_V4", "1")
+    task = _task_with_domains([_mk_file_round(1, "写工具", ["src/wovra/tools/safety.py"])])
+    agent = _agent(task)
+    _make_open_round(agent, 2, "继续")
+
+    body = "\n".join(str(m.get("content") or "") for m in agent._assemble_messages())
+
+    assert "[当前身份]" in body, "V4 下身份卡没进装配——主 agent 不知道该只路由"
+    assert "只做路由" in body
+    assert "[全局职责表]" in body, "V4 下没有职责表可查，路由就无从下手"
+    assert "工具层" in body and "前端" in body     # 两个域都在表里
+    # 且**不去动视图路径**（V4 取消了重组）：两者不该同时出现
+    assert "[本视图历史]" not in body
+
+
 def test_active_view_off_uses_legacy_assembly(monkeypatch):
     """等价性：开关显式关掉（`WOVRA_ACTIVE_VIEW=0`）时不进视图分支——无职责表、
     无身份段，字节与视图分化上线前一致（退路可用）。
