@@ -2548,6 +2548,26 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
   global.fetch = prevFetch;
 }));
 
+console.log('场景 BZ｜模型页直进：PROV 未加载时自己拉取（2026-09-20 用户报"一直加载中"）');
+__deferred.push(Promise.all(__deferred.slice()).then(async () => {
+  PROV = null; TAB = 'models';
+  const snap = {current:'b', file:'/x/providers.json', from_env:false,
+    levels:['off','auto','high'],
+    providers:[{id:'b', name:'乙', models:['m-b1'], set:true, masked:'******9999',
+                reasoning_field:'auto', missing:[]}]};
+  const prevFetch = global.fetch;
+  global.fetch = () => Promise.resolve({ok:true, json:async()=>snap});
+  const box = DOM.body.querySelector('#content');
+  renderModels(box);
+  if (!/加载中/.test(String(box.innerHTML||''))) problems.push('BZ: PROV 空时没先显示"加载中"');
+  await loadProvidersForModels();            // 等拉取完成（renderModels 内部那次没 await）
+  global.fetch = prevFetch;
+  const page = box.querySelector('#models-page');
+  if (!page) problems.push('BZ: 拉取完成后模型页没重画（一直加载中）');
+  else if (!page.querySelector('.prov-card[data-prov="b"]')) problems.push('BZ: 重画后没有渠道商卡片');
+  console.log('   BZ 加载中→重画=' + !!page);
+}));
+
 console.log('场景 BB｜模型配置页：结构化模型行 + effort 映射 + 检测按钮（2026-09-20 独立成页）');
 __deferred.push(Promise.all(__deferred.slice()).then(async () => {
   const prevFetch = global.fetch;

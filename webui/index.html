@@ -4167,7 +4167,13 @@ function provCard(p){
 function renderModels(c){
   const box=c||$('#content');
   if(!box)return;
-  if(!PROV){box.innerHTML='<div class="empty">加载中…</div>';return}
+  if(!PROV){
+    box.innerHTML='<div class="empty">加载中…</div>';
+    // **独立成页后不再经过配置面板的 loadConfig**：这里自己拉（2026-09-20 用户报
+    // "模型页面一直加载中"——PROV 只在打开 ⚙ 时才被赋值，直接点「模型」tab 恒空）。
+    loadProvidersForModels();
+    return;
+  }
   const list=(PROV.providers||[]);
   // 窗口/最大输出的常见预设（datalist：可点选预设，也可直接输入任意值）
   const winPresets=[4096,8192,16384,32000,64000,128000,256000,1000000]
@@ -4197,6 +4203,15 @@ function renderModels(c){
   bindProviders();
 }
 function renderProviders(){ renderModels(); }   // 兼容旧调用点（历史路径/脚本）
+async function loadProvidersForModels(){
+  try{
+    const r=await api('/api/providers');
+    if(r&&r.providers){
+      PROV=r;
+      if(TAB==='models')renderModels();   // 拉到了且还在模型页才重画
+    }
+  }catch(e){/* 拉取失败保持"加载中…"，切走再切回会重试 */}
+}
 function provValues(id){
   const card=$(`#models-page .prov-card[data-prov="${id}"]`);
   const out={id};
