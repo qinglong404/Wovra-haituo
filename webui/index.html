@@ -507,6 +507,11 @@ details.hist .ev{padding:10px 14px 12px;font-size:12px;color:var(--tx2);line-hei
 .effort-row .cfg-mini{border:1px solid var(--line);padding:2px 7px;font-size:10.5px}
 .prov-models,.prov-effort{border-top:1px dashed var(--line);margin-top:9px;padding-top:7px}
 .prov-effort .effort-foot{margin-top:7px}
+/* 模型页顶部：当前渠道商切换器（2026-09-20） */
+.models-toolbar{display:flex;align-items:center;gap:8px;margin:2px 0 10px}
+.models-toolbar label{font-size:11.5px;color:var(--tx3);font-family:var(--mono)}
+.models-toolbar select{background:var(--bg1);border:1px solid var(--line2);border-radius:7px;color:var(--tx);padding:5px 10px;font-family:var(--mono);font-size:11.5px;outline:none;min-width:180px}
+.models-toolbar select:focus{border-color:var(--acc-dim)}
 </style>
 </head>
 <body>
@@ -926,7 +931,13 @@ function modelPickerHtml(){
   const title=stray
     ? `本会话的模型「${META.model}」不在渠道商 ${p.name||p.id} 的清单里（下一轮生效，切会话即切）`
     : `本会话的模型（下一轮生效，切会话即切）；清单来自渠道商 ${esc(p.name||p.id)}`;
-  return `<select class="model-pick" id="pick-model" title="${esc(title)}">`
+  // 渠道商下拉（2026-09-20 用户："最上面也可以选择切换渠道商，不止只能切换模型"）：
+  // 切当前渠道商 → 顶栏模型清单跟着换；会话记的模型不在新清单会补占位。
+  const provSel=`<select class="model-pick" id="pick-provider" title="当前渠道商（切换后模型清单跟着换，下一轮按它走）">`
+    + list.map(x=>`<option value="${esc(x.id)}"${x.id===pid?' selected':''}>${esc(x.name||x.id)}</option>`).join('')
+    + `</select>`;
+  return provSel
+    + `<select class="model-pick" id="pick-model" title="${esc(title)}">`
     + strayOpt
     + names.map(n=>`<option value="${esc(n)}"${n===cur?' selected':''}>${esc(n)}</option>`).join('')
     + `</select>`
@@ -935,11 +946,18 @@ function modelPickerHtml(){
     + `</select>`;
 }
 function bindModelPicker(){
-  const m=$('#pick-model'), r=$('#pick-reason');
+  const p=$('#pick-provider'), m=$('#pick-model'), r=$('#pick-reason');
+  if(p)p.addEventListener('change',()=>topSwitchProvider(p.value));
   // 选完就地重新量宽：换到更长的名字时宽度要跟着长（不重画整个顶栏）
   if(m)m.addEventListener('change',()=>{saveModelPick({model:m.value});fitModelPick()});
   if(r)r.addEventListener('change',()=>saveModelPick({reasoning:r.value}));
   fitModelPick();
+}
+/* 顶栏切渠道商：写 providers.json 的 current，顶栏模型清单当场换（不动内容区）。 */
+async function topSwitchProvider(id){
+  const r=await provPost({action:'current',id});
+  if(!r)return;
+  toast('已切到渠道商 '+(PROV&&PROV.current||id)+'——模型清单已更新');
 }
 /* 模型下拉的宽度按**当前选中的名字**量出来（2026-09-18 用户报"长模型名会被截断"）。
    `select` 的显示宽度由它自己算，`text-overflow` 对它无效——所以要么锁一个死上限
@@ -4082,13 +4100,15 @@ let PROV=null;
 function pmRow(m){
   const name=typeof m==='string'?m:((m&&m.name)||'');
   const win=(m&&m.context_window)||0, out=(m&&m.max_output)||0;
-  const vis=!!(m&&m.vision), rlv=String((m&&m.reasoning)||'');
+  const vis=!!(m&&m.vision);
+  // 默认思考等级：未设置（空）时默认 medium（2026-09-20 用户口径"默认思考强度改成 medium"）
+  const rlv=String((m&&m.reasoning)||'').trim()||'medium';
   const levels=(PROV&&PROV.levels)||['off','auto','minimal','low','medium','high','xhigh','max','ultra'];
   const opts=levels.map(k=>`<option value="${k}"${k===rlv?' selected':''}>${REASON_LABEL[k]||k}</option>`).join('');
   return `<div class="pm-row">
     <input data-mf="name" value="${esc(name)}" placeholder="模型名">
-    <input data-mf="context_window" value="${win||''}" placeholder="窗口(tok)">
-    <input data-mf="max_output" value="${out||''}" placeholder="最大输出(tok)">
+    <input data-mf="context_window" list="win-presets" value="${win||''}" placeholder="窗口(tok)">
+    <input data-mf="max_output" list="out-presets" value="${out||''}" placeholder="最大输出(tok)">
     <label class="pm-v"><input type="checkbox" data-mf="vision"${vis?' checked':''}> 视觉</label>
     <select data-mf="reasoning">${opts}</select>
     <span class="cfg-mini" data-mdel style="cursor:pointer" title="删掉这一行">✕</span>
@@ -4120,7 +4140,12 @@ function provCard(p){
     <div class="prov-grid">
       <div><label>名称</label><input data-p="${esc(p.id)}" data-pf="name" value="${esc(p.name||'')}"></div>
       <div><label>密钥（留空=不改）</label><input data-p="${esc(p.id)}" data-pf="api_key" value="" placeholder="${p.set?esc(p.masked):'（未设置）'}"></div>
-      <div><label>思考强度字段</label><input data-p="${esc(p.id)}" data-pf="reasoning_field" value="${esc(p.reasoning_field||'auto')}" placeholder="auto / thinking / reasoning_effort"></div>
+      <div><label>思考字段（auto=按端点猜）</label>
+        <select data-p="${esc(p.id)}" data-pf="reasoning_field" title="思考强度发到端点时用的字段名：auto 按端点域名猜，吃不准就钉死 thinking 或 reasoning_effort">
+          <option value="auto"${(p.reasoning_field||'auto')==='auto'?' selected':''}>auto（按端点猜）</option>
+          <option value="thinking"${p.reasoning_field==='thinking'?' selected':''}>thinking</option>
+          <option value="reasoning_effort"${p.reasoning_field==='reasoning_effort'?' selected':''}>reasoning_effort</option>
+        </select></div>
       <div class="wide"><label>端点 base_url</label><input data-p="${esc(p.id)}" data-pf="base_url" value="${esc(p.base_url||'')}" placeholder="https://api.example.com/v1"></div>
     </div>
     <div class="prov-models">
@@ -4144,12 +4169,25 @@ function renderModels(c){
   if(!box)return;
   if(!PROV){box.innerHTML='<div class="empty">加载中…</div>';return}
   const list=(PROV.providers||[]);
+  // 窗口/最大输出的常见预设（datalist：可点选预设，也可直接输入任意值）
+  const winPresets=[4096,8192,16384,32000,64000,128000,256000,1000000]
+    .map(n=>`<option value="${n}">${n}</option>`).join('');
+  const outPresets=[1024,2048,4096,8192,16384,32768,65536]
+    .map(n=>`<option value="${n}">${n}</option>`).join('');
   box.innerHTML=`<div id="models-page" style="padding:16px var(--pad-x) 40px">
+    <datalist id="win-presets">${winPresets}</datalist>
+    <datalist id="out-presets">${outPresets}</datalist>
     <div class="cfg-group" data-group="providers">
+      <div class="models-toolbar">
+        <label>当前渠道商</label>
+        <select id="models-current" onchange="provUse(this.value)" title="切换当前渠道商（模型清单/检测/顶栏都跟着它走）">
+          ${list.map(p=>`<option value="${esc(p.id)}"${p.id===PROV.current?' selected':''}>${esc(p.name||p.id)}</option>`).join('')||'<option value="">（空）</option>'}
+        </select>
+      </div>
       <h5>模型渠道商${PROV.from_env?'（尚未生成 providers.json，下面的清单来自 .env）':''}</h5>
       <div style="font-size:11.5px;color:var(--tx3);margin:-2px 0 10px;line-height:1.7">
         多份端点/密钥/模型，聊天页按会话选。密钥存在 <span class="mono">${esc(PROV.file)}</span>（不进版本库）。<br>
-        每个模型可配上下文窗口/最大输出/是否支持视觉/默认思考等级；<b>思考等级映射</b>默认按 OpenAI 口径
+        每个模型可配上下文窗口/最大输出/是否支持视觉/默认思考等级（窗口与最大输出可在下拉里选常见值，也能直接输入）；<b>思考等级映射</b>默认按 OpenAI 口径
         （minimal→low、low→low、medium→high、high→high、xhigh→high、max→max、ultra→max），
         渠道商可整表覆盖——"让模型渠道商自己判断"。</div>
       <div class="prov-list">${list.map(provCard).join('')||'<div class="empty" style="padding:14px 0">还没有渠道商——点下面「＋ 新增」</div>'}</div>
@@ -4190,37 +4228,37 @@ function provValues(id){
 }
 function bindProviders(){
   const box=$('#models-page');
-  if(!box)return;
-  box.querySelectorAll('[data-save]').forEach(el=>el.addEventListener('click',()=>provSave(el.dataset.save)));
-  box.querySelectorAll('[data-del]').forEach(el=>el.addEventListener('click',()=>provDelete(el.dataset.del)));
-  box.querySelectorAll('[data-use]').forEach(el=>el.addEventListener('click',()=>provUse(el.dataset.use)));
-  box.querySelectorAll('[data-fetch]').forEach(el=>el.addEventListener('click',()=>provFetch(el.dataset.fetch)));
-  box.querySelectorAll('[data-test]').forEach(el=>el.addEventListener('click',()=>provTest(el.dataset.test)));
-  // 模型行：添加/删除（绑定在每次渲染后跑，静态行与新建行都能挂上）
-  box.querySelectorAll('[data-addm]').forEach(el=>el.addEventListener('click',()=>{
-    const zone=box.querySelector(`.prov-card[data-prov="${el.dataset.addm}"] .prov-models`);
-    if(!zone)return;
-    const div=document.createElement('div'); div.innerHTML=pmRow({});
-    const row=div.querySelector('.pm-row');
-    if(row)zone.insertBefore(row, el);
-  }));
-  box.querySelectorAll('[data-mdel]').forEach(el=>el.addEventListener('click',()=>{
-    const row=el.closest('.pm-row');
-    if(row)row.remove();
-  }));
-  // effort 行：单项恢复默认 / 整表恢复默认
-  box.querySelectorAll('[data-edef]').forEach(el=>el.addEventListener('click',()=>{
-    const row=el.closest('.effort-row');
-    if(!row)return;
-    row.querySelector('[data-ev]').value=(PROV.default_effort_map||{})[row.dataset.ek]||'';
-  }));
-  box.querySelectorAll('[data-effort-reset]').forEach(el=>el.addEventListener('click',()=>{
-    const card=box.querySelector(`.prov-card[data-prov="${el.dataset.effortReset}"]`);
-    if(!card)return;
-    card.querySelectorAll('.effort-row').forEach(row=>{
-      row.querySelector('[data-ev]').value=(PROV.default_effort_map||{})[row.dataset.ek]||'';
-    });
-  }));
+  if(!box||box._delegated)return;
+  box._delegated=true;
+  // **事件委托**（2026-09-20 修）：原来逐元素 addEventListener——"＋ 添加模型"插进
+  // 的新行没绑上，点 ✕ 没反应要刷新才消失（用户报）。委托挂在容器上，动态插入的
+  // 行/未来元素一律覆盖；重画后容器是新的，自然重新绑。
+  box.addEventListener('click',(ev)=>{
+    const t=ev&&ev.target;
+    if(!t||typeof t.closest!=='function')return;
+    const use=t.closest('[data-use]');    if(use)return provUse(use.dataset.use);
+    const del=t.closest('[data-del]');    if(del)return provDelete(del.dataset.del);
+    const save=t.closest('[data-save]');  if(save)return provSave(save.dataset.save);
+    const fetch=t.closest('[data-fetch]');if(fetch)return provFetch(fetch.dataset.fetch);
+    const test=t.closest('[data-test]');  if(test)return provTest(test.dataset.test);
+    const addm=t.closest('[data-addm]');  if(addm)return provAddModel(addm.dataset.addm);
+    const mdel=t.closest('[data-mdel]');  if(mdel){const row=mdel.closest('.pm-row');if(row)row.remove();return}
+    const edef=t.closest('[data-edef]');  if(edef){const row=edef.closest('.effort-row');if(row)row.querySelector('[data-ev]').value=(PROV.default_effort_map||{})[row.dataset.ek]||'';return}
+    const reset=t.closest('[data-effort-reset]'); if(reset){
+      const card=box.querySelector(`.prov-card[data-prov="${reset.dataset.effortReset}"]`);
+      if(card)card.querySelectorAll('.effort-row').forEach(row=>{
+        row.querySelector('[data-ev]').value=(PROV.default_effort_map||{})[row.dataset.ek]||'';
+      });
+    }
+  });
+}
+function provAddModel(id){
+  const zone=$(`#models-page .prov-card[data-prov="${id}"] .prov-models`);
+  if(!zone)return;
+  const div=document.createElement('div'); div.innerHTML=pmRow({});
+  const row=div.querySelector('.pm-row');
+  const btn=zone.querySelector('[data-addm]');
+  if(row&&btn)zone.insertBefore(row, btn);
 }
 function provRes(id,text,cls){
   const el=$(`#models-page [data-res="${id}"]`);

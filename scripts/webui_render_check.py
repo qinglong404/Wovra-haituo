@@ -106,6 +106,15 @@ function parseInto(root, html){
         const cam=k.slice(5).replace(/-([a-z])/g,(_s,x)=>x.toUpperCase());
         el.dataset[cam]=v.slice(1,-1);
       }
+      // 无值布尔属性（`data-mdel` 这类，没有 `=`）：真 DOM 里 dataset.mdel=''，
+      // 桩不解析就查询匹配不到（2026-09-20 踩到——"✕ 删行"按钮就是无值属性）。
+      const boolm = /(?:^|\s)(data-[\w-]+)(?=\s|$)/g; let b;
+      while((b = boolm.exec(attrs))){
+        const k = b[1];
+        if(!(el._attrs||{}).hasOwnProperty(k))(el._attrs=el._attrs||{})[k]='';
+        const cam = k.slice(5).replace(/-([a-z])/g,(_s,x)=>x.toUpperCase());
+        if(el.dataset[cam]===undefined) el.dataset[cam]='';
+      }
       // `value="..."` 也要落到 `.value`（真 DOM 的语义）：输入框的初值全靠它，
       // 桩不解析就等于"所有输入框都空着"——脏值比对/预填断言会集体假红。
       const vm = /\bvalue="([^"]*)"/.exec(attrs);
@@ -192,7 +201,7 @@ function mkEl(tag){
     // 这类判定在仪器里恒为空 → 场景空跑（AM/AG 都被它骗过）。
     closest(sel){ let p=this; while(p){ if(matchOne(p,sel))return p; p=p.parentNode; } return null; },
     addEventListener(t,f){ (this._h=this._h||{})[t]=f; }, removeEventListener(){},
-    fire(t,ev){ const f=this._h&&this._h[t]; if(f) f(ev||{}); },
+    fire(t,ev){ const f=this._h&&this._h[t]; if(f) return f(ev||{}); },
     setAttribute(n,v){ (this._attrs=this._attrs||{})[n]=String(v) },
     getAttribute(n){ const a=this._attrs||{};
       return Object.prototype.hasOwnProperty.call(a,n)?a[n]:null },
@@ -2571,6 +2580,9 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
     ['data-mf="reasoning"', '模型行缺默认思考等级下拉'],
     ['data-ev', 'effort 映射行没画出来'],
     ['data-ek="ultra"', 'effort 表缺 ultra 行'],
+    ['win-presets', '窗口预设 datalist 没渲染'],
+    ['out-presets', '最大输出预设 datalist 没渲染'],
+    ['list="win-presets"', '模型行窗口输入没挂预设'],
   ]) if (!html.includes(need)) problems.push('BB: ' + why + '（缺 ' + need + '）');
   if (html.includes('sk-')) problems.push('BB: 页面里漏出了明文密钥');
   // 当前项要标出来，且"设为当前"只对非当前项出现
@@ -2595,6 +2607,10 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
     const emax = aCard.querySelector('.effort-row[data-ek="max"] [data-ev]');
     if (emax && String(emax.value) !== 'ultra')
       problems.push('BB: 渠道商的 effort 覆盖没显示（max 应显示 ultra）');
+    // 未设置思考等级的模型行默认 medium（2026-09-20 用户口径）
+    const firstRow = aCard.querySelector('.pm-row');
+    if (firstRow && String(firstRow.querySelector('[data-mf="reasoning"]').value) !== 'medium')
+      problems.push('BB: 未设置思考等级的模型行默认不是 medium');
   }
   // 密钥输入框留空（留空=不改）
   const keyBox = aCard.querySelector('input[data-pf="api_key"]');
@@ -2617,6 +2633,20 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
   if (!/拉到 3 个模型/.test(String(res.textContent||'')))
     problems.push('BB: 拉取结果没回显');
   console.log('   BB 拉取模型=' + String(res.textContent||'').slice(0, 40));
+
+  // 动态添加模型行 → 委托对**新建行**也生效：点 ✕ 当场删掉（2026-09-20 用户报
+  // "添加模型后点 ✕ 没反应，要刷新才消失"——逐元素绑定漏了动态行，委托修复）。
+  const cardA = prov.querySelector('.prov-card[data-prov="a"]');
+  const rowsBefore = cardA.querySelectorAll('.pm-row').length;
+  provAddModel('a');
+  const afterAdd = cardA.querySelectorAll('.pm-row').length;
+  if (afterAdd !== rowsBefore + 1) problems.push('BB: 添加模型行没插入');
+  const lastRow = [...cardA.querySelectorAll('.pm-row')].pop();
+  const mdelBtn = lastRow && lastRow.querySelector('[data-mdel]');
+  if (mdelBtn) prov.fire('click', {target: mdelBtn});
+  const afterDel = cardA.querySelectorAll('.pm-row').length;
+  if (afterDel !== rowsBefore) problems.push('BB: 动态添加的模型行点 ✕ 删不掉（afterDel=' + afterDel + '）');
+  console.log('   BB 动态行 加=' + (afterAdd - rowsBefore) + ' 删后=' + (rowsBefore - afterDel));
 }));
 
 console.log('场景 BC｜聊天页顶栏：模型下拉 + 思考强度下拉（会话级，下一轮生效）');
@@ -2629,6 +2659,9 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
   renderHeader();
   const chips = DOM.body.querySelector('#chips');
   const m = chips.querySelector('#pick-model'), r = chips.querySelector('#pick-reason');
+  const pp = chips.querySelector('#pick-provider');
+  if (!pp) problems.push('BC: 顶栏没有渠道商下拉');
+  else if (String(pp.value) !== 'b') problems.push('BC: 渠道商下拉没选中当前渠道商');
   if (!m) problems.push('BC: 顶栏没有模型下拉');
   else {
     if (String(m.value) !== 'm-b2') problems.push('BC: 模型下拉没选中会话记的模型');
@@ -2833,10 +2866,13 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
   else if (before.join('/') !== 'm-b1') problems.push('BD: 前置条件不对（切换前顶栏=' + before.join('/') + '）');
 
   const useBtn = box && box.querySelector('.prov-card[data-prov="a"] [data-use]');
-  if (!useBtn || !useBtn._h || !useBtn._h.click) problems.push('BD: "设为当前"没接上点击处理器');
+  if (!useBtn) problems.push('BD: "设为当前"按钮没画出来');
   else {
     pending = {current:'a'};       // 服务端把 current 换成 a
-    await useBtn._h.click();       // 真点一下，走绑定那条路
+    // 事件走容器委托（2026-09-20 起 bindProviders 用委托，不再逐元素绑）：
+    // 真发一次 click 事件、target 指向按钮，委托从 target 向上 closest 命中。
+    // 委托 handler 返回 async 调用的 promise，await 它等落盘/重画完成。
+    await box.fire('click', {target: useBtn});
   }
 
   // ① 设置面板当场翻新（renderModels 重建了 #models-page，重新取节点）
