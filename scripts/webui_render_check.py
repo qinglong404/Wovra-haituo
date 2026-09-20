@@ -2600,9 +2600,10 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
     ['data-mf="reasoning"', '模型行缺默认思考等级下拉'],
     ['data-ev', 'effort 映射行没画出来'],
     ['data-ek="ultra"', 'effort 表缺 ultra 行'],
-    ['win-presets', '窗口预设 datalist 没渲染'],
-    ['out-presets', '最大输出预设 datalist 没渲染'],
-    ['list="win-presets"', '模型行窗口输入没挂预设'],
+    ['>128K<', '窗口预设 select 缺 128K 选项'],
+    ['>1M<', '窗口预设 select 缺 1M 选项'],
+    ['>64K<', '最大输出预设 select 缺 64K 选项'],
+    ['自定义…', '预设 select 缺"自定义…"入口'],
   ]) if (!html.includes(need)) problems.push('BB: ' + why + '（缺 ' + need + '）');
   if (html.includes('sk-')) problems.push('BB: 页面里漏出了明文密钥');
   // 当前项要标出来，且"设为当前"只对非当前项出现

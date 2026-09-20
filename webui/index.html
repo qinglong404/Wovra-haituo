@@ -474,8 +474,8 @@ details.hist .ev{padding:10px 14px 12px;font-size:12px;color:var(--tx2);line-hei
 .prov-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
 @media (max-width:760px){.prov-grid{grid-template-columns:1fr}}
 .prov-grid label{display:block;font-size:10.5px;color:var(--tx3);font-family:var(--mono);margin-bottom:3px}
-.prov-grid input,.prov-grid textarea{width:100%;background:var(--bg1);border:1px solid var(--line2);border-radius:7px;color:var(--tx);padding:6px 9px;font-family:var(--mono);font-size:11.5px;outline:none}
-.prov-grid input:focus,.prov-grid textarea:focus{border-color:var(--acc-dim)}
+.prov-grid input,.prov-grid textarea,.prov-grid select{width:100%;background:var(--bg1);border:1px solid var(--line2);border-radius:7px;color:var(--tx);padding:6px 9px;font-family:var(--mono);font-size:11.5px;outline:none}
+.prov-grid input:focus,.prov-grid textarea:focus,.prov-grid select:focus{border-color:var(--acc-dim)}
 /* 占位（掩码/示例）要比真值暗：否则 `******c300` 看着就像"已经填了"，
    而它的含义恰恰是"留空=不改" */
 .prov-grid input::placeholder,.cfg-input::placeholder{color:var(--tx3);opacity:.75}
@@ -4097,6 +4097,48 @@ async function loadConfig(){
    密钥一律只显掩码、留空=不改（与 .env 里的密钥同一套口径）；
    增删改即时落盘 providers.json，不走"保存参数"那个按钮。 */
 let PROV=null;
+// 窗口/最大输出的常见预设（K/M 显示；选「自定义…」可输入任意值，支持 K/M 后缀）
+const WIN_PRESETS=[[4096,'4K'],[8192,'8K'],[16384,'16K'],[32000,'32K'],[64000,'64K'],
+                   [128000,'128K'],[256000,'256K'],[1000000,'1M']];
+const OUT_PRESETS=[[1024,'1K'],[2048,'2K'],[4096,'4K'],[8192,'8K'],[16384,'16K'],
+                   [32768,'32K'],[65536,'64K']];
+function kfmt(n){
+  n=Number(n)||0;
+  const f=(v,u)=>(v%1?v.toFixed(1).replace(/\.0$/,''):v)+u;
+  if(n>=1e6)return f(n/1e6,'M');
+  if(n>=1e3)return f(n/1e3,'K');
+  return String(n);
+}
+function parseK(raw){
+  const s=String(raw||'').trim().toUpperCase();
+  if(!s)return null;
+  const m=s.match(/^(\d+(?:\.\d+)?)\s*([KM]?)$/);
+  if(!m)return null;
+  let n=parseFloat(m[1]);
+  if(m[2]==='K')n*=1e3;
+  if(m[2]==='M')n*=1e6;
+  return Math.round(n);
+}
+function numSelect(value, presets, field){
+  const nv=Number(value)||0;
+  const fmt=presets.find(p=>p[0]===nv);
+  const opts=presets.map(([v,label])=>`<option value="${v}"${nv===v?' selected':''}>${label}</option>`).join('')
+    + (fmt?'':(nv?`<option value="${nv}" selected>自定义：${kfmt(nv)}</option>`:''))
+    + `<option value="__custom__">自定义…</option>`;
+  return `<select data-mf="${field}" onchange="numPick(this)">${opts}</select>`;
+}
+function numPick(sel){
+  if(sel.value!=='__custom__')return;
+  const raw=prompt('输入数值（tok），支持 K/M 后缀，如 128K、1M');
+  const parsed=parseK(raw);
+  if(parsed==null)return;
+  const presets=(sel.dataset.mf==='max_output')?OUT_PRESETS:WIN_PRESETS;
+  const fmt=presets.find(p=>p[0]===parsed);
+  if(fmt){sel.value=String(fmt[0]);return}
+  const custom=[...sel.options].find(o=>o.value==='__custom__');
+  if(custom){custom.value=String(parsed);custom.textContent='自定义：'+kfmt(parsed);}
+  sel.value=String(parsed);
+}
 function pmRow(m){
   const name=typeof m==='string'?m:((m&&m.name)||'');
   const win=(m&&m.context_window)||0, out=(m&&m.max_output)||0;
@@ -4107,8 +4149,8 @@ function pmRow(m){
   const opts=levels.map(k=>`<option value="${k}"${k===rlv?' selected':''}>${REASON_LABEL[k]||k}</option>`).join('');
   return `<div class="pm-row">
     <input data-mf="name" value="${esc(name)}" placeholder="模型名">
-    <input data-mf="context_window" list="win-presets" value="${win||''}" placeholder="窗口(tok)">
-    <input data-mf="max_output" list="out-presets" value="${out||''}" placeholder="最大输出(tok)">
+    ${numSelect(win, WIN_PRESETS, 'context_window')}
+    ${numSelect(out, OUT_PRESETS, 'max_output')}
     <label class="pm-v"><input type="checkbox" data-mf="vision"${vis?' checked':''}> 视觉</label>
     <select data-mf="reasoning">${opts}</select>
     <span class="cfg-mini" data-mdel style="cursor:pointer" title="删掉这一行">✕</span>
@@ -4154,7 +4196,7 @@ function provCard(p){
       <span class="chip" data-addm="${esc(p.id)}" style="cursor:pointer">＋ 添加模型</span>
     </div>
     <div class="prov-effort">
-      <div class="pm-head">思考等级 → effort 映射（默认 OpenAI 口径，渠道商可改——"让模型渠道商自己判断"）</div>
+      <div class="pm-head">思考等级 → effort 映射（默认 OpenAI 口径）</div>
       ${eRows}
       <div class="effort-foot"><span class="cfg-mini" data-effort-reset="${esc(p.id)}" style="cursor:pointer">↺ 恢复 OpenAI 默认</span></div>
     </div>
@@ -4175,14 +4217,7 @@ function renderModels(c){
     return;
   }
   const list=(PROV.providers||[]);
-  // 窗口/最大输出的常见预设（datalist：可点选预设，也可直接输入任意值）
-  const winPresets=[4096,8192,16384,32000,64000,128000,256000,1000000]
-    .map(n=>`<option value="${n}">${n}</option>`).join('');
-  const outPresets=[1024,2048,4096,8192,16384,32768,65536]
-    .map(n=>`<option value="${n}">${n}</option>`).join('');
   box.innerHTML=`<div id="models-page" style="padding:16px var(--pad-x) 40px">
-    <datalist id="win-presets">${winPresets}</datalist>
-    <datalist id="out-presets">${outPresets}</datalist>
     <div class="cfg-group" data-group="providers">
       <div class="models-toolbar">
         <label>当前渠道商</label>
@@ -4193,9 +4228,8 @@ function renderModels(c){
       <h5>模型渠道商${PROV.from_env?'（尚未生成 providers.json，下面的清单来自 .env）':''}</h5>
       <div style="font-size:11.5px;color:var(--tx3);margin:-2px 0 10px;line-height:1.7">
         多份端点/密钥/模型，聊天页按会话选。密钥存在 <span class="mono">${esc(PROV.file)}</span>（不进版本库）。<br>
-        每个模型可配上下文窗口/最大输出/是否支持视觉/默认思考等级（窗口与最大输出可在下拉里选常见值，也能直接输入）；<b>思考等级映射</b>默认按 OpenAI 口径
-        （minimal→low、low→low、medium→high、high→high、xhigh→high、max→max、ultra→max），
-        渠道商可整表覆盖——"让模型渠道商自己判断"。</div>
+        每个模型可配上下文窗口/最大输出/是否支持视觉/默认思考等级（窗口与最大输出可选常见值，也能选「自定义…」直接输入，支持 K/M 后缀）；<b>思考等级映射</b>默认按 OpenAI 口径
+        （minimal→low、low→low、medium→high、high→high、xhigh→high、max→max、ultra→max）。</div>
       <div class="prov-list">${list.map(provCard).join('')||'<div class="empty" style="padding:14px 0">还没有渠道商——点下面「＋ 新增」</div>'}</div>
       <div class="prov-foot"><span class="chip" style="cursor:pointer" onclick="provAdd()">＋ 新增</span></div>
     </div>
