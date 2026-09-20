@@ -2799,16 +2799,24 @@ resetLive();
     problems.push('BF: 有归属的文件（在主 agent 名下）被报成了"没有任何归属"');
   }
   if (!/有归属/.test(html)) problems.push('BF: 没给出"有归属、不需要处理"的说明');
-  // ② 真没人管（不在树、不在注册表、不在公共区）→ 必须报
+  // ② 无主活性文件（不在树、不在注册表、不在公共区）→ 并入"公共文件"显示
+  //    （2026-09-20 统一口径：无主 = 待认领，谁都能先动手；不再报 ⛔ 机制问题）
   META.registry = META.registry.filter(e => e.id !== 'Main');
   renderProject(byId('content'));
   html = byId('content').innerHTML;
-  if (!/没有任何归属/.test(html)) problems.push('BF: 真没人管的文件没报出来');
-  // ③ 放进公共区 → 又不算问题
+  if (!/公共文件/.test(html) || !/_cal_font/.test(html))
+    problems.push('BF: 无主活性文件没并入公共文件显示');
+  if (/>⛔/.test(html) || /没有任何归属/.test(html))
+    problems.push('BF: 还在用旧的"⛔ 没有任何归属"报警（无主=待认领，不该报）');
+  // ③ 已经列在 public_files 的 → 公共卡片里出现、且不报 ⛔（两处视角：公共卡片 ＋
+  //    树下方"有归属未进树"提示，原设计如此，不查精确去重）
   META.public_files = ['output/_cal_font.html'];
   renderProject(byId('content'));
   html = byId('content').innerHTML;
-  if (/没有任何归属/.test(html)) problems.push('BF: 已进公共区的文件仍被报成没人管');
+  if (!/公共文件/.test(html) || !/_cal_font/.test(html))
+    problems.push('BF: 已进 public_files 的文件没在公共卡片里');
+  if (/>⛔/.test(html) || /没有任何归属/.test(html))
+    problems.push('BF: 已进公共区的文件仍被报成⛔没人管');
   // ④ 公共区的**摘牌时机**写的是"第一次写/改那一刻"，不许写成"下一批分裂"——
   // 用户口径（2026-09-20）：认领与分裂无关，分裂只是能重新划范围。
   if (/下一批分裂/.test(html)) problems.push('BF: 公共区还在说"下一批分裂才摘牌"');

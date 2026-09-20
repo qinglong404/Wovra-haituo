@@ -358,28 +358,35 @@ def test_report_domain_does_become_an_agent(monkeypatch, tmp_path):
     assert [e["name"] for e in entries] == ["报告与留痕", "真活"]
 
 
-def test_ownerless_live_file_is_reported_loudly(monkeypatch, tmp_path):
-    """活性文件无人管 → 报错叫人（机制问题），不静默兜底。"""
+def test_ownerless_live_file_absorbed_to_public(monkeypatch, tmp_path):
+    """无主活性文件自动进公共区（2026-09-20 统一口径：无主 = 待认领，不是机制问题）。
+
+    旧行为（2026-09-17）把"活性文件无人管"报成 ⛔ 机制问题叫人——与 2026-09-18 起的
+    公共区机制重复（同样的事实，一处显示"谁都能先动手"、一处报"请报告"），正是用户说
+    的"新老机制混杂"。现在统一：无主活性文件并入 `Task.public_files`，谁都能先动手，
+    第一次写/改的 agent 得所有权。
+    """
     agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("src/wovra/attachments.py"))
     progress: list[str] = []
     agent.on_progress = progress.append
 
-    # 注册表里只有 Main（且 Main 名下没有文件）＋ 该文件没有任何域认领 → 就是无人管
+    # 注册表里只有 Main（且 Main 名下没有文件）＋ 该文件没有任何域认领 → 无主
     task.registry = [{"id": "Main", "name": "主agent", "files": []}]
-    orphans = agent._report_ownerless_live_files(task.registry)
+    task.public_files = []
+    fresh = agent._absorb_ownerless_live_files(task.registry)
 
-    assert orphans == ["src/wovra/attachments.py"]
-    assert any("有活性文件无人管" in p for p in progress)
-    assert any(h.get("kind") == "split_defect" and "无人管" in str(h.get("detail"))
-               for h in task.history)
+    assert fresh == ["src/wovra/attachments.py"]
+    assert "src/wovra/attachments.py" in (task.public_files or [])
+    assert not any(h.get("kind") == "split_defect" and "无人管" in str(h.get("detail"))
+                   for h in task.history)
 
 
 def test_owned_live_file_is_quiet(monkeypatch, tmp_path):
-    """有主就不报（正常态）。"""
+    """有主就不吸收（正常态）。"""
     agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("src/wovra/attachments.py"))
     task.registry = [{"id": "Main", "name": "主agent", "files": []},
                      {"id": "A", "name": "附件", "files": ["src/wovra/attachments.py"]}]
-    assert agent._report_ownerless_live_files(task.registry) == []
+    assert agent._absorb_ownerless_live_files(task.registry) == []
 
 
 def test_identity_tools_only_advertised_after_split(monkeypatch, tmp_path):
@@ -494,7 +501,7 @@ def test_incremental_landing_keeps_identity_and_only_adds(monkeypatch, tmp_path)
     assert by_name["前端"]["id"] == "C"
     assert by_name["工具层"]["id"] == "B"                    # 没提到的：原样保留（不退休）
     assert by_name["工具层"]["files"] == ["b/y.py"]
-    assert agent._report_ownerless_live_files(task.registry) == []
+    assert agent._absorb_ownerless_live_files(task.registry) == []
 
 
 def test_incremental_landing_settles_ownership(monkeypatch, tmp_path):

@@ -3641,9 +3641,13 @@ function ctxViz(){
     reg.forEach(e=>{ (e.files||[]).forEach(f=>owned.add(String(f)));
                      (e.file_domains||[]).forEach(f=>owned.add(String(f))); });
     const pub=new Set((META.public_files||[]).map(String));
+    // 无主活性文件（不在树/注册表/公共区）→ 已在项目页"公共文件"卡片显示（2026-09-20
+    // 口径：无主=待认领，不再报 ⛔）。这里只算它，用来把"有归属但没进树"的提示**滤掉**
+    // 无主部分（避免与公共卡片重复列出）。
     const missing=(lastSplit.live_files||[])
       .filter(f=>!inTree.has(f)&&!owned.has(f)&&!pub.has(f));
     const notInTree=(lastSplit.live_files||[]).filter(f=>!inTree.has(f));
+    const notInTreeOwned=notInTree.filter(f=>missing.indexOf(f)<0);
     // 结构树正文（2026-09-14 用户："上下文与整理可视化里面的内容别动"——复原）
     const regNames=new Set(reg.map(e=>e.name));
     const byParent=new Map(), names=new Set(doms.map(d=>d.name));
@@ -3685,8 +3689,7 @@ function ctxViz(){
         :`<span class="chip" style="cursor:pointer;margin-left:auto" title="分裂重组生效前的完整上下文（整理后全量装配）" onclick="openPendingView('__alt__')">重组前上下文</span>
       <span class="chip acc" style="cursor:pointer" title="重组后各 agent 各看到什么（主 agent / A / B）" onclick="openPendingView('Main')">重组后上下文</span>`}
       <span class="mono" style="color:var(--tx3);font-size:10px">${doms.length} 节点 · 活性文件 ${(lastSplit.live_files||[]).length} · 未归属块 ${un.length}</span></div>`
-      +(missing.length?`<div style="margin-top:6px;color:var(--red);font-size:11px">⛔ ${missing.length} 个活性文件**没有任何归属**（不在树里、不在注册表名下、也不在公共区）——这是机制问题，请报告：${esc(missing.slice(0,8).join('、'))}${missing.length>8?'…':''}</div>`:'')
-      +(notInTree.length&&!missing.length?`<div style="margin-top:6px;color:var(--tx3);font-size:11px">另有 ${notInTree.length} 个活性文件没进这棵树，但**有归属**（在注册表名下或在公共区）——正常，不需要处理：${esc(notInTree.slice(0,8).join('、'))}${notInTree.length>8?'…':''}</div>`:'')
+      +(notInTreeOwned.length?`<div style="margin-top:6px;color:var(--tx3);font-size:11px">另有 ${notInTreeOwned.length} 个活性文件没进这棵树，但**有归属**（在注册表名下或在公共区）——正常，不需要处理：${esc(notInTreeOwned.slice(0,8).join('、'))}${notInTreeOwned.length>8?'…':''}</div>`:'')
       +`<div style="margin-top:6px;max-height:420px;overflow:auto">${roots||'<div class="empty" style="padding:6px 0">（树为空）</div>'}</div>`
       +(a.reason?`<details class="hist" style="margin-top:6px"><summary style="font-size:11px">说明</summary>
         <div class="ev"><pre>${esc(a.reason)}</pre></div></details>`:'');
@@ -3721,7 +3724,26 @@ function renderProject(c){
       <div style="color:var(--tx3);margin-top:6px">这类冲突来自旧分裂（落点未做归属结算）——
       数据原样保留不改写；新分裂在 promote 前做落点预演，重叠即拒收。</div>
     </div></div>`:'';
-  const pub=(META.public_files||[]);
+  // **无主活性文件 = 公共 = 待认领**（2026-09-20 用户统一口径："无主文件，任何人可写，
+  // 第一个写/改的人自动成为其主"）——并入"公共文件"显示，不再单独报 ⛔ 机制问题
+  // （那是"不存在未认领文件"时代的旧口径，与公共区机制重复 = 新旧混杂）。
+  const _lastSplit=(()=>{const rr=(META.round_list||[]).filter(r=>r&&r.split);
+    return rr.length?rr[rr.length-1].split:null;})();
+  let missing=[];
+  if(_lastSplit){
+    const _doms=(_lastSplit.domains||[]).filter(d=>d&&d.name);
+    const _inTree=new Set();
+    _doms.forEach(d=>{ if(d.file)_inTree.add(d.file);
+      (d.files||[]).forEach(f=>_inTree.add(f));
+      (d.file_domains||[]).forEach(f=>_inTree.add(f)); });
+    const _owned=new Set();
+    reg.forEach(e=>{ (e.files||[]).forEach(f=>_owned.add(String(f)));
+                     (e.file_domains||[]).forEach(f=>_owned.add(String(f))); });
+    const _pub=new Set((META.public_files||[]).map(String));
+    missing=(_lastSplit.live_files||[])
+      .filter(f=>!_inTree.has(f)&&!_owned.has(f)&&!_pub.has(f));
+  }
+  const pub=[...new Set([...(META.public_files||[]).map(String), ...missing.map(String)])];
   const pubHtml=pub.length?`<div class="lcard" style="border-color:var(--gold);margin-bottom:10px">
     <h4 style="color:var(--gold)">公共文件 · ${pub.length} 个（<b>活性</b>文件没有归属：谁都能先动手，第一次写/改的 agent 得所有权）</h4>
     <div style="padding:8px 16px;font-size:12px;line-height:1.8;color:var(--tx2)">

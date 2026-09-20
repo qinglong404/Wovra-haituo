@@ -143,15 +143,24 @@ def test_main_agent_is_equal_to_sub_agents_after_split(tmp_path, monkeypatch):
     assert "已创建" in ok
 
 
-def test_existing_unclaimed_file_is_refused_loudly(tmp_path, monkeypatch):
-    """F4/P3：**不存在"未认领文件"**——真出现就是缺陷，拒绝并叫人，不静默吸收。"""
+def test_existing_unclaimed_file_is_public_writable(tmp_path, monkeypatch):
+    """F4/P6（2026-09-20 统一口径）：**无主已存在文件 = 公共 = 待认领**——
+    任何人可写，第一次写/改的 agent 自动成为其主；此后别人只读。
+
+    旧口径（"不存在未认领文件 → 拒绝并叫人"）已废：它与公共区机制重复，正是用户说的
+    "新老机制混杂"。
+    """
     task = _split_task(tmp_path, monkeypatch)
     agent = _agent(task, "工具层")
 
-    out = _call(agent, "write_file", {"path": "legacy.md", "content": "偷偷改掉"})
-    assert "权限拒绝" in out and "没有任何域认领" in out
-    assert "缺陷" in out and "用户" in out
-    assert (tmp_path / "legacy.md").read_text(encoding="utf-8") == "谁都不认领\n"
+    out = _call(agent, "write_file", {"path": "legacy.md", "content": "我来认领它"})
+    assert "已覆盖" in out or "已写" in out or "已创建" in out        # 无主文件放行
+    assert (tmp_path / "legacy.md").read_text(encoding="utf-8") == "我来认领它"
+    # 写成功后归动手者（首次写/改得所有权）
+    entry = agent._registry_entry_for("工具层")
+    assert "legacy.md" in registry_module.entry_files(entry)
+    assert any(e["kind"] == "ownership" and "legacy.md" in str(e.get("detail"))
+               for e in task.history)
 
 
 # ---- 禁写区：tasks/ 只读（2026-09-15 用户拍板："tasks 这个文件夹不允许修改，只可以读"）

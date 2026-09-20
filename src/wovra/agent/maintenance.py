@@ -1208,8 +1208,8 @@ class _MaintenanceMixin:
                         + "；".join(settle_lines[:6]) + ("…" if len(settle_lines) > 6 else "") + "）",
                     )
                 self._publish_landing_notes(added, updated)
-                # 落地后立刻查"有没有活性文件没人管"（用户口径：出现就是机制问题，报错叫人）
-                self._report_ownerless_live_files(self.task.registry)
+                # 落地后把无主活性文件并入公共区（2026-09-20 口径：无主 = 待认领，不是机制问题）
+                self._absorb_ownerless_live_files(self.task.registry)
                 pending["registry_landed"] = True
                 landed += 1
                 continue
@@ -1224,8 +1224,8 @@ class _MaintenanceMixin:
                 continue                      # 跨条目互斥 → 留到边界按拒收处理
             registry_module.land(self.task.registry, projected)
             pending["registry_landed"] = True
-            # 落地后立刻查"有没有活性文件没人管"（用户口径：出现就是机制问题，报错叫人）
-            self._report_ownerless_live_files(self.task.registry)
+            # 落地后把无主活性文件并入公共区（2026-09-20 口径：无主 = 待认领，不是机制问题）
+            self._absorb_ownerless_live_files(self.task.registry)
             if settle_lines:
                 self.task.record(
                     "maintenance",
@@ -2736,32 +2736,40 @@ class _MaintenanceMixin:
             )
         return lines
 
-    def _report_ownerless_live_files(self, registry: list) -> list[str]:
-        """**活性文件不许无人管**（2026-09-17 用户口径）：出现就是机制问题 → 报错叫人。
+    def _absorb_ownerless_live_files(self, registry: list) -> list[str]:
+        """**无主活性文件自动进公共区**（2026-09-20 用户统一口径）。
 
-        "无人管"用的是**权限层同一把尺子**（`registry.owner_of_file`）——即"有没有哪个
-        agent 有权改写它"。**公共区的文件不算无人管**（2026-09-18 用户口径）：它有人能
-        动（谁都能先动），只是还没定归谁——那是**待定**，不是**没人管**。
-        分裂前不算（那时主 agent 全权，P4）。
+        用户口径："无主文件，任何人可写，第一个写/改的人自动成为其主，后面 agent 就
+        不可操作了"——**无主 = 公共 = 待认领**，不是机制问题。旧行为（2026-09-17）
+        把"有活性文件无人管"报成 ⛔ 机制问题叫人，与 2026-09-18 起的公共区机制重复
+        （同样的事实，一处显示"谁都能先动手"、一处报"请报告"）——这正是用户说的
+        "新老机制混杂"。现在统一：无主活性文件**并入公共文件区**（谁都能先动手，
+        第一次写/改的 agent 得所有权），权限层 `owner_of_file` 判 None 即视为公共。
 
-        返回无人管的文件清单（空 = 干净）。
+        "无人管"用的是**权限层同一把尺子**（`registry.owner_of_file`）。分裂前不算
+        （那时主 agent 全权，P4）。返回本次并入公共区的文件（留痕用）。
         """
-        public = list(getattr(self.task, "public_files", None) or []) \
-            if self.task is not None else []
+        if self.task is None:
+            return []
+        public = list(getattr(self.task, "public_files", None) or [])
         orphans = [
             str(p) for p in self._live_files()
             if registry_module.owner_of_file(registry, str(p), public) is None
         ]
         if not orphans:
             return []
-        shown = "、".join(orphans[:8]) + ("…" if len(orphans) > 8 else "")
-        msg = (f"⛔ 有活性文件无人管（机制问题，请报告用户）：{shown}"
-               f"（共 {len(orphans)} 个）——分裂产物没把它们认给任何 agent")
-        if self.task is not None:
-            self.task.record("split_defect", msg)
-        if self.on_progress:
-            self.on_progress(msg)
-        return orphans
+        fresh = [p for p in orphans if p not in public]
+        if not fresh:
+            return []
+        self.task.public_files = public + fresh
+        shown = "、".join(fresh[:8]) + ("…" if len(fresh) > 8 else "")
+        self.task.record(
+            "maintenance",
+            f"无主活性文件自动进公共区（{len(fresh)} 个：{shown}）——谁都能先动手，"
+            "第一次写/改的 agent 得所有权（2026-09-20 口径：无主不是机制问题）",
+        )
+        self.task.save()
+        return fresh
 
     def _live_cooccurrence_lines(self, rounds: list[dict]) -> list[str]:
         """**同轮共现**的机械事实：哪些活性文件在同一轮里一起被动过。
