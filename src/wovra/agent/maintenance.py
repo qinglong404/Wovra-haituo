@@ -2102,8 +2102,10 @@ class _MaintenanceMixin:
         # 这里把**每个活性文件**按**最深路径前缀**机械分给节点——不再要求模型
         # 逐文件填编号（那是产物被截断、被拒收的头号来源：实测一次写满编号的
         # 产物截断只抢救出 22 个节点、另一次因两个历史文件落点被整批拒收）。
-        # 没有节点声明到它的文件 → 仍走 `_auto_claim`（同目录 → 最近前缀 →
-        # 机械桶），**绝不落主 agent**（2026-09-13 原口径不变）。
+        # 没有节点声明到它的**活性**文件 → 进**公共文件区**（谁都能先动，首次写/改
+        # 者得所有权）；**非活性**文件（只读/已删）走下面的 `_auto_claim` 挂到树上
+        # 当历史记录。两者不是一类东西，别混：见 `_bind_files_by_path`。
+        # **绝不落主 agent**（2026-09-13 原口径不变）。
         # **同名节点先归并**（2026-09-17 实测缺陷）：产物里同一个职责被写成两个同名顶层
         # 节点（各带一片路径）时，落地会造出**两个同名 agent**——而路由/页面/执行者索引
         # 全都按名字认人，同名即无法区分（"谁更深入了解哪一块"整张索引废掉一半）。
@@ -2535,6 +2537,9 @@ class _MaintenanceMixin:
 
         返回 `(added, updated, settle_lines)`。
         """
+        # 归属重建前的快照：产物没声明到的**已认领**文件，重建后要贴回原主
+        # （认领由"第一次写/改"决定，与分裂无关——见 `registry.reinstate_claims`）。
+        before = registry_module.ownership_snapshot(self.task.registry)
         entries = registry_module.build_entries(domains, "")
         by_name = {
             str(e.get("name")): e for e in (self.task.registry or [])
@@ -2615,6 +2620,14 @@ class _MaintenanceMixin:
             [e for e in self.task.registry
              if str(e.get("id")) in set(added) | set(updated)],
         )
+        # 已认领但**这批产物没盖到**的文件贴回原主（认领与分裂无关）
+        kept = registry_module.reinstate_claims(self.task.registry, before)
+        if kept:
+            self.task.record(
+                "maintenance",
+                f"认领保持：{len(kept)} 个已认领文件没被这批产物覆盖，仍归原主（"
+                + "；".join(kept[:6]) + ("…" if len(kept) > 6 else "") + "）",
+            )
         return added, updated, settle
 
     def _publish_landing_notes(self, added: list[str], updated: list[str]) -> None:
@@ -2923,10 +2936,11 @@ class _MaintenanceMixin:
           `file_domains`（目录前缀）同样当范围用；
         * 每个文件取**匹配最深**的范围（`src/wovra/tools/` 优先于 `src/`）；
           同深度时按节点声明顺序取前一个（确定性，不随机）；
-        * 命中不了的 → 进 **公共文件区**（`Task.public_files`）：所有 agent 全权，
-          谁**第一次写/改**它所有权就归谁（2026-09-18 用户口径）。不再是"覆盖不全
+        * 命中不了的：**已有主的**（首次写/改认领过的）仍归原主——认领与分裂无关
+          （2026-09-20 口径）；**没人认领的**进 **公共文件区**（`Task.public_files`）：
+          所有 agent 全权，谁**第一次写/改**它所有权就归谁。不再是"覆盖不全
           就整批不分裂"——错树比如不分裂更坏，但**漏认一两个文件**不是错树，
-          那只是"这一批没认全"，后面环节能修（下一批分裂仍可认给某个节点）；
+          那只是"这一批没认全"，后面环节能修；
         * 各节点的 `files` 由本函数**重建**（不再信模型手抄的清单）——因此
           "重叠/未覆盖"这两类缺陷在构造上不可能出现，`split_defects` 相应的
           拒收路径随之退场；
@@ -2997,15 +3011,25 @@ class _MaintenanceMixin:
                 note = self._guess_file_note(node["files"][0])
                 if note:
                     node["description"] = note
-        # **未命中范围的文件 → 公共文件区**（2026-09-18 用户口径："如果活性文件
-        # 没有归类，将其放到公共文件中，所有 agent 都有其所有操作权，但后面第一次
-        # 操作写/改的 agent 获得其所有权"）。旧行为是整批闭锁不分裂（"错误分裂不如
-        # 不分裂"）——那条口径的**目标**是防"残树长出错的 agent"，而漏认一两个文件
-        # 不是残树：树本身是好的，只是没盖全。现在只把它们记进公共区（谁都能先动，
-        # 首次写者得所有权），产物照常落地——每个环节都不卡死，后面环节能修。
-        notes.append(f"文件归属按路径机械绑定（{len(live)} 个活性文件 → "
-                     f"{sum(1 for n in nodes if n['files'])} 个节点"
-                     f"{f'，{len(unmatched)} 个进公共区' if unmatched else ''}）")
+        # **未命中范围的文件**分两种（2026-09-20 用户口径："第一次写/改的 agent
+        # 得所有权……有人认领就摘，跟分裂没关系"）：**已有主的**只是"这批没盖到"，
+        # 仍归原主（`reinstate_claims` 会把它贴回原主清单）；**没人认领的**才进
+        # 公共区（谁都能先动，首次写者得所有权）。旧行为是整批闭锁不分裂
+        # （"错误分裂不如不分裂"）——那条的目标是防"残树长出错的 agent"，而漏认
+        # 一两个文件不是残树：树本身是好的，只是没盖全。
+        owned = {
+            str(f) for e in (getattr(self.task, "registry", None) or [])
+            if isinstance(e, dict) for f in (e.get("files") or [])
+        }
+        to_public = [p for p in unmatched if p not in owned]
+        kept_by_owner = len(unmatched) - len(to_public)
+        notes.append(
+            f"文件归属按路径机械绑定（{len(live)} 个活性文件 → "
+            f"{sum(1 for n in nodes if n['files'])} 个节点"
+            + (f"，{len(unmatched)} 个没被范围命中（{kept_by_owner} 个已有主仍归原主，"
+               f"{len(to_public)} 个进公共区）" if unmatched else "")
+            + "）"
+        )
         return notes, unmatched
 
     @staticmethod
@@ -3089,8 +3113,9 @@ class _MaintenanceMixin:
         for top, files in sorted(groups.items()):
             name = f"{top}（Runtime 自动归类）"
             node = {"name": name, "description":
-                    "Runtime 自动归类：分裂产物没有认领这些文件，按顶层目录先挂这里"
-                    "（不落主 agent）；下一批分裂可以把它拆细。",
+                    "Runtime 自动归类：**只读/已删**的历史文件先挂这里当记录"
+                    "（本会话没写过它们，谁都不给写）；**活性文件**没人认领时进的是"
+                    "**公共文件区**（谁都能先动手），不在这里。",
                     # **不生成 agent**（2026-09-15）：它是机械桶、不是语义工作线——
                     # `registry.build_entries` 见到这个标记就跳过（实测：不作限制时
                     # 4 个这样的桶各占一个子 agent，把用户满意的"不过分分裂"破坏）。

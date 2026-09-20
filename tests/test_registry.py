@@ -233,6 +233,52 @@ def test_backfill_materializes_history_once():
     assert len(registry) == 2
 
 
+def test_backfill_does_not_revoke_a_claim_the_tree_leaves_out():
+    """**已认领的文件不因树里没声明它而丢**（2026-09-20 用户口径）。
+
+    用户原话："公共文件是后面第一次写/改的 agent 得所有权……有人认领来就摘，不管
+    是否下次分裂结果，其和分裂没有关系。"——实测（探针）原先不成立：加载期回填
+    拿树里的产物重建 `files`，运行时认领（`_claim_new_file` 写进注册表那份）
+    直接被盖掉，于是重启一次"写者的所有权"就没了、文件变回公共区。
+    """
+    rounds = [{"seq": 1, "domains": [
+        {"name": "甲", "description": "甲", "files": ["src/a.py"]},
+    ]}]
+    registry = [
+        {"id": registry_module.MAIN_AGENT_ID, "name": "主agent",
+         "description": "全局协调", "files": [], "history_files": []},
+        # 运行时认领：甲写了公共文件 output/x.txt（树里没有它）
+        {"id": "A", "name": "甲", "description": "甲",
+         "files": ["src/a.py", "output/x.txt"], "history_files": []},
+    ]
+
+    registry_module.backfill(registry, rounds)
+
+    a = next(e for e in registry if e["id"] == "A")
+    assert sorted(a["files"]) == ["output/x.txt", "src/a.py"], "认领被回填吃掉了"
+    assert registry_module.registry_defects(registry) == []
+
+
+def test_backfill_lets_the_tree_reassign_a_claimed_file():
+    """树**明确**把已认领的文件划给别的节点 → 归属照常易主（认领不是铁板一块）。"""
+    rounds = [{"seq": 1, "domains": [
+        {"name": "甲", "description": "甲", "files": ["src/a.py"]},
+        {"name": "乙", "description": "乙", "files": ["output/x.txt"]},
+    ]}]
+    registry = [
+        {"id": registry_module.MAIN_AGENT_ID, "name": "主agent",
+         "description": "全局协调", "files": [], "history_files": []},
+        {"id": "A", "name": "甲", "description": "甲",
+         "files": ["src/a.py", "output/x.txt"], "history_files": []},
+    ]
+
+    registry_module.backfill(registry, rounds)
+
+    assert next(e for e in registry if e["id"] == "A")["files"] == ["src/a.py"]
+    assert "output/x.txt" in next(e for e in registry if e["name"] == "乙")["files"]
+    assert registry_module.registry_defects(registry) == []
+
+
 def test_top_id_and_legacy_migration():
     """ID 体系 v1 → v2 的机械迁移（2026-09-12 用户拍板）。
 

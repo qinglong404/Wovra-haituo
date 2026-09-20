@@ -2731,7 +2731,18 @@ resetLive();
   renderProject(byId('content'));
   html = byId('content').innerHTML;
   if (/没有任何归属/.test(html)) problems.push('BF: 已进公共区的文件仍被报成没人管');
-  console.log('   BF 有主不报=true 没人管要报=true 公共区不报=true');
+  // ④ 公共区的**摘牌时机**写的是"第一次写/改那一刻"，不许写成"下一批分裂"——
+  // 用户口径（2026-09-20）：认领与分裂无关，分裂只是能重新划范围。
+  if (/下一批分裂/.test(html)) problems.push('BF: 公共区还在说"下一批分裂才摘牌"');
+  if (!/第一次写\/改/.test(html)) problems.push('BF: 公共区没写清"第一次写/改就归谁"');
+  // ⑤ 两个"没人认领"的面必须写得**互斥**（用户问"（Runtime 自动归类）和公共文件
+  // 不是一类吗，新旧机制又打架了？"）：公共区只收**活性**文件；只读/已删的挂树上。
+  if (!/活性/.test(html)) problems.push('BF: 公共区没说清只收"活性文件"');
+  if (!/Runtime 自动归类/.test(html)) {
+    problems.push('BF: 没说清只读/已删的文件挂在「xx（Runtime 自动归类）」节点上');
+  }
+  console.log('   BF 有主不报=true 没人管要报=true 公共区不报=true 摘牌时机=写/改那刻'
+    + ' 两个面=活性↔只读/已删');
 }
 
 console.log('场景 BG｜直播区工具卡不许被自己吞掉（用户报"只看到思考块，一堆连在一起"）');

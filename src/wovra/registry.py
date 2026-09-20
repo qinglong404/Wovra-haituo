@@ -620,6 +620,49 @@ def settle_ownership(registry: list[dict] | None, entries: list[dict]) -> list[s
     return moved
 
 
+def ownership_snapshot(registry: Iterable[dict] | None) -> dict[str, list[str]]:
+    """按条目 id 记下"此刻谁据着哪些文件"（`reinstate_claims` 的前置快照）。"""
+    out: dict[str, list[str]] = {}
+    for e in registry or []:
+        if isinstance(e, dict) and e.get("name"):
+            out[str(e.get("id") or "")] = entry_files(e)
+    return out
+
+
+def reinstate_claims(
+    registry: list[dict] | None, before: dict[str, list[str]] | None
+) -> list[str]:
+    """**既有认领不因重建而丢**：重建后没有条目据着的文件，贴回原主（原地改）。
+
+    用户口径（2026-09-20）："公共文件……后面第一次写/改的 agent 获得其所有权……
+    有人认领就摘，跟分裂没关系"——树管结构，认领管归属。一批产物**没声明**某个
+    已认领的文件（范围没盖到它）时，那是"这批没盖到"，不是"变回无主"。
+
+    只贴"重建后没有任何条目据着"的文件 → 构造上不可能造成 F2 重叠（一个文件
+    一个域）；已进任何条目历史清单（被删/被取代）的不贴——那是历史不是归属。
+    返回给人看的明细。
+    """
+    if not before:
+        return []
+    taken = {f for e in (registry or []) if isinstance(e, dict)
+             for f in entry_files(e) + entry_history(e)}
+    restored: list[str] = []
+    for e in registry or []:
+        if not isinstance(e, dict) or not e.get("name"):
+            continue
+        want = [f for f in before.get(str(e.get("id") or ""), []) if f not in taken]
+        if not want:
+            continue
+        files = e.setdefault("files", [])
+        for f in want:
+            if f in taken:
+                continue
+            files.append(f)
+            taken.add(f)
+            restored.append(f"{e.get('id')}（{e.get('name')}）保住 {f}")
+    return restored
+
+
 def registry_defects(registry: Iterable[dict] | None) -> list[str]:
     """**跨条目**归属互斥体检（F2 的全注册表版，2026-09-13）。
 
@@ -665,6 +708,9 @@ def project_merge(
     merged = [dict(e) for e in (registry or []) if isinstance(e, dict)]
     if not entries:
         return merged, [], [], []
+    # 归属重建前的快照：产物没声明到的**已认领**文件，重建后要贴回原主
+    # （见 `reinstate_claims`——认领由"第一次写/改"决定，与分裂无关）。
+    before = ownership_snapshot(merged)
     gone = str(retire_id or parent_id or "")
     retired: list[str] = []
     if gone and gone != MAIN_AGENT_ID:
@@ -699,6 +745,9 @@ def project_merge(
             updated.append(entry["id"])
     # 归属结算必须在"新条目都在场"之后：结算要拿产物的全集去减别人的清单
     settle = settle_ownership(merged, [by_id[e["id"]] for e in entries])
+    # 归属**重建**不许吃掉认领：产物没盖到的已认领文件贴回原主。
+    # 放在结算之后、`registry_defects` 之前——互斥门仍然看得见最终投影。
+    settle.extend(reinstate_claims(merged, before))
     return merged, added + retired, updated, settle
 
 

@@ -404,7 +404,7 @@ def report(task_id: str) -> None:
             )
             pub = [str(p) for p in (getattr(task, "public_files", None) or [])]
             if pub:
-                print(f"公共文件 {len(pub)} 个（结构树没认领：谁都能先动手，"
+                print(f"公共文件 {len(pub)} 个（**活性**文件没有归属：谁都能先动手，"
                       "第一次写/改的 agent 得所有权）："
                       + "、".join(pub[:12]) + ("…" if len(pub) > 12 else ""))
             uncovered = list(gap.get("uncovered") or [])

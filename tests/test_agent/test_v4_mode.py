@@ -5,6 +5,7 @@
 
 import json
 
+from wovra import registry as registry_module
 from wovra import task as task_module
 from wovra.agent import Agent
 from wovra.task import Task
@@ -507,6 +508,46 @@ def test_incremental_landing_settles_ownership(monkeypatch, tmp_path):
     main = next(e for e in task.registry if e["id"] == "Main")
     assert main["files"] == []                               # 主 agent 交出来了
     assert next(e for e in task.registry if e["name"] == "附件")["files"] == ["a/x.py"]
+
+
+def test_incremental_landing_keeps_claims_this_batch_did_not_cover(monkeypatch, tmp_path):
+    """**已认领的文件不因"这批产物没盖到它"而丢**（2026-09-20 用户口径）。
+
+    用户原话："公共文件是后面第一次写/改的 agent 得所有权……有人认领来就摘，不管
+    是否下次分裂结果，其和分裂没有关系。"——实测（探针）原先这条不成立：产物按
+    `path` 重建各节点 `files`，甲的 `output/x.txt` 没被任何范围命中就从甲的清单里
+    消失，再被记进公共区（谁都能改）。这里钉住"仍归原主"，同时确认**没人认领的**
+    照旧进公共区。
+    """
+    agent, task = _agent(monkeypatch, tmp_path,
+                         _rounds_with_file("output/x.txt") + _rounds_with_file("src/a.py", seq=2))
+    task.registry.append({"id": "A", "name": "甲",
+                          "files": ["output/x.txt"], "history_files": []})
+    domains = [{"name": "甲", "path": "src/", "files": ["src/a.py"], "history_files": []},
+               {"name": "乙", "path": "web/", "files": ["web/y.js"], "history_files": []}]
+
+    agent._land_domains_incremental(domains)
+
+    by_name = {e["name"]: e for e in task.registry}
+    assert sorted(by_name["甲"]["files"]) == ["output/x.txt", "src/a.py"], "认领不该被重建吃掉"
+    assert "output/x.txt" not in (task.public_files or []), "有主的文件不该进公共区"
+    assert any("认领保持" in str(h.get("detail")) for h in task.history)
+    assert registry_module.registry_defects(task.registry) == [], "贴回不许造成 F2 重叠"
+
+
+def test_incremental_landing_hands_over_claims_the_batch_does_cover(monkeypatch, tmp_path):
+    """产物**明确**把文件划给了别的节点 → 归属照常易主（认领不是铁板一块）。"""
+    agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("a/x.py"))
+    task.registry.append({"id": "A", "name": "甲",
+                          "files": ["a/x.py"], "history_files": []})
+
+    agent._land_domains_incremental([
+        {"name": "甲", "path": "b/", "files": ["b/z.py"], "history_files": []},
+        {"name": "乙", "path": "a/", "files": ["a/x.py"], "history_files": []}])
+
+    by_name = {e["name"]: e for e in task.registry}
+    assert by_name["甲"]["files"] == ["b/z.py"], "产物盖到了 → 甲交出来"
+    assert by_name["乙"]["files"] == ["a/x.py"]
 
 
 def test_incremental_landing_matches_by_file_overlap_when_renamed(monkeypatch, tmp_path):
