@@ -2154,8 +2154,13 @@ class _Handler(BaseHTTPRequestHandler):
                 task.model = str(body.get("model") or "")
             if "reasoning" in body:
                 level = str(body.get("reasoning") or "")
-                if level and level not in ("off", "auto", "high"):
-                    return self._json({"error": "reasoning 只能是 off/auto/high"}, 400)
+                # 思考等级九档（与 providers.REASONING_LEVELS 同一份口径，前端下拉也
+                # 用它）：off/auto + minimal/low/medium/high/xhigh/max/ultra。
+                from . import providers as providers_module
+                levels = providers_module.REASONING_LEVELS
+                if level and level not in levels:
+                    return self._json(
+                        {"error": f"reasoning 只能是 {'/'.join(levels)}"}, 400)
                 task.reasoning = level
             task.save()
             with self.cache._lock:

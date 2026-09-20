@@ -112,6 +112,9 @@ function parseInto(root, html){
       if(vm) el.value = vm[1];
       // `selected`（option 上）要记下来——SELECT 的 `.value` 由它决定（见 fixSelects）
       if(/\bselected\b/.test(attrs)) el._selected = true;
+      // `checked`（checkbox 上）：真实 DOM 里它决定 `.checked`，桩不解析就恒假
+      // （"视觉开关没预填"这类断言会集体假红，2026-09-20 踩到）。
+      if(/\bchecked\b/.test(attrs)) el.checked = true;
       const pm = /\bplaceholder="([^"]*)"/.exec(attrs);
       if(pm) el.placeholder = pm[1];
       return el;
@@ -2536,29 +2539,22 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
   global.fetch = prevFetch;
 }));
 
-console.log('场景 BB｜渠道商区块：多份端点/密钥只回掩码、设当前、检测按钮');
+console.log('场景 BB｜模型配置页：结构化模型行 + effort 映射 + 检测按钮（2026-09-20 独立成页）');
 __deferred.push(Promise.all(__deferred.slice()).then(async () => {
   const prevFetch = global.fetch;
   PROV = {current:'b', file:'/repo/providers.json', from_env:false,
-    levels:['off','auto','high'],
+    levels:['off','auto','minimal','low','medium','high','xhigh','max','ultra'],
+    default_effort_map:{minimal:'low',low:'low',medium:'high',high:'high',xhigh:'high',max:'max',ultra:'max'},
     providers:[
       {id:'a', name:'甲', base_url:'https://a.example/v1', api_key:'', masked:'******2345',
-       set:true, models:['m-a1','m-a2'], reasoning_field:'auto', missing:[]},
+       set:true, models:[{name:'m-a1'},{name:'m-a2',context_window:128000,max_output:8192,vision:true,reasoning:'high'}],
+       effort_map:{max:'ultra'}, reasoning_field:'auto', missing:[]},
       {id:'b', name:'乙', base_url:'https://b.example/v1', api_key:'', masked:'******9999',
-       set:true, models:['m-b1'], reasoning_field:'thinking', missing:[]},
+       set:true, models:[{name:'m-b1',reasoning:'medium'}], reasoning_field:'thinking', missing:[]},
     ]};
-  CFG = {env_file:'/repo/.env', pending_restart:[], groups:[{id:'model', title:'模型与密钥'}],
-         items:[{key:'Wovra_MODEL', label:'模型', group:'model', kind:'str', scope:'live',
-                 value:'x', masked:'', set:true, default:'x', hint:''}]};
-  // 按 URL 路由（loadConfig 会分别取 /api/settings 与 /api/providers）
-  const provSnap = PROV;
-  global.fetch = (u) => String(u).includes('/api/providers')
-    ? Promise.resolve({ok:true, json:async()=>provSnap})
-    : Promise.resolve({ok:true, json:async()=>CFG});
-  await loadConfig();
-  global.fetch = prevFetch;
+  renderProviders();   // 渲染到 #content 的独立「模型」页
 
-  const prov = DOM.body.querySelector('#cfg-prov');
+  const prov = DOM.body.querySelector('#models-page');
   const html = String(prov && prov.innerHTML || '');
   for (const [need, why] of [
     ['prov-card', '渠道商卡片没画出来'],
@@ -2568,6 +2564,13 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
     ['data-fetch="b"', '缺"拉取模型"按钮'],
     ['data-test="b"', '缺"测试"按钮'],
     ['data-save="b"', '缺"保存这条"'],
+    ['pm-row', '结构化模型行没画出来'],
+    ['data-mf="context_window"', '模型行缺上下文窗口输入'],
+    ['data-mf="max_output"', '模型行缺最大输出输入'],
+    ['data-mf="vision"', '模型行缺视觉开关'],
+    ['data-mf="reasoning"', '模型行缺默认思考等级下拉'],
+    ['data-ev', 'effort 映射行没画出来'],
+    ['data-ek="ultra"', 'effort 表缺 ultra 行'],
   ]) if (!html.includes(need)) problems.push('BB: ' + why + '（缺 ' + need + '）');
   if (html.includes('sk-')) problems.push('BB: 页面里漏出了明文密钥');
   // 当前项要标出来，且"设为当前"只对非当前项出现
@@ -2579,22 +2582,37 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
     if (aCard.classList.contains('on')) problems.push('BB: 非当前项被标成了当前');
     if (aCard.querySelector('.b-live')) problems.push('BB: 非当前项带了"当前"徽章');
     if (!aCard.querySelector('[data-use]')) problems.push('BB: 非当前项缺"设为当前"入口');
+    // 模型行预填结构化字段（窗口/视觉/思考等级在 m-a2 那一行），effort 差异项被渠道商的覆盖
+    const rows2 = aCard.querySelectorAll('.pm-row');
+    const withWin = [...rows2].find(r => String(r.querySelector('[data-mf="context_window"]').value) === '128000');
+    if (!withWin) problems.push('BB: 上下文窗口没预填');
+    else {
+      if (String(withWin.querySelector('[data-mf="vision"]').checked) !== 'true')
+        problems.push('BB: 视觉开关没预填');
+      if (String(withWin.querySelector('[data-mf="reasoning"]').value) !== 'high')
+        problems.push('BB: 默认思考等级没预填');
+    }
+    const emax = aCard.querySelector('.effort-row[data-ek="max"] [data-ev]');
+    if (emax && String(emax.value) !== 'ultra')
+      problems.push('BB: 渠道商的 effort 覆盖没显示（max 应显示 ultra）');
   }
   // 密钥输入框留空（留空=不改）
   const keyBox = aCard.querySelector('input[data-pf="api_key"]');
   if (String(keyBox.value) !== '') problems.push('BB: 渠道商密钥框预填了值');
   console.log('   BB 卡片=' + (prov.querySelectorAll('.prov-card').length)
+              + ' 模型行=' + (prov.querySelectorAll('.pm-row').length)
+              + ' effort行=' + (prov.querySelectorAll('.effort-row').length)
               + ' 当前=b 掩码占位=' + html.includes('******2345'));
 
-  // 「拉取模型」把返回清单填进多行框
+  // 「拉取模型」把返回清单**追加**成新模型行（保留手工填的属性行）
   const prevFetch2 = global.fetch;
   global.fetch = (u) => Promise.resolve({ok:true, json:async()=>({
     ok:true, models:['m-b1','m-b2','m-b3'], error:''})});
   await provFetch('b');
   global.fetch = prevFetch2;
-  const box = prov.querySelector('.prov-card[data-prov="b"] textarea[data-pf="models"]');
-  if (String(box.value).split('\n').length !== 3)
-    problems.push('BB: 拉取模型没填进模型清单');
+  const rows = prov.querySelectorAll('.prov-card[data-prov="b"] .pm-row');
+  if (rows.length !== 3)   // 原有 m-b1 + 新增 m-b2/m-b3
+    problems.push('BB: 拉取模型没追加成模型行（rows=' + rows.length + '）');
   const res = prov.querySelector('[data-res="b"]');
   if (!/拉到 3 个模型/.test(String(res.textContent||'')))
     problems.push('BB: 拉取结果没回显');
@@ -2605,7 +2623,8 @@ console.log('场景 BC｜聊天页顶栏：模型下拉 + 思考强度下拉（�
 __deferred.push(Promise.all(__deferred.slice()).then(async () => {
   META = {id:'s1', goal:'g', status:'in_progress', mode:'managed', workspace:'/tmp',
           updated_at:'', round_list:[], registry:[], usage:{}, model:'m-b2', reasoning:'high'};
-  PROVS = {current:'b', providers:[{id:'b', name:'乙', models:['m-b1','m-b2']}]};
+  PROVS = {current:'b', levels:['off','auto','minimal','low','medium','high','xhigh','max','ultra'],
+    providers:[{id:'b', name:'乙', models:[{name:'m-b1'},{name:'m-b2'}]}]};
   CUR = 's1';
   renderHeader();
   const chips = DOM.body.querySelector('#chips');
@@ -2620,18 +2639,23 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
     if (String(r.value) !== 'high') problems.push('BC: 强度下拉没选中会话记的值');
     const labels = [...r.children].map(o => String(o.textContent||''));
     if (!labels.some(t => /关/.test(t)) || !labels.some(t => /高/.test(t)))
-      problems.push('BC: 强度选项文案缺档（应有关/自动/高）');
+      problems.push('BC: 强度选项文案缺档（应有关/自动/…/高）');
+    // 思考等级九档（2026-09-20）：off/auto + minimal..ultra
+    if (r.children.length !== 9)
+      problems.push('BC: 强度下拉档数不对（应为 9，实为 ' + r.children.length + '）');
+    if (!labels.some(t => /极低/.test(t)) || !labels.some(t => /最高/.test(t)))
+      problems.push('BC: 强度选项缺 minimal/ultra 档');
   }
 
   // 没有渠道商模型时给的是提示而不是空下拉
-  PROVS = {current:'b', providers:[{id:'b', name:'乙', models:[]}]};
+  PROVS = {current:'b', levels:['off','auto','high'], providers:[{id:'b', name:'乙', models:[]}]};
   META.model = '';
   renderHeader();
   if (!/未配置/.test(String(DOM.body.querySelector('#chips').innerHTML||'')))
     problems.push('BC: 没模型时没给"未配置"提示');
 
   // 选中即写会话（POST /api/sessions/{id}/model）
-  PROVS = {current:'b', providers:[{id:'b', name:'乙', models:['m-b1','m-b2']}]};
+  PROVS = {current:'b', levels:['off','auto','high'], providers:[{id:'b', name:'乙', models:[{name:'m-b1'},{name:'m-b2'}]}]};
   META.model = 'm-b1'; META.reasoning = 'auto';
   renderHeader();
   let sent = null;
@@ -2648,7 +2672,7 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
     problems.push('BC: 切换模型没写会话');
   if (!/m-b2/.test(String(sent.opt.body||''))) problems.push('BC: 切换载荷里没有新模型');
   if (META.model !== 'm-b2') problems.push('BC: 切换后本地元数据没跟上');
-  console.log('   BC 模型=' + (m ? m.value : '无') + ' 强度=' + (r ? r.value : '无'));
+  console.log('   BC 模型=' + (m ? m.value : '无') + ' 强度档数=' + (r ? r.children.length : '无'));
 }));
 
 console.log('场景 BE｜模型下拉按名字量宽：长模型名不许被截断（2026-09-18 用户报）');
@@ -2799,13 +2823,13 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
           model:'m-b1', reasoning:'auto'};
   CUR = 's1';
   PROVS = snap;                    // 顶栏清单：切换前来自 b
-  renderConfig();
+  renderModels();
   renderHeader();
 
-  const box = DOM.body.querySelector('#cfg-prov');
+  const box = DOM.body.querySelector('#models-page');
   const before = [...DOM.body.querySelectorAll('#chips #pick-model option')]
     .map(o => String(o.textContent||''));
-  if (!box) problems.push('BD: 前置条件不对（没有 #cfg-prov）');
+  if (!box) problems.push('BD: 前置条件不对（没有 #models-page）');
   else if (before.join('/') !== 'm-b1') problems.push('BD: 前置条件不对（切换前顶栏=' + before.join('/') + '）');
 
   const useBtn = box && box.querySelector('.prov-card[data-prov="a"] [data-use]');
@@ -2815,14 +2839,15 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
     await useBtn._h.click();       // 真点一下，走绑定那条路
   }
 
-  // ① 设置面板当场翻新
-  const on = box && box.querySelector('.prov-card.on');
+  // ① 设置面板当场翻新（renderModels 重建了 #models-page，重新取节点）
+  const box2 = DOM.body.querySelector('#models-page');
+  const on = box2 && box2.querySelector('.prov-card.on');
   if (!on || on.dataset.prov !== 'a')
     problems.push('BD: 点完「设为当前」面板没翻新（关掉重开才看见 = 用户报的"没反应"）');
-  const aCard = box && box.querySelector('.prov-card[data-prov="a"]');
+  const aCard = box2 && box2.querySelector('.prov-card[data-prov="a"]');
   if (aCard && !aCard.querySelector('.b-live')) problems.push('BD: 设成当前的那条没带「当前」徽章');
   if (aCard && aCard.querySelector('[data-use]')) problems.push('BD: 已经是当前的那条还留着「设为当前」');
-  if (box && !box.querySelector('.prov-card[data-prov="b"] [data-use]'))
+  if (box2 && !box2.querySelector('.prov-card[data-prov="b"] [data-use]'))
     problems.push('BD: 原来的当前项没恢复出「设为当前」入口');
   const toastEl = DOM.body.querySelector('#toast');
   if (!toastEl || !/已切到渠道商 a/.test(String(toastEl.textContent||'')))

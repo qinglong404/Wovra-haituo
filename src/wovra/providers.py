@@ -19,8 +19,65 @@ import re
 from pathlib import Path
 from typing import Any
 
-# 思考强度的三档（与前端下拉一一对应）：关 / 自动 / 高
-REASONING_LEVELS = ("off", "auto", "high")
+# 思考等级（前端下拉）→ 实际发给端点的 effort。默认按 OpenAI 口径；
+# 渠道商可用 `effort_map` 整表覆盖（"让模型渠道商自己判断"）。
+OPENAI_EFFORT_MAP = {
+    "minimal": "low",
+    "low": "low",
+    "medium": "high",
+    "high": "high",
+    "xhigh": "high",
+    "max": "max",
+    "ultra": "max",
+}
+# 请求侧可选等级：关 / 自动 + 上面七档
+REASONING_LEVELS = ("off", "auto") + tuple(OPENAI_EFFORT_MAP)
+
+
+def _int_or(raw, default: int = 0) -> int:
+    """宽容取整数（前端回的是文本，"128000" 与 128000 都要收）。"""
+    text = str(raw if raw is not None else "").strip()
+    if not text:
+        return default
+    try:
+        return max(0, int(float(text)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _norm_model(raw) -> dict:
+    """一个模型 → 名字 + 窗口 + 最大输出 + 是否支持视觉 + 默认思考等级。
+
+    旧数据里 `models` 是纯名字清单，本函数也收字符串（补默认值）。
+    """
+    if isinstance(raw, str):
+        raw = {"name": raw}
+    if not isinstance(raw, dict):
+        return {}
+    name = str(raw.get("name") or raw.get("model") or raw.get("id") or "").strip()
+    if not name:
+        return {}
+    level = str(raw.get("reasoning") or "").strip().lower()
+    return {
+        "name": name,
+        "context_window": _int_or(raw.get("context_window")),
+        "max_output": _int_or(raw.get("max_output")),
+        "vision": bool(raw.get("vision")),
+        "reasoning": level if level in REASONING_LEVELS else "",
+    }
+
+
+def _norm_effort_map(raw) -> dict:
+    """渠道商的等级映射：只收合法等级，值留原文（发给端点的是它）。"""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in raw.items():
+        key = str(k or "").strip().lower()
+        val = str(v or "").strip()
+        if key in OPENAI_EFFORT_MAP and val:
+            out[key] = val
+    return out
 
 
 def providers_path() -> Path:
@@ -58,16 +115,57 @@ def _norm(raw: Any) -> dict:
         return {}
     models = raw.get("models")
     if isinstance(models, str):
-        models = [m.strip() for m in re.split(r"[,\s]+", models) if m.strip()]
+        models = [m.strip() for m in re.split(r"[,\n]+", models) if m.strip()]
+    if not isinstance(models, list):
+        models = []
+    items, seen = [], set()
+    for one in models:
+        item = _norm_model(one)
+        if item and item["name"] not in seen:
+            seen.add(item["name"])
+            items.append(item)
     return {
         "id": str(raw.get("id") or "").strip(),
         "name": str(raw.get("name") or "").strip(),
         "base_url": str(raw.get("base_url") or "").strip().rstrip("/"),
         "api_key": str(raw.get("api_key") or "").strip(),
-        "models": [str(m).strip() for m in (models or []) if str(m).strip()],
+        "models": items,
+        # 思考等级 → effort 的映射（空 = 用 OpenAI 默认表）
+        "effort_map": _norm_effort_map(raw.get("effort_map")),
         # 思考强度用哪家的字段发（auto = 按端点猜，见 llm.reasoning_body）
         "reasoning_field": str(raw.get("reasoning_field") or "auto").strip(),
     }
+
+
+def model_names(entry: dict | None) -> list[str]:
+    """一条渠道商的模型名清单（models 已是对象列表，这里只取名字）。
+
+    也收字符串元素（`.env` 推导出来的 models 是纯名字数组）——统一走
+    `_norm_model` 的容错，不另写一套。
+    """
+    out = []
+    for item in (entry or {}).get("models") or []:
+        name = str((_norm_model(item) or {}).get("name") or "").strip()
+        if name:
+            out.append(name)
+    return out
+
+
+def find_model(entry: dict | None, name: str) -> dict | None:
+    """按模型名取它的属性（窗口/最大输出/视觉/默认等级）。"""
+    want = str(name or "").strip()
+    for item in (entry or {}).get("models") or []:
+        item = _norm_model(item)
+        if str((item or {}).get("name") or "").strip() == want:
+            return item
+    return None
+
+
+def effort_map_of(entry: dict | None) -> dict:
+    """渠道商的等级映射（缺项按 OpenAI 默认表补齐）。"""
+    out = dict(OPENAI_EFFORT_MAP)
+    out.update(_norm_effort_map((entry or {}).get("effort_map")))
+    return out
 
 
 def load() -> dict:
@@ -157,13 +255,16 @@ def describe() -> dict:
         item["masked"] = _mask(p.get("api_key") or "")
         item["set"] = bool(p.get("api_key"))
         item["missing"] = [k for k in ("base_url", "api_key", "models")
-                           if not p.get(k)]
+                           if not (model_names(p) if k == "models" else p.get(k))]
         out.append(item)
     return {
         "current": data["current"],
         "providers": out,
         "file": str(providers_path()),
         "levels": list(REASONING_LEVELS),
+        # 前端展示用的"默认映射表"：渠道商没写 effort_map 时按这张发（OpenAI 口径）。
+        # 单独返回，前端据此预填映射编辑器并标出"哪些项不是默认"。
+        "default_effort_map": dict(OPENAI_EFFORT_MAP),
         "from_env": from_env,
     }
 
@@ -262,10 +363,11 @@ def list_models(provider_id: str = "") -> dict:
     import urllib.request
 
     target = _probe_target(None, provider_id)
+    kept = model_names(target)
     base = str(target["base_url"] or "").rstrip("/")
     key = str(target["api_key"] or "")
     if not base:
-        return {"ok": False, "models": target["models"],
+        return {"ok": False, "models": kept,
                 "error": "这个渠道商还没填端点地址（base_url）"}
     request = urllib.request.Request(
         base + "/models", headers={"Authorization": f"Bearer {key}"})
@@ -273,10 +375,10 @@ def list_models(provider_id: str = "") -> dict:
         with urllib.request.urlopen(request, timeout=min(_timeout_seconds(), 30)) as resp:
             payload = json.loads(resp.read(2_000_000).decode("utf-8", "replace"))
     except urllib.error.HTTPError as error:
-        return {"ok": False, "models": target["models"],
+        return {"ok": False, "models": kept,
                 "error": f"端点返回 {error.code}：{_short(error.read(2000))}"}
     except Exception as error:  # noqa: BLE001——检测必须把任何失败如实报出来
-        return {"ok": False, "models": target["models"],
+        return {"ok": False, "models": kept,
                 "error": f"{type(error).__name__}: {error}"}
     items = payload.get("data") if isinstance(payload, dict) else None
     models: list[str] = []
@@ -286,7 +388,7 @@ def list_models(provider_id: str = "") -> dict:
         elif isinstance(item, str):
             models.append(item)
     if not models:
-        return {"ok": False, "models": target["models"],
+        return {"ok": False, "models": kept,
                 "error": "端点没返回模型清单（可手工在下面填模型名）"}
     return {"ok": True, "models": sorted(models), "error": ""}
 

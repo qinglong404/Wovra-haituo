@@ -53,7 +53,7 @@ def test_upsert_keeps_old_key_when_blank():
     P.upsert({"id": "a", "name": "甲改名", "base_url": "https://a2/v1", "api_key": ""})
     item = P.get("a")
     assert item["api_key"] == "keep-me"
-    assert item["models"] == ["m1"]          # 模型清单没给也沿用
+    assert P.model_names(item) == ["m1"]   # 模型清单没给也沿用（现在存对象，取名字）
     assert item["name"] == "甲改名"
 
 
@@ -65,7 +65,7 @@ def test_upsert_assigns_id_and_models_from_text():
     assert len(data["providers"]) == 1
     item = data["providers"][0]
     assert item["id"] and item["id"].isascii()
-    assert item["models"] == ["doubao-1", "doubao-2"]
+    assert P.model_names(item) == ["doubao-1", "doubao-2"]
 
 
 def test_remove_and_current_falls_back():
@@ -210,3 +210,71 @@ def test_reasoning_body_by_level_and_field():
     llm3 = LLM()
     llm3.set_session(reasoning="high")
     assert llm3.reasoning_body() == {"thinking": {"type": "enabled"}}
+
+
+def test_structured_models_roundtrip():
+    """每个模型的结构化字段（窗口/最大输出/视觉/默认思考等级）保存读回不丢。"""
+    P.save({"current": "a", "providers": [
+        {"id": "a", "name": "甲", "base_url": "https://a/v1", "api_key": "k",
+         "models": [
+             {"name": "big", "context_window": 128000, "max_output": 16384,
+              "vision": True, "reasoning": "high"},
+             "plain",  # 字符串形态兼容：补默认值
+             {"name": "dup", "context_window": "64000"},   # 文本数字宽容收
+         ]}]})
+    item = P.get("a")
+    assert item["models"][0] == {
+        "name": "big", "context_window": 128000, "max_output": 16384,
+        "vision": True, "reasoning": "high"}
+    assert item["models"][1] == {
+        "name": "plain", "context_window": 0, "max_output": 0,
+        "vision": False, "reasoning": ""}
+    assert item["models"][2]["context_window"] == 64000
+    # 后端内部取模型属性
+    assert P.find_model(item, "big")["vision"] is True
+    assert P.model_names(item) == ["big", "plain", "dup"]
+
+
+def test_effort_map_defaults_and_override():
+    """等级映射默认按 OpenAI 表；渠道商写了只覆盖差异项，缺项回默认。"""
+    assert P.OPENAI_EFFORT_MAP == {
+        "minimal": "low", "low": "low", "medium": "high", "high": "high",
+        "xhigh": "high", "max": "max", "ultra": "max"}
+    # 没写 effort_map → 全用默认表
+    plain = {"id": "p", "name": "p", "base_url": "https://p/v1", "models": []}
+    assert P.effort_map_of(plain) == P.OPENAI_EFFORT_MAP
+    # 写了只覆盖几项 → 其余仍默认
+    with_map = {"id": "q", "name": "q", "base_url": "https://q/v1",
+                "models": [], "effort_map": {"max": "ultra", "medium": "medium"}}
+    merged = P.effort_map_of(with_map)
+    assert merged["max"] == "ultra" and merged["medium"] == "medium"
+    assert merged["minimal"] == "low" and merged["high"] == "high"
+    # 非法键/非法等级被丢弃
+    assert P._norm_effort_map({"bogus": "x", "max": ""}) == {}
+
+
+def test_describe_exposes_levels_and_default_effort_map():
+    """前端需要九档等级与默认映射表（模型配置页的编辑器预填）。"""
+    view = P.describe()
+    assert view["levels"] == list(P.REASONING_LEVELS)
+    assert "off" in view["levels"] and "ultra" in view["levels"]
+    assert view["default_effort_map"] == P.OPENAI_EFFORT_MAP
+
+
+def test_llm_uses_model_default_reasoning_level():
+    """会话没选思考强度（auto）时，用**模型自己的默认等级**（2026-09-20 口径）。"""
+    from wovra.llm import LLM
+
+    P.save({"current": "a", "providers": [
+        {"id": "a", "name": "甲", "base_url": "https://api.example.com/v1",
+         "api_key": "k",
+         "models": [{"name": "m", "reasoning": "high"}]}]})
+    llm = LLM()                                   # 会话级 reasoning 空
+    assert llm.reasoning_body() == {"reasoning_effort": "high"}
+    # 渠道商给了 effort_map 时按它的映射发（"让模型渠道商自己判断"）
+    P.save({"current": "b", "providers": [
+        {"id": "b", "name": "乙", "base_url": "https://api.example.com/v1",
+         "api_key": "k", "effort_map": {"high": "max"},
+         "models": [{"name": "m2", "reasoning": "high"}]}]})
+    llm2 = LLM()
+    assert llm2.reasoning_body() == {"reasoning_effort": "max"}

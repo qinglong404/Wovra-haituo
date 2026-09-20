@@ -740,7 +740,9 @@ def test_http_providers_crud_and_session_model(server, tmp_path, monkeypatch):
         monkeypatch.delenv(key, raising=False)
 
     code, body = _get(server + "/api/providers")
-    assert code == 200 and body["providers"] == [] and body["levels"] == ["off", "auto", "high"]
+    # 思考等级已扩为九档（off/auto + minimal..ultra），供模型配置页下拉用
+    assert code == 200 and body["providers"] == []
+    assert body["levels"] == list(providers_module.REASONING_LEVELS)
 
     code, body = _get(server + "/api/providers", method="POST",
                       body={"provider": {"name": "甲", "base_url": "https://a/v1",
@@ -787,7 +789,8 @@ def test_http_session_model_selection(server, tmp_path, monkeypatch):
 
     code, body = _get(server + "/api/sessions/s1/model", method="POST",
                       body={"reasoning": "乱写"})
-    assert code == 400 and "off/auto/high" in body["error"]
+    # 思考等级九档（off/auto + minimal..ultra），不再是旧三档
+    assert code == 400 and "minimal" in body["error"] and "ultra" in body["error"]
     code, _ = _get(server + "/api/sessions/nope/model", method="POST",
                    body={"model": "m"})
     assert code == 404

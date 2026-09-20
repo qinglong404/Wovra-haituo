@@ -222,14 +222,20 @@ class LLM:
             os.environ.get("Wovra_API_KEY", "")
         base = self._explicit_base or self._provider.get("base_url") or \
             os.environ.get("Wovra_BASE_URL")
+        # 模型名：显式传入 → 会话选的 → 渠道商清单第一条 → .env
+        from . import providers as providers_module
+
+        names = providers_module.model_names(entry)
         if self._explicit_model:
             self.model = self._explicit_model
         elif self._model_override:
             self.model = self._model_override
-        elif self._provider.get("models"):
-            self.model = self._provider["models"][0]
+        elif names:
+            self.model = names[0]
         else:
             self.model = os.environ.get("Wovra_MODEL", "gpt-4o-mini")
+        # 本模型的属性（窗口/最大输出/视觉/默认思考等级），取自渠道商清单
+        self._model_info = providers_module.find_model(entry, self.model) or {}
         raw = (os.environ.get("WOVRA_READ_TIMEOUT") or "").strip()
         try:
             timeout = float(raw) if raw else 180.0
@@ -245,9 +251,23 @@ class LLM:
         `reasoning_field` 可在渠道商上钉死用哪家；auto 时按端点域名猜，
         猜不到就发 `reasoning_effort`（主流兼容端点都认）。
         """
-        level = (self._reasoning or "auto").lower()
+        from . import providers as providers_module
+
+        # 没选（或选了 auto）就用本模型的默认等级——渠道商在配置页给每个模型定的
+        level = (self._reasoning or "").strip().lower()
+        if level in ("", "auto"):
+            level = str(self._model_info.get("reasoning") or "").lower()
         if level in ("", "auto"):
             return {}
+        # 映射表查不到（off/auto 不在表里；渠道商没写该项）→ 关 = 最低档
+        # minimal（OpenAI 协议没有"关"），其余档按等级原文发（默认表里大多
+        # 就是原样）。**发的是映射后的 effort，不是档位本身**——渠道商把
+        # `high → max` 写在表里时，档位 high 就该发 max。
+        effort = providers_module.effort_map_of(self._provider).get(level, "")
+        if level == "off":
+            effort = effort or "minimal"
+        elif not effort:
+            effort = level
         field = str(self._provider.get("reasoning_field") or "auto").lower()
         if field == "auto":
             host = str(self.base_url or "").lower()
@@ -256,8 +276,8 @@ class LLM:
                      else "reasoning_effort")
         if field == "thinking":
             return {"thinking": {"type": "disabled" if level == "off" else "enabled"}}
-        # 关：OpenAI 协议里最低档是 minimal；高：high
-        return {"reasoning_effort": "minimal" if level == "off" else level}
+        # 关：OpenAI 协议里最低档是 minimal；其余按渠道商的 effort 映射发
+        return {"reasoning_effort": "minimal" if level == "off" else effort}
 
     def _ensure_client(self) -> None:
         """密钥/端点/超时变了就换一个客户端（SDK 把它们绑在 client 上）。"""
@@ -267,11 +287,16 @@ class LLM:
         # 输出上限显式声明（2026-09-10）：不传 max_tokens 时端点默认锁
         # 4,096——org 全覆盖产物、write_file 大参数都在此截断。官方上限
         # 384K（393,216 token），直接声明到顶。现读环境：改完下一次调用生效。
+        # 输出上限：渠道商给该模型填了「最大输出」就用它，否则 WOVRA_MAX_TOKENS，
+        # 最后兜底声明到顶（2026-09-10：不传 max_tokens 时端点默认锁 4,096）。
         raw = (os.environ.get("WOVRA_MAX_TOKENS") or "").strip()
         try:
             self._max_tokens = int(float(raw)) if raw else 393216
         except ValueError:
             self._max_tokens = 393216
+        per_model = int(self._model_info.get("max_output") or 0)
+        if per_model:
+            self._max_tokens = per_model
         if sig == self._client_key and self._client is not None:
             return
         self.base_url = base

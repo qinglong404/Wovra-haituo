@@ -492,6 +492,21 @@ details.hist .ev{padding:10px 14px 12px;font-size:12px;color:var(--tx2);line-hei
    宽松的兜底上限（量不出宽度时用），上限之内由 JS 精确设宽。 */
 .model-pick{background:var(--bg2);border:1px solid var(--line2);border-radius:7px;color:var(--tx);font-size:11px;font-family:var(--mono);padding:2px 6px;outline:none;max-width:min(48vw,420px)}
 .model-pick:focus{border-color:var(--acc-dim)}
+/* ---------- 模型配置页：结构化模型行 + 思考等级映射（2026-09-20 独立成页） ---------- */
+.pm-head{font-size:11px;color:var(--tx3);font-family:var(--mono);margin:9px 0 6px}
+.pm-row{display:grid;grid-template-columns:minmax(130px,1.5fr) minmax(80px,.7fr) minmax(80px,.7fr) auto auto auto;gap:6px;align-items:center;margin-bottom:6px}
+@media (max-width:880px){.pm-row{grid-template-columns:1fr 1fr}}
+.pm-row input,.pm-row select{background:var(--bg1);border:1px solid var(--line2);border-radius:7px;color:var(--tx);padding:5px 8px;font-family:var(--mono);font-size:11px;outline:none;width:100%}
+.pm-row input:focus,.pm-row select:focus{border-color:var(--acc-dim)}
+.pm-v{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--tx2);white-space:nowrap}
+.pm-v input{width:auto}
+.pm-row .cfg-mini{border:1px solid var(--line);padding:2px 7px}
+.effort-row{display:grid;grid-template-columns:90px 1fr auto;gap:6px;align-items:center;margin-bottom:5px}
+.effort-row .ek{font-family:var(--mono);font-size:11px;color:var(--tx2)}
+.effort-row input{background:var(--bg1);border:1px solid var(--line2);border-radius:7px;color:var(--tx);padding:4px 8px;font-family:var(--mono);font-size:11px;outline:none;width:100%}
+.effort-row .cfg-mini{border:1px solid var(--line);padding:2px 7px;font-size:10.5px}
+.prov-models,.prov-effort{border-top:1px dashed var(--line);margin-top:9px;padding-top:7px}
+.prov-effort .effort-foot{margin-top:7px}
 </style>
 </head>
 <body>
@@ -881,7 +896,11 @@ function renderKpis(u,rounds,tools,live){
    模型清单来自 current 渠道商的 models；两个下拉都写本会话的 task.json 字段，
    落盘后下一轮重建 agent 时生效——所以标题里写明"下一轮"。 */
 let PROVS=null;
-const REASON_LABEL={off:'思考：关',auto:'思考：自动',high:'思考：高'};
+// 思考等级九档（2026-09-20 扩展：off/auto + minimal..ultra，与 providers.REASONING_LEVELS
+// 同一份口径；渠道商可在「模型」页把某档映射成端点自己的 effort）
+const REASON_LABEL={off:'思考：关',auto:'思考：自动',minimal:'思考：极低',low:'思考：低',
+  medium:'思考：中',high:'思考：高',xhigh:'思考：很高',max:'思考：最大',ultra:'思考：最高'};
+function mname(m){return typeof m==='string'?m:((m&&m.name)||'')}
 function modelPickerHtml(){
   // 清单来源与会话实际用哪条一致：会话钉的 provider 还在就用它（llm 侧同此：
   // 取不到就退回当前渠道商），否则用当前渠道商。切渠道商之后这里要跟着换清单。
@@ -890,15 +909,17 @@ function modelPickerHtml(){
     ||(PROVS&&PROVS.current)||'';
   const p=list.find(x=>x.id===pid)||null;
   const models=(p&&p.models)||[];
-  const cur=META.model||(models[0]||'');
-  if(!models.length){
-    return `<span class="chip" title="还没有渠道商模型——点左上 ⚙ 配置">模型：未配置</span>`;
+  const names=models.map(mname).filter(Boolean);
+  const cur=META.model||(names[0]||'');
+  if(!names.length){
+    return `<span class="chip" title="还没有渠道商模型——点顶部「模型」页配置">模型：未配置</span>`;
   }
   const lvl=META.reasoning||'auto';
+  const levels=(PROVS&&PROVS.levels)||['off','auto','high'];
   // 会话记着的名字不在当前清单里（刚切过渠道商就是这种）→ 补一条占位：
   // 下拉要显示**真正在用的那个名字**，而不是默默选中清单第一条。只在前面加一个
   // 记号——`select` 有宽度上限，带后缀的长文案会被截成"（不在清单…"。
-  const stray=(META.model&&models.indexOf(META.model)<0);
+  const stray=(META.model&&names.indexOf(META.model)<0);
   const strayOpt=stray
     ? `<option value="${esc(META.model)}" selected>⚠ ${esc(META.model)}</option>`
     : '';
@@ -907,10 +928,10 @@ function modelPickerHtml(){
     : `本会话的模型（下一轮生效，切会话即切）；清单来自渠道商 ${esc(p.name||p.id)}`;
   return `<select class="model-pick" id="pick-model" title="${esc(title)}">`
     + strayOpt
-    + models.map(m=>`<option value="${esc(m)}"${m===cur?' selected':''}>${esc(m)}</option>`).join('')
+    + names.map(n=>`<option value="${esc(n)}"${n===cur?' selected':''}>${esc(n)}</option>`).join('')
     + `</select>`
     + `<select class="model-pick" id="pick-reason" title="本会话的思考强度（下一轮生效）">`
-    + ['off','auto','high'].map(k=>`<option value="${k}"${k===lvl?' selected':''}>${REASON_LABEL[k]}</option>`).join('')
+    + levels.map(k=>`<option value="${k}"${k===lvl?' selected':''}>${REASON_LABEL[k]||k}</option>`).join('')
     + `</select>`;
 }
 function bindModelPicker(){
@@ -1001,7 +1022,7 @@ function renderHeader(){
   renderKpis(u,META.rounds,tools,'');
   // 维护态：在跑或**上次失败**都要上屏（失败常驻，见 renderMaintBar）
   if(META.maint&&(META.maint.active||META.maint.last_defect))applyMaint(META.maint);
-  const tabs=[['conv','对话'],['timeline','时间线'],['ledger','账本'],['todo','计划'],['project','项目'],['usage','用量']];
+  const tabs=[['conv','对话'],['timeline','时间线'],['ledger','账本'],['todo','计划'],['project','项目'],['usage','用量'],['models','模型']];
   $('#tabs').innerHTML=tabs.map(([k,n])=>`<div class="tab${TAB===k?' on':''}" onclick="setTab('${k}')">${n}</div>`).join('')+
     `<span class="chip" id="follow-chip" style="margin-left:auto;align-self:center;cursor:pointer;display:${TAB==='conv'?'inline-block':'none'}" onclick="FOLLOW=!FOLLOW;renderFollowChip()">跟随尾部 ✓</span>`+
     `<span class="chip" style="cursor:pointer;align-self:center;margin-left:6px" onclick="select(CUR)">↻ 刷新</span>`+
@@ -1055,6 +1076,7 @@ function renderTab(){
   if(TAB==='todo')return renderTodo(c);
   if(TAB==='project')return loadTree().then(()=>{if(TAB==='project')renderProject(c)});
   if(TAB==='usage')return renderUsage(c);
+  if(TAB==='models')return renderModels(c);
 }
 
 /* 分裂状态徽标（2026-09-15）：维护把状态落到轮上（`split_state`），这里显示成轮头 chip。
@@ -4051,13 +4073,41 @@ async function loadConfig(){
   renderConfig();
 }
 
-/* ---------- 渠道商（多端点/密钥/模型，可切换与检测） ----------
+/* ---------- 渠道商 / 模型配置（独立「模型」页，2026-09-20 从配置面板拆出） ----------
+   每个渠道商：端点/密钥/思考强度字段 ＋ 结构化模型清单（每个模型配上下文窗口/
+   最大输出/视觉/默认思考等级）＋ 思考等级→effort 映射（默认 OpenAI 口径，可覆盖）。
    密钥一律只显掩码、留空=不改（与 .env 里的密钥同一套口径）；
    增删改即时落盘 providers.json，不走"保存参数"那个按钮。 */
 let PROV=null;
+function pmRow(m){
+  const name=typeof m==='string'?m:((m&&m.name)||'');
+  const win=(m&&m.context_window)||0, out=(m&&m.max_output)||0;
+  const vis=!!(m&&m.vision), rlv=String((m&&m.reasoning)||'');
+  const levels=(PROV&&PROV.levels)||['off','auto','minimal','low','medium','high','xhigh','max','ultra'];
+  const opts=levels.map(k=>`<option value="${k}"${k===rlv?' selected':''}>${REASON_LABEL[k]||k}</option>`).join('');
+  return `<div class="pm-row">
+    <input data-mf="name" value="${esc(name)}" placeholder="模型名">
+    <input data-mf="context_window" value="${win||''}" placeholder="窗口(tok)">
+    <input data-mf="max_output" value="${out||''}" placeholder="最大输出(tok)">
+    <label class="pm-v"><input type="checkbox" data-mf="vision"${vis?' checked':''}> 视觉</label>
+    <select data-mf="reasoning">${opts}</select>
+    <span class="cfg-mini" data-mdel style="cursor:pointer" title="删掉这一行">✕</span>
+  </div>`;
+}
+function effortRow(k, val, def){
+  return `<div class="effort-row" data-ek="${k}">
+    <span class="ek">${k}</span>
+    <input data-ev value="${esc(val||'')}" placeholder="${esc(def||'')}">
+    <span class="cfg-mini" data-edef="${k}" style="cursor:pointer" title="恢复 OpenAI 默认 ${esc(def||'')}">默认</span>
+  </div>`;
+}
 function provCard(p){
   const on=PROV&&PROV.current===p.id;
-  const models=(p.models||[]).join('\n');
+  const defMap=PROV.default_effort_map||{};
+  const eff=Object.assign({}, defMap, p.effort_map||{});
+  const rows=(p.models||[]).map(pmRow).join('')
+    ||'<div class="empty" style="padding:8px 0">还没有模型——「⤓ 拉取模型」或「＋ 添加模型」</div>';
+  const eRows=Object.keys(defMap).map(k=>effortRow(k, eff[k], defMap[k])).join('');
   return `<div class="prov-card${on?' on':''}" data-prov="${esc(p.id)}">
     <div class="prov-head">
       ${on?'<span class="cfg-badge b-live">当前</span>':'<span class="cfg-mini" data-use="'+esc(p.id)+'" style="cursor:pointer">设为当前</span>'}
@@ -4072,8 +4122,16 @@ function provCard(p){
       <div><label>密钥（留空=不改）</label><input data-p="${esc(p.id)}" data-pf="api_key" value="" placeholder="${p.set?esc(p.masked):'（未设置）'}"></div>
       <div><label>思考强度字段</label><input data-p="${esc(p.id)}" data-pf="reasoning_field" value="${esc(p.reasoning_field||'auto')}" placeholder="auto / thinking / reasoning_effort"></div>
       <div class="wide"><label>端点 base_url</label><input data-p="${esc(p.id)}" data-pf="base_url" value="${esc(p.base_url||'')}" placeholder="https://api.example.com/v1"></div>
-      <div class="wide"><label>模型（每行一个）</label>
-        <textarea data-p="${esc(p.id)}" data-pf="models" placeholder="deepseek-chat">${esc(models)}</textarea></div>
+    </div>
+    <div class="prov-models">
+      <div class="pm-head">模型（每个：上下文窗口 · 最大输出 · 视觉 · 默认思考等级）</div>
+      ${rows}
+      <span class="chip" data-addm="${esc(p.id)}" style="cursor:pointer">＋ 添加模型</span>
+    </div>
+    <div class="prov-effort">
+      <div class="pm-head">思考等级 → effort 映射（默认 OpenAI 口径，渠道商可改——"让模型渠道商自己判断"）</div>
+      ${eRows}
+      <div class="effort-foot"><span class="cfg-mini" data-effort-reset="${esc(p.id)}" style="cursor:pointer">↺ 恢复 OpenAI 默认</span></div>
     </div>
     <div class="prov-foot">
       <span class="cfg-mini" data-save="${esc(p.id)}" style="cursor:pointer">保存这条</span>
@@ -4081,40 +4139,91 @@ function provCard(p){
     </div>
   </div>`;
 }
-function renderProviders(){
-  const box=$('#cfg-prov');
+function renderModels(c){
+  const box=c||$('#content');
   if(!box)return;
-  if(!PROV){box.innerHTML='';return}
+  if(!PROV){box.innerHTML='<div class="empty">加载中…</div>';return}
   const list=(PROV.providers||[]);
-  box.innerHTML=`<div class="cfg-group" data-group="providers">
+  box.innerHTML=`<div id="models-page" style="padding:16px var(--pad-x) 40px">
+    <div class="cfg-group" data-group="providers">
       <h5>模型渠道商${PROV.from_env?'（尚未生成 providers.json，下面的清单来自 .env）':''}</h5>
-      <div style="font-size:11px;color:var(--tx3);margin:-2px 0 8px;line-height:1.6">
-        多份端点/密钥/模型，聊天页按会话选。密钥存在 <span class="mono">${esc(PROV.file)}</span>（不进版本库）。</div>
+      <div style="font-size:11.5px;color:var(--tx3);margin:-2px 0 10px;line-height:1.7">
+        多份端点/密钥/模型，聊天页按会话选。密钥存在 <span class="mono">${esc(PROV.file)}</span>（不进版本库）。<br>
+        每个模型可配上下文窗口/最大输出/是否支持视觉/默认思考等级；<b>思考等级映射</b>默认按 OpenAI 口径
+        （minimal→low、low→low、medium→high、high→high、xhigh→high、max→max、ultra→max），
+        渠道商可整表覆盖——"让模型渠道商自己判断"。</div>
       <div class="prov-list">${list.map(provCard).join('')||'<div class="empty" style="padding:14px 0">还没有渠道商——点下面「＋ 新增」</div>'}</div>
       <div class="prov-foot"><span class="chip" style="cursor:pointer" onclick="provAdd()">＋ 新增</span></div>
-    </div>`;
+    </div>
+  </div>`;
   bindProviders();
 }
+function renderProviders(){ renderModels(); }   // 兼容旧调用点（历史路径/脚本）
 function provValues(id){
-  const card=$(`#cfg-prov .prov-card[data-prov="${id}"]`);
+  const card=$(`#models-page .prov-card[data-prov="${id}"]`);
   const out={id};
   if(!card)return out;
-  card.querySelectorAll('[data-pf]').forEach(el=>{
-    const k=el.dataset.pf;
-    out[k]=k==='models'?String(el.value||'').split('\n').map(s=>s.trim()).filter(Boolean):el.value;
+  card.querySelectorAll('[data-pf]').forEach(el=>{out[el.dataset.pf]=el.value});
+  // 模型行 → 结构化数组（空名行忽略）
+  const models=[];
+  card.querySelectorAll('.pm-row').forEach(row=>{
+    const name=String(row.querySelector('[data-mf="name"]').value||'').trim();
+    if(!name)return;
+    models.push({
+      name,
+      context_window: Number(row.querySelector('[data-mf="context_window"]').value)||0,
+      max_output: Number(row.querySelector('[data-mf="max_output"]').value)||0,
+      vision: row.querySelector('[data-mf="vision"]').checked,
+      reasoning: String(row.querySelector('[data-mf="reasoning"]').value||''),
+    });
   });
+  out.models=models;
+  // effort 映射：与默认表**全一致 → 存 {}（= 用默认）**；否则只存差异项
+  const def=PROV.default_effort_map||{};
+  const em={};
+  card.querySelectorAll('.effort-row').forEach(row=>{
+    const k=row.dataset.ek, v=String(row.querySelector('[data-ev]').value||'').trim();
+    if(v&&v!==String(def[k]||''))em[k]=v;
+  });
+  out.effort_map=em;
   return out;
 }
 function bindProviders(){
-  const box=$('#cfg-prov');
+  const box=$('#models-page');
+  if(!box)return;
   box.querySelectorAll('[data-save]').forEach(el=>el.addEventListener('click',()=>provSave(el.dataset.save)));
   box.querySelectorAll('[data-del]').forEach(el=>el.addEventListener('click',()=>provDelete(el.dataset.del)));
   box.querySelectorAll('[data-use]').forEach(el=>el.addEventListener('click',()=>provUse(el.dataset.use)));
   box.querySelectorAll('[data-fetch]').forEach(el=>el.addEventListener('click',()=>provFetch(el.dataset.fetch)));
   box.querySelectorAll('[data-test]').forEach(el=>el.addEventListener('click',()=>provTest(el.dataset.test)));
+  // 模型行：添加/删除（绑定在每次渲染后跑，静态行与新建行都能挂上）
+  box.querySelectorAll('[data-addm]').forEach(el=>el.addEventListener('click',()=>{
+    const zone=box.querySelector(`.prov-card[data-prov="${el.dataset.addm}"] .prov-models`);
+    if(!zone)return;
+    const div=document.createElement('div'); div.innerHTML=pmRow({});
+    const row=div.querySelector('.pm-row');
+    if(row)zone.insertBefore(row, el);
+  }));
+  box.querySelectorAll('[data-mdel]').forEach(el=>el.addEventListener('click',()=>{
+    const row=el.closest('.pm-row');
+    if(row)row.remove();
+  }));
+  // effort 行：单项恢复默认 / 整表恢复默认
+  box.querySelectorAll('[data-edef]').forEach(el=>el.addEventListener('click',()=>{
+    const row=el.closest('.effort-row');
+    if(!row)return;
+    row.querySelector('[data-ev]').value=(PROV.default_effort_map||{})[row.dataset.ek]||'';
+  }));
+  box.querySelectorAll('[data-effort-reset]').forEach(el=>el.addEventListener('click',()=>{
+    const card=box.querySelector(`.prov-card[data-prov="${el.dataset.effortReset}"]`);
+    if(!card)return;
+    card.querySelectorAll('.effort-row').forEach(row=>{
+      row.querySelector('[data-ev]').value=(PROV.default_effort_map||{})[row.dataset.ek]||'';
+    });
+  }));
 }
 function provRes(id,text,cls){
-  const el=$(`#cfg-prov [data-res="${id}"]`);
+  const el=$(`#models-page [data-res="${id}"]`);
   if(el){el.className='prov-res'+(cls?' '+cls:'');el.textContent=text}
 }
 async function provPost(payload){
@@ -4127,19 +4236,20 @@ async function provPost(payload){
   }catch(e){toast('渠道商保存失败：'+e.message);return null}
 }
 /* 「设为当前」：写 providers.json 的 current，然后**当场重画**渠道商卡片——
-   徽章/「设为当前」入口都是渲染出来的，不重画就要关掉面板再打开才看见
+   徽章/「设为当前」入口都是渲染出来的，不重画就要切页再回来才看见
    （2026-09-18 用户报"点了没反应"）。 */
 async function provUse(id){
   const before=PROV&&PROV.current;
   const r=await provPost({action:'current',id});
   if(!r)return;
-  renderProviders();
+  renderModels();
   let msg=before===id?`渠道商 ${id} 已经是当前`
     :`已切到渠道商 ${PROV&&PROV.current||id}——聊天页模型清单已更新`;
   // 会话记着的模型名多半不在新渠道商的清单里（换了端点，模型名不通用）——
   // 提醒一句，别让人下一轮撞上"端点不认识这个模型"。
   const cur=PROVS&&(PROVS.providers||[]).find(x=>x.id===(PROV&&PROV.current));
-  if(META&&META.model&&cur&&(cur.models||[]).indexOf(META.model)<0)
+  const curNames=((cur&&cur.models)||[]).map(mname);
+  if(META&&META.model&&cur&&curNames.indexOf(META.model)<0)
     msg+=`；本会话的模型「${META.model}」不在它的清单里，请在顶栏选一个`;
   toast(msg);
 }
@@ -4153,36 +4263,48 @@ async function provSave(id){
   const entry=provValues(id);
   const r=await provPost({provider:entry});
   if(!r)return;
-  renderProviders();
+  renderModels();
   toast('已保存渠道商 '+(entry.name||id));
 }
 async function provDelete(id){
   if(!confirm('删除渠道商 '+id+'？（它的密钥与模型清单一起删掉）'))return;
   await provPost({action:'remove',id});
-  renderProviders();
+  renderModels();
 }
 async function provAdd(){
   const r=await provPost({provider:{name:'新渠道商',base_url:'',api_key:'',models:[]}});
-  if(r)renderProviders();
+  if(r)renderModels();
 }
 async function provFetch(id){
   provRes(id,'拉取模型中…');
   try{
     const r=await api('/api/providers/'+encodeURIComponent(id)+'/models');
     if(r.ok){
-      const card=$(`#cfg-prov .prov-card[data-prov="${id}"] textarea[data-pf="models"]`);
-      if(card)card.value=(r.models||[]).join('\n');
-      provRes(id,`拉到 ${(r.models||[]).length} 个模型（已填进下面的清单，记得「保存这条」）`,'ok');
+      const zone=$(`#models-page .prov-card[data-prov="${id}"] .prov-models`);
+      if(zone){
+        const names=(r.models||[]).map(mname);
+        const existing=new Set([...zone.querySelectorAll('.pm-row [data-mf="name"]')]
+          .map(x=>String(x.value||'').trim()).filter(Boolean));
+        // 追加不重复的名字（保留手工填的属性行）
+        let added=0;
+        for(const n of names){
+          if(existing.has(n))continue;
+          const div=document.createElement('div'); div.innerHTML=pmRow({name:n});
+          const row=div.querySelector('.pm-row');
+          if(row)zone.insertBefore(row, zone.querySelector('[data-addm]'));
+          existing.add(n); added++;
+        }
+        provRes(id,`拉到 ${names.length} 个模型（新填 ${added} 个，记得「保存这条」）`,'ok');
+      }
     }else provRes(id,'拉取失败：'+(r.error||'端点没给清单'),'bad');
   }catch(e){provRes(id,'拉取失败：'+e.message,'bad')}
 }
 async function provTest(id){
-  const card=$(`#cfg-prov .prov-card[data-prov="${id}"] textarea[data-pf="models"]`);
-  const first=card?String(card.value||'').split('\n').map(s=>s.trim()).filter(Boolean)[0]:'';
+  const first=$(`#models-page .prov-card[data-prov="${id}"] .pm-row [data-mf="name"]`);
   provRes(id,'测试中…（发一次最小请求）');
   try{
     const r=await fetch('/api/providers',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action:'test',id,model:first})}).then(x=>x.json());
+      body:JSON.stringify({action:'test',id,model:first?String(first.value||'').trim():''})}).then(x=>x.json());
     if(r.ok)provRes(id,`通：${r.model} 首字 ${r.ttft}s${r.reply?'　回复：'+r.reply:''}`,'ok');
     else provRes(id,'不通：'+(r.error||'未知错误'),'bad');
   }catch(e){provRes(id,'测试失败：'+e.message,'bad')}
@@ -4229,8 +4351,9 @@ function renderConfig(){
       + rows.map(cfgRow).join('') + '</div>';
   }
   const body=$('#cfg-body');
-  body.innerHTML=`<div id="cfg-prov"></div>${html}`;
-  renderProviders();
+  // 渠道商/模型已独立成「模型」页（2026-09-20）：运行参数面板只留 .env 参数，
+  // 不再内嵌渠道商编辑（那套在 models 页里，全宽更好排）。
+  body.innerHTML=`<div class="cfg-group"><h5>模型渠道商</h5><div style="font-size:11.5px;color:var(--tx2);padding:4px 0 10px;line-height:1.7">渠道商端点/密钥、每个模型的属性（上下文窗口/最大输出/视觉/默认思考等级）与思考等级映射，统一在顶部「模型」页里编辑——已从本面板独立出去。</div></div>${html}`;
   body.querySelectorAll('.cfg-input').forEach(el=>{
     // **显式把当前值写进控件**（不靠 HTML 的 value 属性）：密钥行一律留空
     // （留空=不改），其余行填现值——这样"脏值比对"有确定基线。
