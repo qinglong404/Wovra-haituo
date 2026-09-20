@@ -190,10 +190,35 @@ function mkEl(tag){
                         return g.length?g[0]:null; },
     querySelectorAll(sel){ DOMQ.n++; const g=matchAll(this,sel); DOMQ.nodes+=g.length; return g; },
   };
+  // `<canvas>` 的 2D 上下文桩（2026-09-18 加）：产品代码按名字量宽度
+  // （`fitModelPick` → `ctx.measureText`），没有它就恒走"量不出来"的降级分支，
+  // 那条路上的断言会**空跑**——仪器得让 `measureText` 真给出一个宽度。
+  // 宽度按等宽字体估（11px mono 约 6.6px/字符，与真浏览器同量级）。
+  if(e.tagName === 'CANVAS'){
+    e.getContext = ()=>({
+      font:'',
+      measureText:(t)=>({ width:String(t==null?'':t).length * 6.6 }),
+    });
+  }
   e.classList = mkClassList(e);
   Object.defineProperty(e,'innerHTML',{
     get(){ return e._html; },
     set(v){ e._html=String(v); parseInto(e, e._html); },
+  });
+  // `<select>` 的 `options` / `selectedIndex`（2026-09-18 加）：真 DOM 里这两个
+  // 是标准读数，产品代码按"选中项文本"量宽（`fitModelPick`）。桩里缺了它们，
+  // 代码只能走"退回用 value"的降级分支——量的是另一个字符串，断言与真浏览器
+  // 分叉（占位项带 "⚠ " 前缀时差得更多）。
+  Object.defineProperty(e,'options',{
+    get(){ return this.children.filter(c => c.tagName === 'OPTION'); },
+  });
+  Object.defineProperty(e,'selectedIndex',{
+    get(){
+      const opts = this.options;
+      const i = opts.findIndex(o => o._selected);
+      if (i >= 0) return i;
+      return opts.length ? 0 : -1;
+    },
   });
   ALL.push(e);
   return e;
@@ -2618,6 +2643,89 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
   console.log('   BC 模型=' + (m ? m.value : '无') + ' 强度=' + (r ? r.value : '无'));
 }));
 
+console.log('场景 BE｜模型下拉按名字量宽：长模型名不许被截断（2026-09-18 用户报）');
+// `select` 的显示宽度由它自己算，`text-overflow` 对它无效——旧代码把 max-width 钉死
+// 190px，长模型名在顶栏只显示半截（值是对的、看不见全名）。现在按当前项量宽，
+// 且受"顶栏可用空间"与 CSS 兜底上限夹取：量不出来（无 canvas）就什么都不设。
+__deferred.push(Promise.all(__deferred.slice()).then(async () => {
+  const LONG = 'deepseek-reasoner-2026-09-extended-preview-32k';
+  META = {id:'s1', goal:'g', status:'in_progress', mode:'managed', workspace:'/tmp',
+          provider:'b', updated_at:'', round_list:[], registry:[], usage:{},
+          model:LONG, reasoning:'auto'};
+  CUR = 's1';
+  PROVS = {current:'b', providers:[{id:'b', name:'乙', models:[LONG, 'm-b2']}]};
+  const chips = DOM.body.querySelector('#chips');
+  renderHeader();
+  const sel = DOM.body.querySelector('#chips #pick-model');
+  if (!sel) problems.push('BE: 顶栏没有模型下拉');
+  const wide = String((sel && sel.style && sel.style.width) || '');
+  if (!/^\d+px$/.test(wide))
+    problems.push('BE: 长模型名没按内容量宽（style.width=' + (wide || '空') + '）');
+  const widePx = parseInt(wide, 10) || 0;
+  if (widePx && widePx <= 190)
+    problems.push('BE: 量出来的宽度还是被旧上限卡住（' + widePx + 'px）');
+  if (widePx > 420) problems.push('BE: 宽度超过兜底上限（' + widePx + 'px）');
+
+  // 顶栏空间不够时按空间夹取（不能把左邻右舍挤出去）
+  chips.clientWidth = 300;                       // 300 × 0.48 = 144 → 夹到下限 150
+  renderHeader();
+  const sel2 = DOM.body.querySelector('#chips #pick-model');   // 重画后是新节点
+  const narrow = parseInt(String((sel2 && sel2.style && sel2.style.width) || '0'), 10) || 0;
+  if (narrow > 150) problems.push('BE: 顶栏窄时没按空间夹取（' + narrow + 'px）');
+  chips.clientWidth = 0;                         // 量不出空间 → 退回 CSS 兜底上限
+
+  // 短名字不该撑出一大块（宽度跟着名字走）
+  META.model = 'm-b2';
+  renderHeader();
+  const sel3 = DOM.body.querySelector('#chips #pick-model');
+  const short = parseInt(String((sel3 && sel3.style && sel3.style.width) || '0'), 10) || 0;
+  if (!short) problems.push('BE: 短名字没量宽（应当量出更小的宽度）');
+  if (short && short >= widePx) problems.push('BE: 短名字与长名字量出了同一个宽度');
+
+  console.log('   BE 长名=' + widePx + 'px 窄顶栏=' + narrow + 'px 短名=' + short + 'px');
+}));
+
+console.log('场景 BF｜结构树：没进树但有归属的活性文件不许报成缺陷（2026-09-18 用户报）');
+// 用户报：结构树面板仍显示"⚠ 1 个活性文件没有作为叶子出现在树里（Runtime 会拒收整批）"，
+// 而用户口径是"不是说不卡那么死了吗？有的话就放到公共里面，等第一个认领的 agent"。
+// 实情（会话 20260918-165925-fe2e72）：那个文件 `output/_cal_font.html` 是**主 agent 新建的**
+// （history 有 `[归属] … 由 主agent 新建`），14 个活性文件里 13 个进了树，它没进——
+// **有归属，只是模型没写进树**，属于正常，不该红。
+// 判据三层：进树 / 在注册表名下 / 在公共区 → 都不算问题；**三者皆无**才是机制问题。
+resetLive();
+{
+  META = { id:'s1', round_list:[{seq:1, split:{
+    domains:[{name:'甲', files:['src/a.py']}, {name:'乙', files:['webui/x.js']}],
+    live_files:['src/a.py','webui/x.js','output/_cal_font.html'],
+    unassigned:[], assessment:{},
+  }}], registry:[
+    {id:'Main', name:'主agent', status:'active', files:['output/_cal_font.html'], history_files:[]},
+    {id:'A', name:'甲', status:'active', files:['src/a.py'], history_files:[]},
+    {id:'B', name:'乙', status:'active', files:['webui/x.js'], history_files:[]},
+  ], chat:[], public_files:[] };
+  TREE = { files:[], root:'/x', truncated:false, cur:'s1' };
+  TREESEL = new Set(); VIEWSIZES = null;
+  renderProject(byId('content'));
+  let html = byId('content').innerHTML;
+  if (/拒绝|拒收/.test(html)) problems.push('BF: 还在说"拒收整批"（旧口径已废）');
+  if (/没有作为叶子/.test(html)) problems.push('BF: 还在用旧的"没有作为叶子"文案');
+  if (/>⛔/.test(html) || /没有任何归属/.test(html)) {
+    problems.push('BF: 有归属的文件（在主 agent 名下）被报成了"没有任何归属"');
+  }
+  if (!/有归属/.test(html)) problems.push('BF: 没给出"有归属、不需要处理"的说明');
+  // ② 真没人管（不在树、不在注册表、不在公共区）→ 必须报
+  META.registry = META.registry.filter(e => e.id !== 'Main');
+  renderProject(byId('content'));
+  html = byId('content').innerHTML;
+  if (!/没有任何归属/.test(html)) problems.push('BF: 真没人管的文件没报出来');
+  // ③ 放进公共区 → 又不算问题
+  META.public_files = ['output/_cal_font.html'];
+  renderProject(byId('content'));
+  html = byId('content').innerHTML;
+  if (/没有任何归属/.test(html)) problems.push('BF: 已进公共区的文件仍被报成没人管');
+  console.log('   BF 有主不报=true 没人管要报=true 公共区不报=true');
+}
+
 console.log('场景 BD｜渠道商「设为当前」当场生效：面板徽章 + 聊天页顶栏模型清单（2026-09-18 用户报）');
 // 用户报两条：点「设为当前」没反应（要关掉设置面板重开才看见），顶栏模型清单
 // 要刷新整页才生效。两条都是"改了状态没重画"，所以这条场景**真点一下**按钮，
@@ -2704,7 +2812,7 @@ Promise.all(__deferred).then(()=>{
     process.exitCode = 1;
     return;
   }
-  console.log('渲染核对：通过（57 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量全查）');
+  console.log('渲染核对：通过（59 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量全查）');
 });
 """
 
@@ -2732,6 +2840,7 @@ def main() -> int:
         ("onclick=\"openConfig()\"", "配置面板入口（⚙ 没接上就永远打不开）"),
         ("id=\"cfg-body\"", "配置面板的主体容器"),
         ("await api('/api/settings')", "配置面板读参数表（不读就永远是空面板）"),
+        ("fitModelPick()", "模型下拉按名字量宽（长模型名会被截断）"),
     ):
         if need not in html:
             print("渲染核对：失败 1 项")

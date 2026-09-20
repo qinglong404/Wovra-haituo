@@ -487,7 +487,10 @@ details.hist .ev{padding:10px 14px 12px;font-size:12px;color:var(--tx2);line-hei
 .prov-res{font-size:11px;font-family:var(--mono);margin-top:6px;line-height:1.6;color:var(--tx2);word-break:break-word}
 .prov-res.ok{color:var(--teal)}
 .prov-res.bad{color:var(--red)}
-.model-pick{background:var(--bg2);border:1px solid var(--line2);border-radius:7px;color:var(--tx);font-size:11px;font-family:var(--mono);padding:2px 6px;outline:none;max-width:190px}
+/* 宽度按**当前选中的名字**量出来（`fitModelPick`）——`select` 的显示宽度由它自己
+   决定，`text-overflow` 对它无效，所以锁死上限就等于把长模型名截断。这里只留一个
+   宽松的兜底上限（量不出宽度时用），上限之内由 JS 精确设宽。 */
+.model-pick{background:var(--bg2);border:1px solid var(--line2);border-radius:7px;color:var(--tx);font-size:11px;font-family:var(--mono);padding:2px 6px;outline:none;max-width:min(48vw,420px)}
 .model-pick:focus{border-color:var(--acc-dim)}
 </style>
 </head>
@@ -899,8 +902,45 @@ function modelPickerHtml(){
 }
 function bindModelPicker(){
   const m=$('#pick-model'), r=$('#pick-reason');
-  if(m)m.addEventListener('change',()=>saveModelPick({model:m.value}));
+  // 选完就地重新量宽：换到更长的名字时宽度要跟着长（不重画整个顶栏）
+  if(m)m.addEventListener('change',()=>{saveModelPick({model:m.value});fitModelPick()});
   if(r)r.addEventListener('change',()=>saveModelPick({reasoning:r.value}));
+  fitModelPick();
+}
+/* 模型下拉的宽度按**当前选中的名字**量出来（2026-09-18 用户报"长模型名会被截断"）。
+   `select` 的显示宽度由它自己算，`text-overflow` 对它无效——所以要么锁一个死上限
+   （长名字必被截），要么按内容量。这里量：拿当前项的文本宽度 + 内边距与箭头，
+   受顶栏可用空间与 CSS 兜底上限两者夹取。量不出来（无 canvas 的桩/老环境）就
+   什么都不设，交给 CSS。 */
+function textWidthOf(el,text){
+  try{
+    const cv=document.createElement('canvas');
+    if(!cv||typeof cv.getContext!=='function')return 0;
+    const ctx=cv.getContext('2d');
+    if(!ctx||typeof ctx.measureText!=='function')return 0;
+    // **字号/字族要分开取**：`getComputedStyle(el).font` 这个简写在 Chrome 里经常
+    // 返回空串（实测踩到——量宽按默认 10px sans-serif 算，于是"量过了还是截断"）。
+    const cs=(typeof getComputedStyle==='function')?getComputedStyle(el):null;
+    const size=(cs&&cs.fontSize)||'11px';
+    const fam=(cs&&cs.fontFamily)||'monospace';
+    const weight=(cs&&cs.fontWeight)||'';
+    ctx.font=(weight?weight+' ':'')+size+' '+fam;
+    return Number(ctx.measureText(String(text||'')).width)||0;
+  }catch(e){return 0}                 // 量不出来不是错误：退回 CSS 口径
+}
+function fitModelPick(){
+  const sel=$('#pick-model');
+  if(!sel)return;
+  // 显示文本优先取选中项（占位项带 "⚠ " 前缀，比 value 宽一点）；取不到就用
+  // `.value`（模型名与显示文本在正常项上一致，占位项只差一个前缀）。
+  const opt=sel.options?sel.options[sel.selectedIndex]:null;
+  const text=(opt?String(opt.textContent||''):'')||String(sel.value||'');
+  const w=textWidthOf(sel,text);
+  if(!w)return;
+  const chips=$('#chips');
+  const room=Number(chips&&chips.clientWidth)||0;
+  const cap=Math.max(150,Math.min(420,room?room*0.48:420));
+  sel.style.width=Math.round(Math.min(w+38,cap))+'px';   // +38：内边距、边框与下拉箭头区
 }
 async function saveModelPick(patch){
   try{
@@ -3511,12 +3551,22 @@ function ctxViz(){
   if(lastSplit){
     const doms=(lastSplit.domains||[]).filter(d=>d&&d.name);
     const un=(lastSplit.unassigned||[]), a=lastSplit.assessment||{};
-    // 机械核对（与 Runtime 同口径）：每个活性文件必须是一个叶子
+    // 机械核对（与 Runtime 同口径）：**没进树的活性文件不再算缺陷**
+    // （2026-09-18 用户："不是说不卡那么死了吗？如果有这样的就放到公共里面"）。
+    // 现在只把"**既没进树、也没有人认领、还不在公共区**"报成问题——那才是真没人管。
+    // 此前这里把"没进树"直接说成"Runtime 会拒收整批"，而那条拒收逻辑已经拆掉了：
+    // 漏认的进公共区（谁都能先动手，第一次写/改的 agent 得所有权），产物照常落地。
     const inTree=new Set();
     doms.forEach(d=>{ if(d.file) inTree.add(d.file);
                       (d.files||[]).forEach(f=>inTree.add(f));
                       (d.file_domains||[]).forEach(f=>inTree.add(f)); });
-    const missing=(lastSplit.live_files||[]).filter(f=>!inTree.has(f));
+    const owned=new Set();
+    reg.forEach(e=>{ (e.files||[]).forEach(f=>owned.add(String(f)));
+                     (e.file_domains||[]).forEach(f=>owned.add(String(f))); });
+    const pub=new Set((META.public_files||[]).map(String));
+    const missing=(lastSplit.live_files||[])
+      .filter(f=>!inTree.has(f)&&!owned.has(f)&&!pub.has(f));
+    const notInTree=(lastSplit.live_files||[]).filter(f=>!inTree.has(f));
     // 结构树正文（2026-09-14 用户："上下文与整理可视化里面的内容别动"——复原）
     const regNames=new Set(reg.map(e=>e.name));
     const byParent=new Map(), names=new Set(doms.map(d=>d.name));
@@ -3558,7 +3608,8 @@ function ctxViz(){
         :`<span class="chip" style="cursor:pointer;margin-left:auto" title="分裂重组生效前的完整上下文（整理后全量装配）" onclick="openPendingView('__alt__')">重组前上下文</span>
       <span class="chip acc" style="cursor:pointer" title="重组后各 agent 各看到什么（主 agent / A / B）" onclick="openPendingView('Main')">重组后上下文</span>`}
       <span class="mono" style="color:var(--tx3);font-size:10px">${doms.length} 节点 · 活性文件 ${(lastSplit.live_files||[]).length} · 未归属块 ${un.length}</span></div>`
-      +(missing.length?`<div style="margin-top:6px;color:var(--red);font-size:11px">⚠ ${missing.length} 个活性文件没有作为叶子出现在树里（Runtime 会拒收整批）：${esc(missing.slice(0,8).join('、'))}${missing.length>8?'…':''}</div>`:'')
+      +(missing.length?`<div style="margin-top:6px;color:var(--red);font-size:11px">⛔ ${missing.length} 个活性文件**没有任何归属**（不在树里、不在注册表名下、也不在公共区）——这是机制问题，请报告：${esc(missing.slice(0,8).join('、'))}${missing.length>8?'…':''}</div>`:'')
+      +(notInTree.length&&!missing.length?`<div style="margin-top:6px;color:var(--tx3);font-size:11px">另有 ${notInTree.length} 个活性文件没进这棵树，但**有归属**（在注册表名下或在公共区）——正常，不需要处理：${esc(notInTree.slice(0,8).join('、'))}${notInTree.length>8?'…':''}</div>`:'')
       +`<div style="margin-top:6px;max-height:420px;overflow:auto">${roots||'<div class="empty" style="padding:6px 0">（树为空）</div>'}</div>`
       +(a.reason?`<details class="hist" style="margin-top:6px"><summary style="font-size:11px">说明</summary>
         <div class="ev"><pre>${esc(a.reason)}</pre></div></details>`:'');

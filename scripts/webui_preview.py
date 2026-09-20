@@ -78,6 +78,9 @@ _CLICK_USE = ("function(){ openConfig(); var t=setInterval(function(){"
               " if(!el)return; clearInterval(t); el.click();"
               " if(%(close)s) setTimeout(closeConfig, 120); }, 50); }")
 
+# 一个长模型名（顶栏下拉量宽要真的看得见全名，见 render_check 场景 BE）
+_LONG_MODEL = "deepseek-reasoner-2026-09-extended-preview-32k"
+
 BOOT = {
     "chat": ("setTimeout(function(){ META = DATA.meta; PROVS = DATA.providers;"
              " CUR = DATA.meta.id; renderHeader(); }, 80);"),
@@ -87,6 +90,11 @@ BOOT = {
     "prov-use-chat": ("setTimeout(function(){ META = DATA.meta; PROVS = DATA.providers;"
                       " CUR = DATA.meta.id; renderHeader(); }, 60);"
                       "setTimeout(" + (_CLICK_USE % {"close": "true"}) + ", 140);"),
+    # 长模型名：核对顶栏下拉量宽后是**完整**显示，且没把左邻右舍挤掉
+    "model-long": ("setTimeout(function(){ META = DATA.meta; META.model = '%s';"
+                   " PROVS = {current:'deepseek', providers:[{id:'deepseek', name:'DeepSeek',"
+                   " models:['%s','deepseek-chat','deepseek-reasoner']}]};"
+                   " CUR = DATA.meta.id; renderHeader(); }, 80);" % (_LONG_MODEL, _LONG_MODEL)),
 }
 
 
