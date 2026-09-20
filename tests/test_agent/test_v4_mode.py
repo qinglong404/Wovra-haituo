@@ -704,3 +704,87 @@ def test_fallback_skips_main_and_unforked(monkeypatch, tmp_path):
     assert next(e for e in task.registry if e["id"] == "A")["ctx_cur"] == 99999
     agent._maybe_fall_back_to_public({"seq": 9, "active_view": "Main"})
     assert not any("回落" in str(h.get("detail")) for h in task.history)
+
+
+def test_receiver_does_not_see_the_router_step(monkeypatch, tmp_path):
+    """接手方**看不到路由器那一步**（2026-09-18 修，V4 断线第二处）。
+
+    `route_to` 的回执是写给**转出方**的（"就此停手——不要再自己动手……下一步就是
+    它干活"），接手方读到它就会当场停手。实测会话 `20260920-135936-e115aa` 的 R5：
+    主 agent 转给 A 之后，A 只写了句"已转给 A 接手"就收尾——**没人干活**。
+    视图路径早有 `_strip_router_steps` + `_handoff_lines`，V4 取消重组后那条路不再走；
+    现在 fork 分支与 managed 分支都经 `_current_round_for`，两处都不再漏。
+    """
+    agent, task = _agent(monkeypatch, tmp_path, [])
+    task.registry.append({"id": "A", "name": "前端", "files": ["webui/x.js"],
+                          "forked_at": 1})
+    agent.rounds = [{
+        "seq": 1, "active_view": "A", "route_hops": 1, "end_state": "open",
+        "route_handoff": {"from": "Main", "to": "A", "reason": "前端渲染缺陷"},
+        "events": [
+            make_event("R1-E01", "user", {"role": "user", "content": "按钮点了没反应"}),
+            make_event("R1-E02", "tool_call", {
+                "role": "assistant", "content": "",
+                "tool_calls": [{"id": "r1", "type": "function",
+                                "function": {"name": "route_to",
+                                             "arguments": json.dumps(
+                                                 {"agent": "A", "reason": "前端"})}}],
+            }),
+            make_event("R1-E03", "tool_result", {
+                "role": "tool", "tool_call_id": "r1",
+                "content": "已转交 A（前端）：它在本回合内直接接手。**就此停手**"
+                           "——不要再自己动手；下一步就是它干活。",
+            }, tool_name="route_to"),
+        ],
+    }]
+    agent.current_round = agent.rounds[0]
+    agent.messages = [e["message"] for e in agent.rounds[0]["events"]]
+
+    body = "\n".join(str(m.get("content") or "") for m in agent._assemble_messages())
+
+    assert "就此停手" not in body, "接手方读到了写给转出方的回执——它会当场停手"
+    assert "已转交 A（" not in body
+    assert "[回合内转交]" in body, "接手方没拿到'这活现在在你手上、直接干'的说明"
+    assert "请直接动手把这一轮干完" in body
+    assert "不要再转回主 agent" in body
+
+
+def test_route_to_self_guard_compares_ids_not_names(monkeypatch, tmp_path):
+    """**转给自己**要按 **id** 拦（2026-09-18 修，R5"没人干活"的机制那一半）。
+
+    `active_view` 存的是**名字**（既有约定），而入参 id/名字任一种写法都收——直接比
+    字符串会漏。实测会话 `20260920-135936-e115aa` 的 R5：A 接手的轮里 `active_view`
+    是名字 `Main（主agent）-1`，模型又调 `route_to(agent="A")` 时两边不相等、没被拦下，
+    轮上留下一条自转记录，活没人干。
+    """
+    agent, task = _agent(monkeypatch, tmp_path, [])
+    task.registry.append({"id": "A", "name": "Main（主agent）-1", "files": ["webui/x.js"]})
+    agent.current_round = {"seq": 1, "active_view": "Main（主agent）-1",
+                           "route_hops": 0, "events": []}
+    agent.rounds = [agent.current_round]
+
+    out = agent.route_to("A", "前端的事")          # 入参是 id，当前视图存的是名字
+
+    assert "不要再转给自己" in out, f"自转没被拦下：{out}"
+    assert agent._pending_route == ""             # 没登记转交
+
+
+def test_domain_name_carrying_main_agent_identity_is_renamed(monkeypatch, tmp_path):
+    """名字里带**主 agent 身份**的节点按它管的文件改名（2026-09-18，用户"这么随意吗？"）。
+
+    模型在上下文里见过职责表的 `Main（主agent）：…` 那一行，就把主 agent 当树根，产出
+    `Main（主agent）-1`／`-2` 当域的名字——而**名字即身份**（路由/页面/执行者索引都按
+    名字认人），这名字会被读成"主 agent 的变体"。
+    """
+    agent, task = _agent(monkeypatch, tmp_path, [])
+    task.registry = [{"id": "Main", "name": "主agent", "files": []}]
+    names = agent._land_domains_incremental([
+        {"name": "Main（主agent）-1",
+         "files": ["webui/index.html", "scripts/a.py", "scripts/b.py"]},
+        {"name": "前端页面", "files": ["webui/x.js"]},
+    ])[0]
+
+    got = sorted(str(e.get("name")) for e in task.registry if e.get("id") != "Main")
+    assert got == ["scripts", "前端页面"], got     # 带主 agent 身份的那个被机械改名
+    assert "Main（主agent）-1" in "\n".join(
+        str(h.get("detail")) for h in task.history)   # 原名留痕，可复核

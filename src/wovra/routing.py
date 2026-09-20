@@ -269,14 +269,23 @@ def identity_card(name: str, registry: Optional[Iterable[dict]]) -> list[str]:
     entry = _find(registry, name)
     if entry is None:
         return [f"[当前身份] {name}（注册表无此条目——请核对分裂产物）"]
-    fds = "、".join(str(f) for f in (entry.get("file_domains") or [])) or "未划定"
+    # **归属读 `files`**（2026-09-18 修）：V4 落地把归宿写在 `files` 里
+    # （`file_domains` 是旧链路的前缀式口径，`_bind_files_by_path` 早把它清空重建了）。
+    # 此前只读 `file_domains` → 身份卡永远显示"所有权文件域：未划定"，而下面第 2 条
+    # 判据（"产出整个落在别人的域里 → 转给它"）就据此生效——**已归域的 agent 把自己
+    # 的活转了出去**（实测会话 20260920-135936-e115aa 的 R5：主 agent 转给 A，A 接手后
+    # 又转了一次，转完就收尾，**没人干活**）。
+    owned = [str(f) for f in (entry.get("files") or []) if str(f).strip()]
+    if not owned:
+        owned = [str(f) for f in (entry.get("file_domains") or []) if str(f).strip()]
+    fds = "、".join(owned) or "未划定"
     lines = [
         f"[当前身份] {entry.get('id')}（{entry.get('name')}）："
         f"{entry.get('description') or '（无描述）'}"
     ]
     if entry.get("goal"):
         lines.append(f"目标：{entry['goal']}")
-    lines.append(f"所有权文件域：{fds}")
+    lines.append(f"**你的文件**（这几个文件你能读写改删，别人的只读）：{fds}")
     lines.append(
         # V4：上下文是**全体共享的一份公共历史**（2026-09-17 "取消重组"），不再按职责域
         # 各切一份。旧文案写的是"你只看到属于自己这摊活的历史——其他职责域的内容不在你的

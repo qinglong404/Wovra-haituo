@@ -134,7 +134,12 @@ class _AssemblyMixin:
         fork_base = self._fork_baseline(view_name, past)
         if fork_base is not None:
             msgs = list(fork_base)
-            msgs.extend(self._current_round_messages())
+            cur_msgs, handoff = self._current_round_for(view_name)
+            msgs.extend(cur_msgs)
+            if handoff is not None:
+                msgs.append(_runtime_reminder(
+                    "\n".join(self._handoff_lines(view_name, handoff))
+                ))
             return msgs
 
         # ---- managed：未整理全量，已整理紧凑视图 --------------------
@@ -282,7 +287,7 @@ class _AssemblyMixin:
         msgs.extend(view_msgs)
         # 当前轮与上一已整理轮之间的同一处补缝（检查点把 tool_call 留在
         # 上轮、结果落在本轮开头的形态）
-        cur_msgs = self._current_round_messages()
+        cur_msgs, handoff_here = self._current_round_for(view_name)
         # 补缝先算（判据是 cur_msgs[0] 是不是 tool 结果），通知后插——通知是
         # user 消息，先插会把 tool 结果挤到它后面，撞 tool 悬空（严格端点 400）。
         if (prev_was_compact and cur_msgs
@@ -294,6 +299,12 @@ class _AssemblyMixin:
                     cur_msgs = cur_msgs[1:]
         cur_msgs = self._with_file_change_notice(cur_msgs)
         msgs.extend(cur_msgs)
+        if handoff_here is not None:
+            # 接手说明放当前轮尾部（同视图路径）：告诉它"这活现在在你手上、
+            # 用户原话就是上一条、直接动手干完"。
+            msgs.append(
+                _runtime_reminder("\n".join(self._handoff_lines(view_name, handoff_here)))
+            )
         # 信封绝对尾部（2026-09-08 用户拍板，D 组实证）：todo/TaskState/
         # 文件地图是高频变化状态，放在当前轮事件之前时每次变化都作废其
         # 后全部前缀——D 段1 26 次 todo 变化把命中率砸到 77.5%（段2/3
@@ -338,6 +349,21 @@ class _AssemblyMixin:
         for item in pending[-8:]:
             out.append(f"- 来自 {item.get('from') or '?'}：{item.get('message') or ''}")
         return out
+
+    def _current_round_for(self, view_name: str) -> tuple[list[dict], Optional[dict]]:
+        """当前轮消息 ＋（接手方）剥掉"路由器那一步"并给出转交说明。
+
+        **接手方不能看到 `route_to` 的回执**（2026-09-18 修，V4 断线第二处）：
+        那条回执是写给**转出方**的（"就此停手——不要再自己动手……下一步就是它干活"），
+        接手方读到它就会当场停手——实测 R5（会话 20260920-135936-e115aa）主 agent
+        转给 A 之后，A 只写了句"已转给 A 接手"就收尾，**没人干活**。
+        视图路径早有这一套（`_strip_router_steps` + `_handoff_lines`），V4 取消重组后
+        那条路不再走；fork 分支与 managed 分支现在都经这里，不再各漏一处。
+        """
+        cur = self._current_round_messages()
+        if v4_enabled() and str(view_name or "") != views_module.MAIN_AGENT_ID:
+            return self._strip_router_steps(cur)
+        return cur, None
 
     def _active_view(self) -> str:
         """本轮生效的视图名（无标记或开关关闭时返回主 agent）。

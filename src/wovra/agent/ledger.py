@@ -409,7 +409,14 @@ class _LedgerMixin:
                 "这一轮直接自己处理。"
             )
         current = self.current_round or {}
-        if target == str(current.get("active_view") or ""):
+        # **按 id 比"是不是转给自己"**（2026-09-18 修）：`active_view` 存的是**名字**
+        # （既有约定），而入参 id/名字任一种写法都收——直接比字符串会漏。实测会话
+        # `20260920-135936-e115aa` 的 R5：A 接手的轮里 `active_view` 是名字
+        # `Main（主agent）-1`，模型再调 `route_to(agent="A")` 时两边不相等、没被拦下，
+        # 轮上留下一条自转记录，**活没人干**。这里统一折算成 id 再比。
+        now_id = str((self._registry_entry(str(current.get("active_view") or "")) or {})
+                     .get("id") or "")
+        if now_id and now_id == str(entry.get("id")):
             return f"route_to：本轮已经由 {target} 接手，不要再转给自己。"
         hops = int(current.get("route_hops") or 0)
         cap = max_route_hops()

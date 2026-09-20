@@ -2500,6 +2500,28 @@ class _MaintenanceMixin:
                 out.append(path)
         return out
 
+    @staticmethod
+    def _clean_domain_name(name: str, entry: dict) -> str:
+        """名字里带**主 agent 身份**的，按它实际管的文件改个机械名（原地返回新名）。
+
+        2026-09-18 实测（会话 `20260920-135936-e115aa`）：模型在上下文里见过职责表的
+        `Main（主agent）：…` 那一行，就把主 agent 当成树根，产出 `Main（主agent）-1`／
+        `-2` 当两个域的名字——而**名字即身份**（路由、页面、执行者索引都按名字认人），
+        这名字会被读成"主 agent 的变体"。改名取**多数文件的顶层目录**（机械、可复核），
+        原名与改名都留痕。
+        """
+        text = str(name or "").strip()
+        if not text:
+            return text
+        low = text.lower()
+        if not any(k in low for k in ("main", "主agent", "主 agent")):
+            return text
+        files = [str(f) for f in (entry.get("files") or []) if str(f).strip()]
+        tops = [f.split("/")[0] for f in files if "/" in f]
+        if not tops:
+            return text
+        return max(set(tops), key=tops.count)
+
     def _land_domains_incremental(self, domains: list) -> tuple[list[str], list[str], list[str]]:
         """**增量落地**分裂产物（V4）：名字即身份，只增不重排。
 
@@ -2525,6 +2547,17 @@ class _MaintenanceMixin:
             name = str(entry.get("name") or "")
             if not name:
                 continue
+            # 名字里带主 agent 身份 → 机械改名（见 `_clean_domain_name`）
+            cleaned = self._clean_domain_name(name, entry)
+            if cleaned != name:
+                if self.task is not None:
+                    self.task.record(
+                        "maintenance",
+                        f"增量落地：节点名「{name}」是主 agent 的名字/编号形态，"
+                        f"按它管的文件改名为「{cleaned}」（名字即身份，不能顶主 agent 的名）",
+                    )
+                name = cleaned
+                entry["name"] = cleaned
             existing = by_name.get(name)
             how = "名字"
             if existing is None:

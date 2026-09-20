@@ -740,6 +740,16 @@ async function loadSessions(){
     if(fv)fv.textContent=`后端启动 ${d.server_started||'—'} · 页面 ${document.lastModified}`;
     const sig=sessSig(SESSIONS);   // 数据没变就不重建：列表不再每 5 秒闪一次/跳一次
     if(sig!==SESS_SIG){SESS_SIG=sig;renderList()}
+    // **当前会话变了就重取元数据**（2026-09-18 修）：维护/分裂跑在**服务端后台线程**里，
+    // 轮一闭合就没有作业了——而元数据原先只在"开着轮"或"有人手动刷新"时才重取，于是
+    // ① 结构树落地后**项目页要手动刷新**才见；② 维护条停在最后一次读数（"⏳ 整理中…已 0s"）。
+    // 这条 5 秒轮询是**空闲时唯一在跑的通道**，拿当前会话的摘要做签名，一变就重画。
+    const me=CUR?SESSIONS.find(x=>x&&x.id===CUR):null;
+    if(me&&!LIVE.job){
+      const cs=sessSig([me]);
+      if(window._curSig&&cs!==window._curSig){window._curSig=cs;select(CUR)}
+      else if(!window._curSig)window._curSig=cs;
+    }
     if(!CUR&&SESSIONS.length)select(SESSIONS[0].id);
   }catch(e){$('#list').innerHTML='<div class="empty">API 不可达：'+esc(e.message)+'</div>'}
 }
@@ -832,6 +842,9 @@ async function select(id){
     LIVE.seq=(META.round_list||[]).slice(-1)[0]?.seq||0;   // 直播中的轮已落 round_list
   }
   renderHeader();renderTab();
+  // 记下"这一版元数据对应的摘要签名"：5 秒轮询拿它比对，变了就重取（见 loadSessions）
+  const meS=SESSIONS.find(x=>x&&x.id===id);
+  window._curSig=meS?sessSig([meS]):'';
   watchMaintenance();   // 打开一个"后台还在整理"的会话：界面要自己跟上（§86）
 }
 /* 顶部六格（Σprompt/缓存命中/LLM 调用/轮次/工具调用/TTFT 均值）**单独一份渲染器**
@@ -4328,7 +4341,21 @@ document.addEventListener('keydown',e=>{
 
 /* ---------- 启动 ---------- */
 loadSessions();
-POLL=setInterval(loadSessions,5000);
+/* **空闲时也要有人拉状态**（2026-09-18 修）：`pollPlan` 原先只由 `pollLive` 调用，而
+   `pollLive` 在没有直播作业时立刻返回——于是一轮闭合、维护在服务端后台跑的那几十秒里，
+   前端**一次都不再拉**：维护条停在最后一次读数（"⏳ 整理中…已 0s"），维护真跑完了也没人
+   知道（用户报的正是这个）。这条 5 秒轮询是空闲时唯一在跑的通道，让它顺带拉 /plan
+   （`pollPlan` 自带节流与门，没在跑维护时它自己会退出）。 */
+POLL=setInterval(async()=>{
+  await loadSessions();
+  if(!LIVE.job)pollPlan();
+},5000);
+/* 切回前台补一次：后台标签页的定时器会被浏览器节流，回来时先把变化补上 */
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)return;
+  loadSessions();
+  if(!LIVE.job)pollPlan();
+});
 </script>
 </body>
 </html>

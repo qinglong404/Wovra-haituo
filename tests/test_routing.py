@@ -135,11 +135,16 @@ def test_identity_card_states_shared_history_and_handoff():
     （产出在我的域、但要参考别处现状）逼成没人执行；文件系统是共享的，读不改归属。
     """
     card = "\n".join(routing_module.identity_card("工具层", _registry()))
-    assert "所有权文件域：src/wovra/tools/" in card
+    # **归属读 `files`（V4 的归宿），`file_domains` 只是旧链路的前缀口径**（2026-09-18 修）：
+    # 此前只读 `file_domains`，而 V4 落地把归宿写在 `files` 里 → 卡片永远显示"未划定"，
+    # 下面那条"产出整个落在别人的域里 → 转给它"的判据就据此生效，**已归域的 agent 把
+    # 自己的活转了出去**（实测会话 20260920-135936-e115aa 的 R5：转完就收尾，没人干活）。
+    assert "你的文件" in card
+    assert "src/wovra/tools/" in card
+    assert "未划定" not in card
     assert "上下文纪律" in card
     assert "全体共享的一份" in card            # V4：同一份公共历史
     assert "文件归属" in card                  # 按域分的只有归属
-    assert "所有权文件域" in card
     assert "route_to" in card and "consult" in card
     assert "接活判据" in card and "交付物" in card
     assert "新需求尤其如此" in card            # 新需求就地干，别转走
