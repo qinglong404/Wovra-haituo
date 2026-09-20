@@ -137,21 +137,25 @@ def max_turns() -> int:
 
 def image_converge_note(count: int, hard: int) -> str:
     """软线提示：把"该下结论了"写进工具结果（模型看得见，且随轮落盘）。"""
-    return (f"[看图预算] 本回合 view_image 已调用 {count} 次（硬上限 {hard}）。"
+    return (f"[看图预算] 本回合已看图 {count} 次（硬上限 {hard}）。"
             f"反复裁剪/放大同一张图的边际收益很低——现在应基于**已看过的**图像"
             f"下结论并标注不确定处，或改走文本路线（page_text / read_file / search_files）。")
 
 
 def image_budget_refusal(count: int, hard: int) -> str:
     """硬线拒绝：本次调用不执行（不注入新图），要求就地收口。"""
-    return (f"[看图预算用尽] 本回合 view_image 已调用 {count} 次（上限 {hard}），"
+    return (f"[看图预算用尽] 本回合已看图 {count} 次（上限 {hard}），"
             f"本次**未执行**、没有新图像注入。请基于已看过的图像给出结论："
             f"最有把握的答案 + 明确标注不确定的部分；确需再看图的，改用文本工具"
             f"（page_text / read_file / search_files），或把问题交回用户。")
 
-# 会**消耗视觉模型**的工具。`screenshot` 只往盘上写 PNG、本身不注入图像
-# （要看到还得再 view_image），所以它不在预算里——挡它挡不住看图循环。
-_VISION_TOOLS = frozenset({"view_image"})
+# 会**注入图像**的工具（截图即投递，2026-09-18 合并两步）：两个都吃看图预算——
+# 不约束截图就等于留了一条"绕过预算无限看图"的路（两者烧的是同一笔钱）。
+_VISION_TOOLS = frozenset({"view_image", "screenshot"})
+
+# 到硬线**拒绝执行**的那些：截图还兼着"落盘留档/给人看"的用途，到线只撤掉它的
+# 投递标记（图仍在盘上、人还能看），不拒绝执行。
+_VISION_REFUSED = frozenset({"view_image"})
 
 # 维护调用（org/split）是否把 tools 收窄为单一出口工具。
 # 默认 False = 用**与工作对话完全相同的** tools 数组（缓存复议结论，

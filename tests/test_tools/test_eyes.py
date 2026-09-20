@@ -246,7 +246,63 @@ def test_screenshot_reports_clamped_request(eye_root, monkeypatch):
     assert "已截图" in out
 
 
-def test_screenshot_ceiling_matches_server_hard_limit():
+def test_screenshot_result_carries_delivery_marker(eye_root, monkeypatch):
+    """截图**一步到位**（2026-09-18）：落盘即排进投递队列，不必再调 view_image。
+
+    合并前是两步：screenshot 只写盘、再 view_image 一次才看到图——同一件事两次
+    往返。合并后判据是三条：结果里带投递标记、标记能被装配层认出、且不出现
+    "接着调 view_image" 这类两步指引。
+    """
+    monkeypatch.setattr(eyes, "find_browser", lambda: "fake-chrome")
+    monkeypatch.setattr(eyes, "_run_browser", _fake_shot())
+    (eye_root / "a.html").write_text("<html></html>", encoding="utf-8")
+
+    out = screenshot("a.html", width=320, height=200)
+
+    assert "【图片】path=" in out
+    rel = eyes.EYE_MARKER_RE.findall(out)
+    assert len(rel) == 1                       # 恰好一条投递标记
+    assert eyes.load_image_part(rel[0]) is not None, "标记指向的图要真能加载"
+    assert "排入投递队列" in out and "下一次回复" in out
+    assert "尚未" in out and "不要声称已查看" in out
+    assert "请调 view_image" not in out          # 不再教两步走
+
+
+def test_screenshot_over_limit_does_not_promise_delivery(eye_root, monkeypatch):
+    """超限的图**不当投递**：结果里不许留下会让模型以为"下次就能看到"的标记。
+
+    否则工具结果那句"下一次回复里出现"就是假的，模型会在这个前提下描述画面
+    （2026-09-15 的同一类事故：把"已调用"当成"已看到"）。
+    """
+    monkeypatch.setattr(eyes, "find_browser", lambda: "fake-chrome")
+    monkeypatch.setattr(eyes, "_run_browser", _fake_shot(actual=(4000, 100)))
+    monkeypatch.setenv("WOVRA_IMAGE_MAX_SIDE", "3000")
+    (eye_root / "a.html").write_text("<html></html>", encoding="utf-8")
+
+    out = screenshot("a.html", width=4000, height=100)
+
+    assert eyes.EYE_MARKER_RE.findall(out) == []      # 没有投递标记
+    assert "不会" in out and "送进你的视野" in out
+    assert "重截" in out                              # 给出可行动的做法
+
+
+def test_drop_eye_marker_removes_queue_line(eye_root, monkeypatch):
+    """到看图硬线：撤掉投递标记并说明原因（截图本身仍执行、图仍在盘上）。"""
+    monkeypatch.setattr(eyes, "find_browser", lambda: "fake-chrome")
+    monkeypatch.setattr(eyes, "_run_browser", _fake_shot())
+    (eye_root / "a.html").write_text("<html></html>", encoding="utf-8")
+    out = screenshot("a.html", width=320, height=200)
+
+    dropped = eyes.drop_eye_marker(out, 12, 12)
+
+    assert eyes.EYE_MARKER_RE.findall(dropped) == []
+    assert "没有" in dropped and "排进投递" in dropped
+    assert "已截图" in dropped                        # 落盘这份事实照旧在
+    # 标记不在的结果 = 装配层不会注入（图看不见，也不该说看得见）
+    assert eyes.drop_eye_marker("没有标记的文本", 1, 1) == "没有标记的文本"
+
+
+
     """上限必须 ≤ 服务端硬上限：超了就是"截得出、看不见"的废图。
 
     实施中的真实教训（2026-09-15）：先按"浏览器能出图"把上限抬到 20000，

@@ -51,6 +51,25 @@ EYE_MARKER_RE = re.compile(
     r"""(?m)^【图片】path=([^\s"'{}()<>|;*?]+\.(?:png|jpe?g|webp|gif|bmp))""",
     re.I)
 
+# 投递队列里的一条：整个标记行 + 它的"尚未进入视野"那句（到预算硬线要整条撤掉）
+EYE_QUEUE_RE = re.compile(
+    r"""(?m)^【图片】path=[^\n]*\n⚠ 本图\*\*尚未\*\*进入你的视野：[^\n]*\n?""",
+    re.I)
+
+
+def drop_eye_marker(text: str, count: int, hard: int) -> str:
+    """撤掉结果里的投递标记（图仍在盘上、人还能看），并说明为何没投递。
+
+    到看图硬线时用：截图本身照常执行（它兼着落盘留档的用途），只是这次不再
+    往上下文里塞图。
+    """
+    if EYE_QUEUE_RE.search(text or "") is None:
+        return text
+    done = EYE_QUEUE_RE.sub("", text)
+    return (f"{done}⚠ 本回合已看图 {count} 次（上限 {hard}），这张图**没有**排进投递"
+            f"队列——你看不到它（已落盘，路径见上）。请基于已看过的图像收口，"
+            f"或改走文本路线（page_text / read_file）。")
+
 # 单张图上限（base64 后 ×1.37 进请求体；超过就不该塞进上下文）
 _MAX_IMAGE_BYTES = 12_000_000
 
@@ -170,7 +189,8 @@ def page_text(target: str, wait_ms: int = 0) -> str:
 
     看界面优先用这个：文字、按钮名、表格数据、JS 渲染后的内容都在这里，
     又便宜又准。**只有"配色/重叠/对齐"这类文字量不出来的事才需要
-    screenshot + view_image**（视觉是多模态模型的加分项，不是必需项）。
+    screenshot**（它截完就把图排进投递队列；视觉是多模态模型的加分项，
+    不是必需项）。
 
     target 传工作区内相对路径（如 webui/index.html）或 http(s) URL。
     页面有 JS 渲染时传 wait_ms（毫秒）等它画完。
@@ -435,9 +455,11 @@ def screenshot(target: str, width: int = 1280, height: int = 800,
     时模型看不到；局部
     信息（某个按钮/某段文字/某个控件）用小窗口按需截，长内容分几次截。
 
-    返回：截图路径 + 尺寸 + **像素统计**（平均亮度、明暗分布、主色）。
-    统计就是为了让"全黑/全白/崩版"当场可见，不必等你调 view_image。
-    看到图本身请接着调 view_image(path)。
+    返回：截图路径 + 尺寸 + **像素统计**（平均亮度、明暗分布、主色）+ 一行
+    `【图片】path=…` 标记。统计就是为了让"全黑/全白/崩版"当场可见。
+    **图随本次结果排进投递队列**（延迟投递）：下一次回复里你才看到它，本次
+    不得声称已查看；图上解不出尺寸、或超过图片上限时不会投递，结果里会说明
+    原因并让你只截需要的区域重截——那时才需要（也只该）重截一次。
     """
     resolved, note = _resolve_target(target)
     if resolved is None:
@@ -504,27 +526,42 @@ def screenshot(target: str, width: int = 1280, height: int = 800,
     if actual and max(actual) > _side_limit():
         lines.append(
             f"⚠ 此图 {actual[0]}×{actual[1]} 超过图片上限 {_side_limit()}px/边"
-            f"——view_image 时模型**看不到**（图越大越费 token）。"
+            f"——不会投递给模型（图越大越费 token），本张只有人能看。"
             f"请只截需要的**区域**：调小 width/height（例如 1024×768 截局部），"
             f"长内容分几次截不同高度。"
         )
     warn = ("\n".join(lines) + "\n") if lines else ""
+    # 这次截图**本身就是一次看图请求**（2026-09-18 合并两步）：图随本次工具结果
+    # 排进投递队列，下一次请求送达——不必再调 view_image。
+    reason = image_reject_reason(rel) if actual else "没解出图头尺寸"
+    if reason:
+        tail = (f"⚠ 这张图**不会**送进你的视野：{reason}；"
+                f"眼下只有人能看它。要真的看到就只截需要的区域重截一次。")
+    else:
+        hint = f"　关注点：{note.strip()[:200]}" if note and note.strip() else ""
+        tail = (f"【图片】path={rel}{hint}\n"
+                f"⚠ 本图**尚未**进入你的视野：它随本次结果排入投递队列，"
+                f"**下一次回复**里作为图像出现。在此之前不要声称已查看、"
+                f"也不要描述画面内容。")
     return (f"已截图 {rel}（{size:,} 字节，"
             f"{'窗口' if not warn else '实际'} "
             f"{actual[0] if actual else width}×{actual[1] if actual else height}"
             f"，请求 {width}×{height}，{note}）\n"
-            f"{warn}{stats}\n看这张图请调 view_image('{rel}')。")
+            f"{warn}{stats}\n{tail}")
 
 
 # ---- 看图 ---------------------------------------------------------------------
 
 def view_image(path: str, note: str = "") -> str:
-    """把一张已落盘的图片送进你的视野（多模态）。
+    """把一张**已经落盘**的图片送进你的视野（多模态）。
 
-    path 传工作区内相对路径（screenshot 的返回值里就有）。⚠ **本工具是延迟
-    投递**：图片在**下一次请求**才出现在上下文尾部——本次调用你**还没看到
-    它**，不得据此声称"已查看"或描述画面内容（TOOLING_REVIEW.md §3.2 记的
-    正是"把已调用当成已看到"导致的幻觉式确认）。
+    ⚠ 截图不必两步走：`screenshot` 落地时就把图排进了投递队列，本工具用于
+    看**别的来源**已落盘的图（用户给的、别的工具产出的）。
+
+    path 传工作区内相对路径。⚠ **本工具是延迟投递**：图片在**下一次请求**
+    才出现在上下文尾部——本次调用你**还没看到它**，不得据此声称"已查看"或
+    描述画面内容（TOOLING_REVIEW.md §3.2 记的正是"把已调用当成已看到"
+    导致的幻觉式确认）。
 
     图每边超过图片上限（默认 3000px，省 token）或服务端硬上限
     （8192px，发不出去）时**不会投递**，返回值会说明原因——那时请只截需要的

@@ -41,6 +41,7 @@ from .support import (
     org_watermark as _env_org_watermark,
     _READ_ONLY_TOOLS,
     _VISION_TOOLS,
+    _VISION_REFUSED,
     _action_word,
     _runtime_reminder,
     _sanitize_json_strings,
@@ -1705,7 +1706,7 @@ class _CoreMixin:
             return blocked
         # 看图预算（2026-09-16，GAIA §2）：到硬上限就不再执行——不注入新图、
         # 不产生新开销，让模型就地收口，而不是靠超时把整轮掐死
-        if name in _VISION_TOOLS and self._image_view_count() >= _env_image_views_max():
+        if name in _VISION_REFUSED and self._image_view_count() >= _env_image_views_max():
             return image_budget_refusal(self._image_view_count(), _env_image_views_max())
         try:
             # 文件权限守卫**按调用作用域**生效（不是构造时一绑到底）：粘性绑定
@@ -1728,8 +1729,18 @@ class _CoreMixin:
         if feedback:
             result = f"{result}\n[hooks 反馈] {feedback}"
         result = sanitize_surrogates(result)
-        if name in _VISION_TOOLS:               # 记账 + 软线收敛提示
-            result = self._count_image_view(result, str(parsed.get("path") or ""))
+        if name in _VISION_TOOLS:               # 记账 + 软线收敛提示 + 硬线撤标记
+            # `view_image` 的路径在参数里；`screenshot` 的图由它自己排进投递队列，
+            # 结果里带着 `【图片】path=…`——原位取，合并后两者记的是同一笔账。
+            path = str(parsed.get("path") or parsed.get("out") or "")
+            if name == "screenshot":
+                found = tools_module.eyes.EYE_MARKER_RE.search(result)
+                path = found.group(1) if found else ""
+            over = self._image_view_count() >= _env_image_views_max()
+            result = self._count_image_view(result, path)
+            if name == "screenshot" and over:
+                result = tools_module.eyes.drop_eye_marker(
+                    result, self._image_view_count(), _env_image_views_max())
         return result
 
     def _image_view_count(self) -> int:

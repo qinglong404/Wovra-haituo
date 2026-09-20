@@ -418,8 +418,9 @@ safety mode.
   **not injected**, and the next reply tells the model plainly "you did not see this image"
   rather than letting it improvise. A per-turn view budget (`WOVRA_IMAGE_VIEWS`, default 6) nudges
   the model to conclude from the images it has seen, and at the hard ceiling
-  (`WOVRA_IMAGE_VIEWS_MAX`, default 12) further `view_image` calls are **refused** — two visual
-  GAIA tasks had burned their full 900s re-cropping the same picture.
+  (`WOVRA_IMAGE_VIEWS_MAX`, default 12) further `view_image` calls are **refused** (`screenshot`
+  still writes the file, it just stops delivering it) — two visual GAIA tasks had burned their
+  full 900s re-cropping the same picture.
 * **Boundaries and confirmations**: commands stay inside the workspace; crossing out of it needs
   a one-time authorization recorded in `.wovra/authorized-paths.json`; destructive operations
   (`rm -r`, `git push/reset/…`) go through a **confirm gate** (y/N, with an "always this kind"

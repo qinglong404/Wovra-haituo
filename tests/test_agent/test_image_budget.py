@@ -18,9 +18,16 @@ def _agent(*, soft, hard, monkeypatch):
         return f"已注入图片: {path}"
 
     def screenshot(target: str, width: int = 1280, height: int = 800) -> str:
-        """截图（测试替身）。"""
+        """截图（测试替身）：与真工具同款——结果里带投递标记。"""
         seen["shots"] += 1
-        return "已截图: shot.png"
+        seen.setdefault("last_out", "")
+        out = ("已截图 shot.png（1,024 字节，窗口 1280×800）\n"
+               "像素统计：1280×800　平均亮度 16.8/255\n"
+               "【图片】path=shot.png\n"
+               "⚠ 本图**尚未**进入你的视野：它随本次结果排入投递队列，"
+               "**下一次回复**里作为图像出现。")
+        seen["last_out"] = out
+        return out
 
     agent = _agent_with([view_image, screenshot])
     agent.current_round = {"image_views": 0}
@@ -65,13 +72,21 @@ def test_repeat_image_request_gets_a_note(monkeypatch):
     assert agent.current_round["image_paths"] == ["a.png", "b.png"]
 
 
-def test_image_budget_counts_only_vision_tools(monkeypatch):
-    """screenshot 只落盘、不注入图像，不进预算（挡它挡不住看图循环）。"""
-    agent, seen = _agent(soft=1, hard=2, monkeypatch=monkeypatch)
-    for _ in range(5):
-        agent._invoke_tool("screenshot", '{"target": "https://example.com"}')
-    assert agent.current_round["image_views"] == 0
-    assert seen["shots"] == 5
+def test_vision_budget_charges_screenshot_too(monkeypatch):
+    """截图**即投递**（2026-09-18 合并两步）：它也吃看图预算。
+
+    此前 screenshot 只落盘、要再调一次 view_image 才看到图——两步同一件事，
+    多一次往返、还多一次"该不该再看"的判断。合并后若不计账，就等于留了一条
+    绕过预算无限看图的路（两者烧的是同一笔钱）。
+    """
+    agent, seen = _agent(soft=1, hard=1, monkeypatch=monkeypatch)
+    agent._invoke_tool("screenshot", '{"target": "https://example.com"}')
+    assert agent.current_round["image_views"] == 1
+    assert seen["shots"] == 1
+    # 到硬线：截图**照常执行**（还兼着落盘留档、给人看的用途），只是不再投递
+    out = agent._invoke_tool("screenshot", '{"target": "https://example.com"}')
+    assert seen["shots"] == 2, "硬线不该把落盘留档一起拒掉"
+    assert "没有" in out and "排进投递" in out
 
 
 def test_image_budget_without_round_does_not_crash(monkeypatch):

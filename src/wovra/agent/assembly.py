@@ -927,7 +927,7 @@ class _AssemblyMixin:
             # 让模型知道该走文本路（page_text / read_file）——见 vlm_ready。
             # 形态与注入路径一致（content 是 parts 列表），下游不必分两套解析。
             return {"role": "user", "content": [{"type": "text", "text": (
-                "（本轮调用了 view_image，但**当前模型不支持图像输入**，图没有"
+                "（本轮截了图/调了 view_image，但**当前模型不支持图像输入**，图没有"
                 "发过来——你看不到它，不要描述其内容。页面内容请用 page_text 读"
                 "渲染后的文字；只有配色/重叠这类必须看像素的事才需要换多模态模型。）"
             )}]}

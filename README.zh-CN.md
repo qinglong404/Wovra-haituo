@@ -396,8 +396,8 @@ WOVRA_TASKS_ROOT=/tmp/demo wovra serve   # 用另一份数据目录起演示实�
   服务端硬上限 **8192px**（`WOVRA_IMAGE_HARD_MAX_SIDE`，实测裁定：8192 收、8193 拒）；
   超限的图**不注入**，并在下一次回复里明确告诉模型"这张图你没看到"（而不是让它编）。
   另有每回合看图预算（`WOVRA_IMAGE_VIEWS`，默认 6）提示模型基于已看过的图收口，到硬上限
-  （`WOVRA_IMAGE_VIEWS_MAX`，默认 12）后续 `view_image` **直接拒绝执行**——GAIA 里两道视觉题
-  就是反复裁同一张图把 900s 烧完的。
+  （`WOVRA_IMAGE_VIEWS_MAX`，默认 12）后续 `view_image` **直接拒绝执行**（`screenshot` 照常
+  落盘，只是不再投递）——GAIA 里两道视觉题就是反复裁同一张图把 900s 烧完的。
 * **越界与确认**：命令默认限定在工作区内；跨工作区访问需**授权一次**并记入
   `.wovra/authorized-paths.json`；`rm -r`、`git push/reset/…` 等破坏性操作走**确认门**
   （y/N，可"以后同类"）；设备只读白名单（`/dev/tty*`、`/sys/bus/usb/devices` 等）允许
