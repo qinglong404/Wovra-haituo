@@ -96,6 +96,12 @@ function parseInto(root, html){
       const dm = /[^\s=]+="[^"]*"/g; let a;
       while((a = dm.exec(attrs))){
         const eq=a[0].indexOf('='); const k=a[0].slice(0,eq); const v=a[0].slice(eq+1);
+        // **每个属性都留在 `_attrs` 上**（2026-09-20 修桩）：此前 `getAttribute`
+        // 是个 `return null` 的空桩，而产品代码用 `el.getAttribute('data-call')`
+        // 读工具卡标识——真浏览器读得到、桩里恒空，"直播区把自己画的卡当成
+        // 官方画过的从而不再画"这类缺陷在仪器里永远显不出来（踩过）。
+        // 真 DOM 的语义：属性谁都能读；桩要一样。
+        (el._attrs = el._attrs || {})[k] = v.slice(1,-1);
         if(!k.startsWith('data-'))continue;
         const cam=k.slice(5).replace(/-([a-z])/g,(_s,x)=>x.toUpperCase());
         el.dataset[cam]=v.slice(1,-1);
@@ -184,7 +190,9 @@ function mkEl(tag){
     closest(sel){ let p=this; while(p){ if(matchOne(p,sel))return p; p=p.parentNode; } return null; },
     addEventListener(t,f){ (this._h=this._h||{})[t]=f; }, removeEventListener(){},
     fire(t,ev){ const f=this._h&&this._h[t]; if(f) f(ev||{}); },
-    setAttribute(){}, getAttribute(){return null},
+    setAttribute(n,v){ (this._attrs=this._attrs||{})[n]=String(v) },
+    getAttribute(n){ const a=this._attrs||{};
+      return Object.prototype.hasOwnProperty.call(a,n)?a[n]:null },
     scrollIntoView(){}, focus(){}, click(){}, replaceChildren(){ this.children=[]; },
     querySelector(sel){ DOMQ.n++; const g=matchAll(this,sel); DOMQ.nodes+=g.length;
                         return g.length?g[0]:null; },
@@ -2726,6 +2734,32 @@ resetLive();
   console.log('   BF 有主不报=true 没人管要报=true 公共区不报=true');
 }
 
+console.log('场景 BG｜直播区工具卡不许被自己吞掉（用户报"只看到思考块，一堆连在一起"）');
+resetLive();
+{
+  const BG = mountRound(DOM.content, 7, false, 'Main');
+  META.round_list = [{seq:7, active_view:'Main', events:0, steps_used:1}];
+  META.status = 'in_progress';
+  const bgBox = () => BG.gbox.querySelector('.livebox');
+  const bgCards = () => { const b = bgBox(); return b ? b.querySelectorAll('.tcard').length : 0 };
+  const bgThinks = () => { const b = bgBox(); return b ? b.querySelectorAll('.think-box').length : 0 };
+  const marks = [];
+  for (const n of [1, 2, 3]) {
+    applyChunk({k:'event', e:ev({id:'R7-E0' + n, type:'tool_call', agent:'Main',
+      thinking:'第' + n + '步思考',
+      tool_calls:[{id:'bg' + n, function:{name:'read_file', arguments:'{}'}}]})});
+    renderLive();
+    marks.push(bgCards());
+  }
+  if (bgCards() !== 3)
+    problems.push('BG: 直播区工具卡丢了（一轮 3 次调用，逐帧工具卡数 '
+      + marks.join('→') + '，实际 ' + bgCards() + ' 张）'
+      + '——运行中就会"只看得到思考块、一堆连在一起"，刷新后走正式渲染才正常');
+  if (bgThinks() !== 3)
+    problems.push(`BG: 思考块数不对（应 3 个，实际 ${bgThinks()})`);
+  console.log(`   BG 逐帧工具卡=${marks.join('→')} 思考块=${bgThinks()}`);
+}
+
 console.log('场景 BD｜渠道商「设为当前」当场生效：面板徽章 + 聊天页顶栏模型清单（2026-09-18 用户报）');
 // 用户报两条：点「设为当前」没反应（要关掉设置面板重开才看见），顶栏模型清单
 // 要刷新整页才生效。两条都是"改了状态没重画"，所以这条场景**真点一下**按钮，
@@ -2812,7 +2846,7 @@ Promise.all(__deferred).then(()=>{
     process.exitCode = 1;
     return;
   }
-  console.log('渲染核对：通过（59 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量全查）');
+  console.log('渲染核对：通过（60 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 工具卡不许被自己吞掉 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量全查）');
 });
 """
 

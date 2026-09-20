@@ -1942,7 +1942,16 @@ function liveDoneHtml(aid,host){
     });
     [...host.querySelectorAll('.bub')].forEach(b=>{
       if(!insideLive(b))seen.add(String(b.innerHTML||''));
-    });    seenCalls=new Set([...host.querySelectorAll('.tcard[data-call]')]
+    });
+    // **"官方画过的卡"不许把直播自己画的卡算进去**（2026-09-20 修，用户报"工具调用的
+    // 消息块不显示，只看到思考块，一堆连在一起；刷新就好了"）：`host` 是**消息块的
+    // gbox**，而直播盒子本身就挂在它里面——上面的思考/正文去重都带 `insideLive`
+    // 过滤，这张卡名单却漏了，于是直播每重建一次完成区，就把**自己刚画的卡**当成
+    // "官方已画过"而整批滤掉（`it.t==='tool'` 那条 return 直接吞掉），只剩思考块。
+    // 触发点是对上了「刷新/切页回来」：那一下缓存补齐 → `coveredEvIds()` 变 →
+    // 完成区签名变 → 重建 → 卡被自己吃掉；正式渲染随后接管（所以刷新后正常）。
+    seenCalls=new Set([...host.querySelectorAll('.tcard[data-call]')]
+      .filter(el=>!insideLive(el))
       .map(el=>String(el.getAttribute('data-call')||'')));
   }
   const out=items.filter(it=>{
