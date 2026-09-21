@@ -14,6 +14,87 @@ from wovra import task as task_module
 from wovra import views as views_module
 
 
+def test_execute_turn_failure_closes_round_as_failed(tmp_path, monkeypatch):
+    """轮内异常 → 轮收成 `failed` 并落原因（2026-09-20 修）。
+
+    原先 `_execute_turn` 的 `except Exception` 只写 job 状态，轮留在 `open`；
+    而"末轮未闭合"会永久点亮前端的"运行中/回答中"——job 早已失败却表现为
+    "一直回答中、什么都不输出"（实测会话 20260920-194452-95c01e）。
+    """
+    tasks = tmp_path / "tasks"
+    (tasks / "s1").mkdir(parents=True)
+    # 工作区要真实存在（绑定闸门会校验），并由下面 patch 的 is_bound 满足
+    (tmp_path / "ws").mkdir()
+    task = {"id": "s1", "goal": "g", "status": "in_progress",
+            "workspace": str(tmp_path / "ws"), "mode": "managed",
+            "registry": [{"id": "Main", "name": "主agent"}],
+            "rounds": [{"seq": 1, "end_state": "open", "active_view": "Main",
+                        "events": [], "user_input": {"original": "x"}}],
+            "history": []}
+    (tasks / "s1" / "task.json").write_text(
+        json.dumps(task, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tasks)
+
+    class _Boom:
+        """最小 agent：`run` 抛错；`finalize_round` 用**真实语义**（改终态并落盘）。"""
+
+        def __init__(self, task):
+            self.task = task
+            self.current_round = None
+            self.rounds = task.rounds
+            self.async_organization = True
+
+        def run(self, *_a, **_k):
+            # 模拟"第 3 次模型调用抛错"：轮已经开着、事件已落，然后异常
+            self.current_round = {"seq": 1, "end_state": "open", "events": []}
+            self.rounds = self.task.rounds = [self.current_round]
+            raise RuntimeError("模拟模型调用失败")
+
+        def finalize_round(self, end_state="open"):
+            if self.current_round is None:
+                return
+            self.current_round["end_state"] = str(end_state)
+            self.current_round = None
+            self.task.save()
+
+        def organize_backlog(self):
+            pass
+
+    boom = _Boom(task_module.Task.load("s1"))
+    monkeypatch.setattr(serve, "_build_turn_agent", lambda task: boom)
+    monkeypatch.setattr(serve, "_JOBS", {"j1": {"job_id": "j1", "task_id": "s1",
+                                                "status": "queued", "live": []}})
+    # 工作区绑定闸门：本用例测的是"轮内异常"，绑定本身由别的用例覆盖——
+    # 这里让 is_bound/workspace_root 与声明的目录一致，流程才走得到 run()。
+    from wovra.tools import safety as _safety
+    monkeypatch.setattr(_safety, "is_bound", lambda: True)
+    monkeypatch.setattr(_safety, "workspace_root", lambda: str(Path(task["workspace"]).resolve()))
+    serve._execute_turn("j1", "s1", "自检")
+
+    saved = json.loads((tasks / "s1" / "task.json").read_text(encoding="utf-8"))
+    last = saved["rounds"][-1]
+    assert last["end_state"] == "failed"          # 不再永远留在 open
+    assert "模拟模型调用失败" in str(last.get("fail_reason") or "")
+    assert serve._JOBS["j1"]["status"] == "error"
+
+
+def test_session_meta_running_needs_live_job(server, tmp_path, monkeypatch):
+    """`running` 只认活动作业；末轮未闭合不再冒充"运行中"（2026-09-20 修）。"""
+    code, body = _get(server + "/api/sessions/s1")
+    assert code == 200
+    # fixture 的 s1 没有 rounds → 没在跑
+    assert body["running"] is False
+    # 造一个"末轮 open、但没有作业"的会话 → running 仍为 False（关键回归点）
+    t = _fake_task()
+    t["rounds"] = [{"seq": 1, "end_state": "open", "events": []}]
+    (tmp_path / "tasks" / "s1" / "task.json").write_text(
+        json.dumps(t, ensure_ascii=False), encoding="utf-8")
+    code, body = _get(server + "/api/sessions/s1")
+    assert code == 200
+    assert body["running"] is False               # 不再被 open 轮点亮
+    assert body["round_open"] is True             # 但如实报出"未闭合"（驱动续跑条）
+
+
 def test_parse_llm_call_full_row():
     row = serve.parse_llm_call(
         "[working] prompt=5,226 cached=0 miss=5,226 completion=185 "

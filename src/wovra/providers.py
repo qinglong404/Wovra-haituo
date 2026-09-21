@@ -405,8 +405,11 @@ def test_provider(provider_id: str = "", model: str = "") -> dict:
     target = _probe_target(None, provider_id)
     if not (target["base_url"] or target["api_key"]):
         return {"ok": False, "error": "这个渠道商还没填端点或密钥", "ttft": None}
-    use_model = str(model or "").strip() or (
-        target["models"][0] if target["models"] else "")
+    # 模型名要取**名字**：`models` 已是对象数组（2026-09-20 模型配置页），
+    # 这里原先是 `target["models"][0]` → 拿到整个 dict 当模型名发出去，端点报
+    # `400 could not parse the JSON body`（检测/测试按钮就是这么坏的）。
+    names = model_names(target)
+    use_model = str(model or "").strip() or (names[0] if names else "")
     if not use_model:
         return {"ok": False, "error": "还没有模型名——先「拉取模型」或手工填一个",
                 "ttft": None}

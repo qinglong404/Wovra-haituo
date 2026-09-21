@@ -495,6 +495,7 @@ def _execute_turn(job_id: str, task_id: str, content: str) -> None:
     orig_ask, orig_yes = _cli_prompt.ask_user, _safety._ask_yes_no
     _cli_prompt.ask_user = web_ask_user
     _safety._ask_yes_no = web_ask_yes_no
+    agent = None          # 异常分支要用它把轮收成终态（见下面的 except）
     try:
         job["status"] = "running"
         task = task_module.Task.load(task_id)
@@ -606,8 +607,23 @@ def _execute_turn(job_id: str, task_id: str, content: str) -> None:
         job["status"] = "error"
         job["error"] = "会话被其它进程占用（请先关闭占用它的 CLI 窗口）"
     except Exception as error:  # noqa: BLE001——错误原样回给发起页
+        reason = f"{type(error).__name__}: {error}"
         job["status"] = "error"
-        job["error"] = f"{type(error).__name__}: {error}"
+        job["error"] = reason
+        # **异常也要把轮收成终态**（2026-09-20 修）：原先这里只写 job 状态、轮留在
+        # `open`，而"末轮未闭合"会永久点亮前端的"运行中/回答中"——于是一个早已失败的
+        # job 表现为"一直回答中、什么都不输出"（实测会话 20260920-194452-95c01e）。
+        # 异常不是"可续跑的中断"，它是终态：收成 `failed` 并**把原因落到轮上**（轮字段
+        # 能活过并发写，前端据此显示失败原因，不必翻日志）。
+        try:
+            if agent is not None and getattr(agent, "current_round", None) is not None:
+                agent.current_round["fail_reason"] = reason[:300]
+                if getattr(agent, "task", None) is not None:
+                    agent.task.record("turn_failed", f"本轮异常终止：{reason[:200]}")
+                agent.finalize_round("failed")
+                job["round_failed"] = True
+        except Exception:  # noqa: BLE001——收尾失败不掩盖原始错误
+            pass
     finally:
         _cli_prompt.ask_user = orig_ask
         _safety._ask_yes_no = orig_yes
@@ -1459,6 +1475,9 @@ def _round_meta(r: dict, usage: dict | None = None,
         "seq": r.get("seq"),
         "user_input": (r.get("user_input") or {}).get("original", ""),
         "end_state": r.get("end_state"),
+        # 本轮失败原因（2026-09-20）：异常终止时由 `_execute_turn` 落到轮上——
+        # 前端据此在未闭合条里说清"为什么停"，不必让人去翻服务端日志。
+        "fail_reason": str(r.get("fail_reason") or ""),
         # 整理状态：折算规则见 `_org_state_of`（**唯一折算点**）
         "org_state": _org_state_of(r, maint_running),
         # 分裂状态（2026-09-15）：running/ready/deferred/stale/rejected/failed/done——
@@ -1922,9 +1941,15 @@ class _Handler(BaseHTTPRequestHandler):
                         if j["task_id"] == m.group(1)
                         and j["status"] in ("queued", "running")]
             meta["live_job"] = live[0] if live else None
-            # **"在跑" = 有活动作业 或 末轮未闭合**（两个事实任一成立）。作业这一半
-            # 在这里才拿得到（`session_meta` 不知道作业表），故在拿到后合并。
-            meta["running"] = bool(meta.get("running") or meta["live_job"])
+            # **"在跑"只认活动作业**（2026-09-20 修）：原先口径是"有活动作业 **或**
+            # 末轮未闭合"，于是**失败/中断后留着的 open 轮**被永久当成"正在回答"
+            # ——实测会话 20260920-194452-95c01e：job 早已异常结束（`live_job=null`），
+            # 但末轮 open → 前端永久"回答中、什么都不输出"。
+            # "末轮未闭合"是**状态**（上一轮没答完），不是**动作**（正在答）——它该驱动
+            # 「未闭合条 + 续跑」（`renderOpenBar` 本来就这么判），不该冒充"运行中"。
+            meta["running"] = bool(meta["live_job"])
+            # 末轮未闭合仍如实报出（前端据此显示"⏸ 未闭合 / ▶ 续跑"）
+            meta["round_open"] = _round_open(data)
             meta["safety_mode"] = str(data.get("safety_mode") or "approve")
             meta["approved_tags"] = list(data.get("approved_tags") or [])
             # 会话级模型选择（聊天页两个下拉读它；空 = 用渠道商当前项）

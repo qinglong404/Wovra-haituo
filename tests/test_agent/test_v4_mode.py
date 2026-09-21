@@ -434,6 +434,30 @@ def test_main_cannot_read_others_files_after_split(monkeypatch, tmp_path):
     assert agent._file_permission("read", "src/wovra/attachments.py") is None
 
 
+def test_finalize_round_respects_end_state(monkeypatch, tmp_path):
+    """`finalize_round(state)` 要**真按传入的终态落盘**（2026-09-20 修）。
+
+    它原先收 `end_state` 参数却硬写 `"open"`——异常路径于是只能把轮丢在 open，
+    而"末轮未闭合"会永久点亮前端的"运行中/回答中"（实测会话
+    20260920-194452-95c01e：模型调用抛错后 job 结束、R1 留 open，页面永久
+    "回答中"且什么都不输出）。异常是终态，必须能收成 `failed`。
+    """
+    agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("a.py"))
+    round_ = {"seq": 1, "active_view": "Main", "events": [], "end_state": "open"}
+    agent.rounds = [round_]
+    agent.current_round = round_
+    agent.finalize_round("failed")
+    assert round_["end_state"] == "failed"
+    assert agent.current_round is None
+
+    # 缺省仍是 open（用户 ⏹ / 步数超限的"可续跑"语义不变）
+    round2 = {"seq": 2, "active_view": "Main", "events": [], "end_state": ""}
+    agent.rounds.append(round2)
+    agent.current_round = round2
+    agent.finalize_round()
+    assert round2["end_state"] == "open"
+
+
 def test_spawn_creates_an_agent_in_place(monkeypatch, tmp_path):
     """**就地新建**（无主的活）：`route_to(agent="new")` 建一条空条目并把本回合交给它。
 

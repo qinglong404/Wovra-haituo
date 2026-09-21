@@ -306,6 +306,12 @@ details.hist .ev{padding:10px 14px 12px;font-size:12px;color:var(--tx2);line-hei
 #openbar .ob-sub{color:var(--tx3)}
 #openbar .ob-go{margin-left:auto;flex-shrink:0;font-size:13px;padding:6px 16px;border-radius:8px;cursor:pointer;border:1px solid #6b552a;background:#241f14;color:var(--gold);font-family:var(--mono)}
 #openbar .ob-go:hover{background:#332b1a}
+/* 失败轮：红色（说清"停在哪、为什么"；未闭合是金色"可续跑"，两者不能混） */
+#openbar.fail{background:linear-gradient(180deg,#2a1719,#1c1213);border-top-color:#6b2a33}
+#openbar.fail .ob-tag{color:var(--red)}
+#openbar.fail .ob-sub{color:var(--tx2);word-break:break-word}
+#openbar.fail .ob-go{border-color:#6b2a33;background:#241414;color:var(--red)}
+#openbar.fail .ob-go:hover{background:#331a1c}
 #composer{display:none;gap:10px;padding:10px max(var(--pad-x),calc((100% - var(--read-max))/2));border-top:1px solid var(--line);background:var(--bg1)}
 #composer.show{display:flex}
 /* 附件条（2026-09-17）：粘贴/拖入的材料先落在这里，可单个删除；发送时上传。 */
@@ -3051,14 +3057,23 @@ function renderOpenBar(){
   if(!bar)return;
   const rl=(META&&META.round_list)||[];
   const last=rl[rl.length-1]||null;
-  const open=!!last&&(last.end_state==null||last.end_state===''||last.end_state==='open');
+  const st=String((last&&last.end_state)||'');
+  const open=!!last&&(st===''||st==='open');
+  // **失败轮也要有条**（2026-09-20）：异常终止的轮 `end_state='failed'`，它不是
+  // "未闭合可续跑"，但也绝不能让用户只看到"回答中却什么都没有"——红色说清原因，
+  // 并给一个"继续"入口（发新消息即开新轮）。
+  const failed=!!last&&st==='failed';
+  // **"有作业在跑"才是真在跑**（2026-09-20 对齐后端 `running` 口径）：末轮未闭合
+  // 只是"上一轮没答完"的状态，不该让未闭合条消失——否则失败/中断后条子被藏起来，
+  // 用户看到的是"永远回答中又没有出口"（实测会话 20260920-194452-95c01e）。
   const running=!!(LIVE.job||(META&&META.live_job));
-  const show=!!(CUR&&META&&open&&!running&&TAB==='conv');
+  const show=!!(CUR&&META&&(open||failed)&&!running&&TAB==='conv');
   bar.classList.toggle('show',show);
+  bar.classList.toggle('fail',failed);
   if(!show){if(OPEN_SIG!==''){bar.innerHTML='';OPEN_SIG=''}return}
   const who=senderOf(last)||{};
   const hops=Number(last.route_hops||0);
-  const sig=[CUR,last.seq,last.steps_used,last.events,who.id||'',hops].join('|');
+  const sig=[CUR,last.seq,last.steps_used,last.events,who.id||'',hops,st,last.fail_reason||''].join('|');
   if(sig===OPEN_SIG)return;
   OPEN_SIG=sig;
   // "执行方"是**当前**那位——轮内可以转交（route_to），所以它可能不是最初接手的
@@ -3066,6 +3081,13 @@ function renderOpenBar(){
   // 执行方就是 A）。跳数写出来，别让人对不上。
   const whoTxt=who.id?`${esc(who.id)}（${esc(who.name||'')}）`:'主 agent';
   const hopNote=hops>0?`（本回合第 ${hops} 跳转交后接手）`:'';
+  if(failed){
+    const why=String(last.fail_reason||'').trim()||'本轮异常终止（原因未记录）';
+    bar.innerHTML=`<span class="ob-tag bad">✗ R${esc(String(last.seq))} 已失败</span>`+
+      `<span class="ob-sub">· ${esc(why)}</span>`+
+      `<span class="ob-go" title="直接发一条新消息开新一轮；失败轮的原事件与花费照记" onclick="focusCompose()">继续</span>`;
+    return;
+  }
   const tip='上一轮还没有产出最终回答（中断或步数用尽），所以它还开着：\n'
     +'• 直接发新消息 = 并入这一轮，由**当前执行方**接着处理（不新开一轮、不重新判路由）\n'
     +'• 点「续跑」= 不注入新消息，直接接着干（与 /c 等价）\n'
@@ -3075,6 +3097,7 @@ function renderOpenBar(){
     `<span class="ob-sub">· 当前执行方 ${whoTxt}${hopNote} · 新消息将并入本轮</span>`+
     `<span class="ob-go" id="ob-resume" title="${esc(tip)}" onclick="resumeOpenRound()">▶ 续跑</span>`;
 }
+function focusCompose(){const t=document.getElementById('compose');if(t)t.focus()}
 async function resumeOpenRound(){
   const bt=document.getElementById('ob-resume');
   if(!CUR||LIVE.job){renderOpenBar();return}

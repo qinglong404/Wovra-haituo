@@ -1344,14 +1344,21 @@ class _CoreMixin:
         self._round_schemas = None          # 轮闭合：解冻（下一轮按新阶段重新冻结）
 
     def finalize_round(self, end_state: str = "open") -> None:
-        """CLI 异常/中断路径：Round 保持开放（不闭合、不整理），仅持久化。
+        """异常/中断路径：给当前轮定一个**终态**并落盘（不整理）。
 
         中断/超限轮的成本照记（带"轮未闭合"标记）——失败尝试花的
         也是真金白银，而且正是上下文管理最该优化的对象。
+
+        `end_state`：
+        * `"open"`   = 可续跑的中断（用户 ⏹ / 步数超限）——下一轮新消息会并入它；
+        * `"failed"` = **异常的终态**（2026-09-20 修）：模型/工具抛错时轮不能永远
+          停在 open——那会让"末轮未闭合"永久点亮"运行中/回答中"，而实际没有作业在跑
+          （实测会话 20260920-194452-95c01e：第 3 次调用抛错后 job 结束，R1 留 open，
+          前端永久"回答中"且什么都不输出）。失败态同样是终态，用户可发新消息开新轮。
         """
         if self.current_round is None:
             return
-        self.current_round["end_state"] = "open"
+        self.current_round["end_state"] = str(end_state or "open")
         self._usage_record_and_drain(closed=False)
         self._persist_rounds()
         self.current_round = None
