@@ -86,3 +86,74 @@ def test_dangling_tool_call_tail_gets_synthetic_results(monkeypatch, tmp_path):
     assert all(e["message"].get("role") != "tool" or
                e["message"].get("tool_call_id") != "c2"
                for e in events)
+
+
+def test_cancel_interrupts_blocked_stream_read(monkeypatch, tmp_path):
+    """**读流阻塞时也能终止**（2026-09-21 用户报"断网后点停止，一直卡『终止中…』"）。
+
+    原先 `cancel_check` 只在"收到分片之后"检查，而断网时 `next(stream)` 会一直
+    吊在 socket 上（TCP 半开时 ReadTimeout 都不一定按 180s 抛）→ 取消永远没人读，
+    界面永久停在"终止中…"。现在读流经一个读取线程转交、主线程带超时轮询取消。
+    """
+    import threading
+    import time
+
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
+    task = Task.create(goal="g")
+
+    gate = threading.Event()
+
+    class _BlockingLLM:
+        """流发一片就永久卡住——模拟断网/服务端吊住不返回也不关连接。"""
+
+        model = "stub"
+
+        def chat(self, messages, tools=None, stream=False, **kwargs):
+            def gen():
+                yield _chunk(_delta(content="开头"))
+                gate.wait(30)          # 阻塞：既是"服务端不再发"，也是"取消该打断它"
+                yield _chunk(_delta(content="永远到不了"))
+            return gen()
+
+    agent = Agent(llm=_BlockingLLM(), tools=[], task=task,
+                  async_organization=False)
+    state = {"cancel": False}
+    agent.cancel_check = lambda: state["cancel"]
+
+    def flip_soon():
+        time.sleep(0.6)
+        state["cancel"] = True       # 用户此刻点了 ⏹
+
+    threading.Thread(target=flip_soon, daemon=True).start()
+    started = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        agent.run("干活")
+    elapsed = time.monotonic() - started
+    gate.set()
+    # 必须**远早于**任何读超时（默认 180s）就被打断——证明取消真的生效了
+    assert elapsed < 5, f"取消没能打断阻塞的读流（耗时 {elapsed:.1f}s）"
+    assert task.rounds and task.rounds[-1]["end_state"] in ("", "open")
+
+
+def test_cancellable_chunks_passes_through_when_no_cancel_channel():
+    """没有取消通道（CLI/测试直调）时，读流原样透传，不引入线程与延迟。"""
+    agent = Agent(llm=_StubLLM(), tools=[])
+    agent.cancel_check = None
+    stream = iter([1, 2, 3])
+    assert list(agent._cancellable_chunks(stream)) == [1, 2, 3]
+
+
+def test_cancellable_chunks_propagates_stream_errors():
+    """读取线程里的异常要原样带回主线程（下游靠它区分流错误与取消）。"""
+    agent = Agent(llm=_StubLLM(), tools=[])
+    agent.cancel_check = lambda: False
+
+    def boom():
+        yield 1
+        raise RuntimeError("流中途炸了")
+
+    got = []
+    with pytest.raises(RuntimeError, match="流中途炸了"):
+        for item in agent._cancellable_chunks(boom()):
+            got.append(item)
+    assert got == [1]

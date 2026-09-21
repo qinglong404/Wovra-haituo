@@ -1924,6 +1924,86 @@ class _CoreMixin:
                 out.append(message)
         return out if found else None
 
+    def _cancel_requested(self) -> bool:
+        """用户是否按了 ⏹（`cancel_check` 是 serve 注入的闭包）。"""
+        try:
+            return bool(self.cancel_check is not None and self.cancel_check())
+        except Exception:  # noqa: BLE001——取消信号自己出错不该拖垮轮
+            return False
+
+    def _await_cancellable(self, fn: Callable[[], Any], *,
+                           poll: float = 0.25) -> Any:
+        """跑一个**可能长时间阻塞**的调用（建连/等响应头），期间**允许取消**。
+
+        为什么需要（2026-09-21 用户报"断网后点终止，一直卡『终止中…』"）：
+        `cancel_check` 原先只在"收到分片之后"检查，而断网时请求会一直吊在
+        socket 上（TCP 半开时连 `ReadTimeout` 都不一定按 180s 抛），取消信号
+        永远没人读——界面就永久停在"终止中…"。这里把阻塞调用放后台线程，
+        主线程按 `poll` 轮询：**取消一到就抛 KeyboardInterrupt**（与 CLI Ctrl+C
+        同语义：轮保持开放）；后台线程是 daemon，被丢弃也不阻塞退出。
+        """
+        if self.cancel_check is None:
+            return fn()                     # 没有取消通道（CLI/测试）→ 直接调用
+        box: dict = {}
+
+        def run() -> None:
+            try:
+                box["v"] = fn()
+            except BaseException as error:  # noqa: BLE001——原样带回主线程
+                box["e"] = error
+
+        worker = threading.Thread(target=run, daemon=True,
+                                  name="wovra-stream-wait")
+        worker.start()
+        while True:
+            worker.join(timeout=poll)
+            if not worker.is_alive():
+                break
+            if self._cancel_requested():
+                raise KeyboardInterrupt
+        if "e" in box:
+            raise box["e"]
+        return box.get("v")
+
+    def _cancellable_chunks(self, stream):
+        """把流分片经**一个**读取线程转交主线程，使读流也能被取消。
+
+        与 `_await_cancellable` 同一个动机，但读流是**多次**阻塞取分片：不能
+        每个分片起一个线程（一个流几百片 = 几百线程）。故只起**一个**读取线程
+        跑完整条流，分片经 `queue` 转交；主线程按短超时取，取不到就回头查一次
+        取消信号。取消时抛出 `KeyboardInterrupt`，读取线程作废（daemon）。
+        """
+        if self.cancel_check is None:
+            return iter(stream)             # 没有取消通道 → 原样直读
+        out: "queue.Queue" = queue.Queue(maxsize=64)
+
+        def pump() -> None:
+            try:
+                for item in stream:
+                    out.put(("c", item))
+            except BaseException as error:  # noqa: BLE001——原样转交主线程
+                out.put(("e", error))
+            finally:
+                out.put(("z", None))
+
+        def gen():
+            threading.Thread(target=pump, daemon=True,
+                             name="wovra-stream-read").start()
+            while True:
+                try:
+                    kind, payload = out.get(timeout=0.25)
+                except queue.Empty:
+                    if self._cancel_requested():
+                        raise KeyboardInterrupt
+                    continue
+                if kind == "z":
+                    return
+                if kind == "e":
+                    raise payload
+                yield payload
+
+        return gen()
+
     def _stream_request(self, messages: list[dict], tools,
                         extra_body: Optional[dict] = None):
         """发起一次流式请求；**图片被服务端拒**时去掉图片重发一次。
@@ -1991,7 +2071,12 @@ class _CoreMixin:
             attempt_start = time.monotonic()
             try:
                 try:
-                    stream = self._stream_request(messages, tools, extra_body)
+                    # 建连/等响应头也是阻塞的（断网时会吊住）→ 同样允许取消
+                    stream = self._await_cancellable(
+                        lambda: self._stream_request(messages, tools, extra_body)
+                    )
+                except KeyboardInterrupt:
+                    raise
                 except Exception:
                     if not extra_body:
                         raise
@@ -2003,7 +2088,9 @@ class _CoreMixin:
                         self._emit_status(
                             "后台整理：当前模型不支持整理用的参数，已自动降级重试（本次会话仅提示一次）"
                         )
-                    stream = self._stream_request(messages, tools)
+                    stream = self._await_cancellable(
+                        lambda: self._stream_request(messages, tools)
+                    )
                 break
             except Exception as _error:
                 if _throttle_try >= 3 or not _is_throttle_error(_error):
@@ -2022,12 +2109,14 @@ class _CoreMixin:
         usage = None
         first_token_at: Optional[float] = None
         finish_reason: Optional[str] = None
-        chunk_iter = iter(stream)
+        chunk_iter = self._cancellable_chunks(stream)
         while True:
             try:
                 chunk = next(chunk_iter)
             except StopIteration:
                 break
+            except KeyboardInterrupt:
+                raise                       # 用户 ⏹：轮保持开放（与 CLI 同语义）
             except _llm_APIError as error:
                 # 服务端在流中途报错（实测：internal error 打断思考流，
                 # openai.APIError 不是 RuntimeError，穿透 CLI 直接打崩进程）。
