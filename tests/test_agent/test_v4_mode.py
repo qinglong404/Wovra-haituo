@@ -860,3 +860,38 @@ def test_domain_name_carrying_main_agent_identity_is_renamed(monkeypatch, tmp_pa
     assert got == ["scripts", "前端页面"], got     # 带主 agent 身份的那个被机械改名
     assert "Main（主agent）-1" in "\n".join(
         str(h.get("detail")) for h in task.history)   # 原名留痕，可复核
+
+
+def test_no_identity_blocks_before_split(monkeypatch, tmp_path):
+    """**分裂前不注入**职责表/执行者索引/身份卡（2026-09-21 用户："现在没有分裂，
+    哪来的职责和分别？"）。
+
+    这三样都是**多 agent 才有意义**的东西：注册表只有 Main 时，职责表只有它一条、
+    索引只有它自己，而身份卡那套"只做路由、不干活、对职责表问一句这活落在谁的域里"
+    更是无的放矢。此前只要 V4 开着就注入，模型被迫回"收到执行者索引——本会话就是
+    Main"（实测会话 20260921-153950-afe98d 续跑时反复出现）。
+    """
+    import json as _json
+
+    agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("src/wovra/serve.py"))
+    assert not agent._has_sub_agents()          # 只有 Main
+    agent.current_round = agent.rounds[-1]
+    agent.messages = [e["message"] for e in agent.current_round["events"]]
+    blob = _json.dumps(agent._assemble_messages(), ensure_ascii=False)
+    for tag in ("[全局职责表]", "[执行者索引]", "[当前身份]"):
+        assert tag not in blob, f"分裂前不该注入 {tag}"
+
+
+def test_identity_blocks_appear_after_split(monkeypatch, tmp_path):
+    """分裂之后照旧注入（别把功能改没）：有别的 agent 才需要职责表/索引/路由纪律。"""
+    import json as _json
+
+    agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("src/wovra/serve.py"))
+    task.registry.append({"id": "A", "name": "前端渲染",
+                          "files": ["webui/index.html"], "status": "active"})
+    assert agent._has_sub_agents()
+    agent.current_round = agent.rounds[-1]
+    agent.messages = [e["message"] for e in agent.current_round["events"]]
+    blob = _json.dumps(agent._assemble_messages(), ensure_ascii=False)
+    for tag in ("[全局职责表]", "[执行者索引]", "[当前身份]"):
+        assert tag in blob, f"分裂后必须注入 {tag}"

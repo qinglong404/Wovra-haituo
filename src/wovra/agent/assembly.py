@@ -265,10 +265,19 @@ class _AssemblyMixin:
         # / `executor_index_lines`），只是挂到这里；放**尾部信封**——它们是随文件
         # 认领与归属落地而变的状态，动它们只作废信封，不连累历史与当前轮（同下面的
         # 缓存布局注释）。
+        # **只在"分裂落过地"时注入**（2026-09-21 修，用户问"现在没有分裂，哪来的
+        # 职责和分别？"）：这三样都是**多 agent 才有意义**的东西——没有别的 agent，
+        # 职责表只有 Main 一条（`responsibility_lines` 只要注册表非空就返回）、
+        # 执行者索引也只有 Main 自己、身份卡那套"只做路由不干活"的纪律更是无的放矢。
+        # 原先只要 `v4_enabled()` 就注入，于是**未分裂的会话每轮都收到**"[全局职责表]
+        # [执行者索引]"和路由纪律，模型被迫回"收到执行者索引——本会话就是 Main"
+        # （实测会话 20260921-153950-afe98d 续跑时反复出现）。
+        # 判据 = **有子 agent 条目 或 有域树**（见 `_split_happened`）：注册表条目是
+        # 分裂落地，域树是分裂产物生效——两者任一成立都说明"已经有分工可言"。
         # **只在 V4 注入**：旧链路（`WOVRA_V4=0`）仍走视图装配，身份/职责表在那里
         # 已经由 `_assemble_view_messages` 给过；这里再加会重复、且破坏"开关关掉 =
         # 字节与旧版一致"的退路契约（test_active_view_off_uses_legacy_assembly）。
-        if v4_enabled() and self.task is not None:
+        if v4_enabled() and self.task is not None and self._split_happened():
             identity = routing_module.identity_card(view_name, self.task.registry)
             if identity:
                 block = list(identity) + block
@@ -365,6 +374,23 @@ class _AssemblyMixin:
             return self._strip_router_steps(cur)
         return cur, None
 
+    def _split_happened(self) -> bool:
+        """**分裂是否真的发生过**——决定"身份卡 / 职责表 / 执行者索引"注不注入。
+
+        两个机械信号任一成立即算（2026-09-21）：
+        * **有子 agent 条目**：分裂落地过（`_has_sub_agents`，与身份工具广告、
+          `_note_per_round` 同一个信号）；
+        * **有域树**：分裂分析出了产物并生效（`latest_domains`）——此时装配可能
+          已按域分流，职责表就该在（否则"用域视图装配、却不给职责表"是不一致的）。
+
+        为什么要有这个判据：这三样都是**多 agent 才需要**的东西。未分裂时职责表
+        只有 Main 一条、索引只有它自己，身份卡那套"只做路由不干活"更是无的放矢——
+        注入了只会让模型回"收到执行者索引——本会话就是 Main"这种被机制噪声逼出来的话。
+        """
+        if self._has_sub_agents():
+            return True
+        return bool(views_module.latest_domains(self.rounds))
+
     def _active_view(self) -> str:
         """本轮生效的视图名（无标记或开关关闭时返回主 agent）。
 
@@ -451,7 +477,10 @@ class _AssemblyMixin:
         # 放信封里而不是系统提示词——它是**高频变化状态**（每个域的文件清单/
         # 计数/状态随轮内文件认领与归属落地随时变），信封不在历史里，改它只
         # 作废信封本身（~1-2K），不会连累历史与当前轮（见系统段处的注释）。
-        resp = routing_module.responsibility_lines(self.task.registry)
+        # **分裂后才注入**（2026-09-21）：没有别的 agent 时职责表只有 Main 一条、
+        # 索引只有 Main 自己——那是噪音，还会让模型以为有分工（见 V4 分支处的注释）。
+        resp = (routing_module.responsibility_lines(self.task.registry)
+                if self._split_happened() else [])
         if resp:
             block.append("[全局职责表]（跨 agent 唯一公共信息；"
                          "路由与转交都以此为依据）")
