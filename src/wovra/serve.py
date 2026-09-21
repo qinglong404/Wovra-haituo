@@ -889,8 +889,9 @@ def maint_state(data: dict) -> dict:
     split 32s，用户看到的就是"卡住了"）。
 
     状态全部**从盘上现取**（零新机制、零 LLM）：
-    * 轮的 `org_state == "pending"` → 整理中；`split_state ∈ {running, ready,
-      deferred}` → 分裂中（这两个字段本来就是维护线程写的）；
+    * 轮的 `org_state == "pending"` → 整理中；`split_state ∈ {running, deferred}`
+      → 分裂中（`ready` 是**终态**、不是"在跑"，见下面 `splitting` 处；这两个字段
+      本来就是维护线程写的）；
     * history 里最后一条「启动：批次 …」（其后没有「结束：」）→ 在跑，并给出
       起始时刻算已耗时；**V4 也写这同一对**（2026-09-18 补：之前 V4 不写，
       前端维护进度条在 V4 下从不亮起）；
@@ -902,8 +903,15 @@ def maint_state(data: dict) -> dict:
     rounds = [r for r in (data.get("rounds") or []) if isinstance(r, dict)]
     pending = [r.get("seq") for r in rounds
                if str(r.get("org_state") or "") == "pending"]
+    # **只认"在飞"**（2026-09-21 修）：`ready` 是**终态**，不是"在跑"——分裂分析
+    # 一写完就盖上、之后一直粘着（`_maybe_split_v4` 的批次过滤正是
+    # `not in ("ready",)`，落点那一侧把 `running` 改写成 `ready` 表示"分析完成"）。
+    # 把它算成"分裂中"，凡是**分裂过一次**的会话，此后每次维护都被报成"分裂"，
+    # 而实际在做的是结算（整理）——实测会话 20260918-165925-fe2e72：5 轮全 `ready`，
+    # 一有维护就在跑就报 `phase="分裂"`（前端显示"⛏ 分裂中…"）。
+    # `deferred` 留着：那是"产物就绪、等轮边界生效"，确实还没落地。
     splitting = [r.get("seq") for r in rounds
-                 if str(r.get("split_state") or "") in ("running", "ready", "deferred")]
+                 if str(r.get("split_state") or "") in ("running", "deferred")]
     last_defect = ""
     # V4 分裂失败的**持久来源**（轮字段抗并发写丢行；history 只是旁证）
     for r in rounds:
@@ -1244,7 +1252,7 @@ def _shared_views_payload(agent, task) -> dict:
             "note": "各 agent 已有自己的上下文（首次激活＝fork：公共上下文快照 ＋ 自己的职责，"
                     "之后自己干的轮全量、别人干的轮只进一段话）；数字是各自最近一次装配的体量",
         }
-    msgs_src = agent._assemble_messages()
+    msgs_src = agent._assemble_messages(deliver=False)   # 只读诊断：不取件
     msgs, total, trunc = [], 0, 0
     for m in msgs_src:
         raw = _content_text(m.get("content"))
@@ -1682,7 +1690,7 @@ def _v4_view_bytes(agent, task, view: str) -> tuple[list[dict] | None, str]:
     except Exception:  # noqa: BLE001——诊断端点不该因单条材料出错而整体失败
         return None, ""
     if base is None:
-        return agent._assemble_messages(), (
+        return agent._assemble_messages(deliver=False), (
             f"V4 取消重组：{view} 尚未激活（零成本待命），与所有 agent 共用同一份"
             "共享历史——以下就是运行时真正发出去的那一份")
     return base, (f"{view} 已 fork：自己干的轮全量原文、别人干的轮只进一段话"
@@ -1762,7 +1770,7 @@ def context_dump(task_id: str, mode: str = "view",
             # 拿它当"这个 agent 看到什么"会给出没人会看到的一份。
             got, note = _v4_view_bytes(agent, task, view)
             if got is None:
-                got = agent._assemble_messages()
+                got = agent._assemble_messages(deliver=False)
                 note = "材料装不出来，以下是共享历史（主装配）"
             msgs = got
         else:
@@ -1770,13 +1778,13 @@ def context_dump(task_id: str, mode: str = "view",
             if got is None:
                 # 无独立视图（未分裂/视图降级）：回退到主装配——用户要的是
                 # "这个 agent 现在看到什么"，不是一句"不可用"
-                msgs = agent._assemble_messages()
+                msgs = agent._assemble_messages(deliver=False)
                 note = (f"{view} 无独立视图（未分裂或走全量路径）——"
                         "以下为主装配视图（整理/压缩生效后）")
             else:
                 msgs = got
     else:
-        msgs = agent._assemble_messages()
+        msgs = agent._assemble_messages(deliver=False)
         note = "当前装配视图：整理/压缩/分档生效后，模型下一轮实际会看到的上下文"
     out, total, truncated = [], 0, 0
     for m in msgs:

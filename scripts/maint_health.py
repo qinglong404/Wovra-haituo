@@ -471,6 +471,11 @@ def report(task_id: str) -> None:
             # `legacy_total`），不是 `total`——视图分化默认开后 `total` 本身
             # 就是主 agent 视图，拿它当 100% 会让每个视图都"看起来"≥100%。
             # 分子同样扣掉当前轮（轮内赦免，两边都带它）。
+            #
+            # **V4 口径**（2026-09-21 修）：V4 取消了按域重组，运行时**不再走**
+            # `_assemble_view_messages`——拿它当分子会打出"每个域都 300%+"的
+            # 假读数（实测 B=32,287 而"视图"134,510）。分子改成各 agent 的
+            # **真实字节**：未 fork 量共享装配、已 fork 量自己的基线。
             base = max(legacy_total - cur_tok, 1)
             rows = []
             for name in sorted(
@@ -479,7 +484,11 @@ def report(task_id: str) -> None:
                 if len(rows) >= 5:
                     break
                 try:
-                    view_msgs = agent._assemble_view_messages(name, agent.rounds)
+                    if _v4_on():
+                        view_msgs = (agent._fork_baseline(name, agent.rounds)
+                                     or agent._assemble_messages(deliver=False))
+                    else:
+                        view_msgs = agent._assemble_view_messages(name, agent.rounds)
                 except Exception as error:  # noqa: BLE001
                     rows.append(f"{name}：派生失败 {error!r}")
                     continue
@@ -489,8 +498,10 @@ def report(task_id: str) -> None:
                 tok = max(Agent._estimate_messages(view_msgs) - cur_tok, 0)
                 rows.append(f"{name} {tok:,}（{tok / base:.0%}）")
             if rows:
-                print(f"视图装配 A/B（分子=装配口径；旧全量（单体装配）{base:,} tok "
-                      f"＝100%，已扣当前轮）：" + "　".join(rows))
+                caliber = ("V4 共享/fork 口径" if _v4_on()
+                           else "装配口径（按域重组）")
+                print(f"视图装配 A/B（分子={caliber}；旧全量（单体装配）"
+                      f"{base:,} tok ＝100%，已扣当前轮）：" + "　".join(rows))
             # 隔离否定断言（真实会话材料，步 2 验收第 2 条的后半句）：
             # **每个视图**（含主 agent）字节里，非本视图的块 ID、块描述、
             # 轮号零出现；本视图块 ID 保留（expand_history 的锚）。

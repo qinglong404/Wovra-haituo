@@ -895,3 +895,61 @@ def test_identity_blocks_appear_after_split(monkeypatch, tmp_path):
     blob = _json.dumps(agent._assemble_messages(), ensure_ascii=False)
     for tag in ("[全局职责表]", "[执行者索引]", "[当前身份]"):
         assert tag in blob, f"分裂后必须注入 {tag}"
+
+
+def test_route_hint_is_injected_under_v4(monkeypatch, tmp_path):
+    """V4 断线第三处：`[上一轮落点]`＋`[路由建议]` 必须进 V4 装配（2026-09-21）。
+
+    `_route_view` 每轮都算 `route_hint`（规则起点），但注入点此前只在**视图路径**
+    （`_assemble_view_messages`）——V4 取消了那条路，于是主 agent 手里只有
+    "只做路由、不干活"的身份卡，却**拿不到"这一条更像谁的活"**：知道该转，
+    不知道转给谁（实测会话 20260918-165925-fe2e72）。
+    """
+    import json as _json
+
+    rounds = _rounds_with_file("webui/index.html")
+    rounds[0]["active_view"] = "A"            # 上一轮是 A 在答 → 事实段该给
+    agent, task = _agent(monkeypatch, tmp_path, rounds)
+    task.registry.append({"id": "A", "name": "前端渲染",
+                          "files": ["webui/index.html"], "status": "active"})
+    agent._open_or_reuse_round("webui/index.html 的徽章挪一下")
+
+    assert agent.current_round["route_hint"].get("view") == "前端渲染"   # 前置：建议算出来了
+    blob = _json.dumps(agent._assemble_messages(), ensure_ascii=False)
+    assert "[上一轮落点]" in blob and "A" in blob        # 事实段
+    assert "[路由建议]" in blob and "前端渲染" in blob     # 建议段
+    assert "判断权在你" in blob                          # 建议不是命令
+    # 子 agent 在干活时不注入路由依据：路由不是它的动作（与视图路径同口径）
+    agent.current_round["active_view"] = "A"
+    agent._thread_cache = None
+    sub = _json.dumps(agent._assemble_messages(), ensure_ascii=False)
+    assert "[路由建议]" not in sub
+
+
+def test_thread_delivery_lands_and_stays_frozen_under_v4(monkeypatch, tmp_path):
+    """传话必须**送达**且**轮内冻结**（2026-09-21）。
+
+    收件箱只有视图路径取件，V4 下没人取 → 消息永不送达、收件箱无界增长。
+    补上取件后还有第二个坑：取件是破坏性的，若每步都取，第 1 步有、第 2 步
+    就没有——轮次中部改装配字节，撞缓存前缀硬线（AGENTS.md §2）。故轮内冻结。
+    维护快照与诊断**不许取件**：它们不是某人的回合。
+    """
+    import json as _json
+
+    agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("src/wovra/serve.py"))
+    task.registry.append({"id": "B", "name": "后端", "files": ["src/x.py"],
+                          "status": "active"})
+    agent._open_or_reuse_round("干活")
+    main = agent._registry_entry_for("Main")
+    main.setdefault("inbox", []).append({"from": "B", "message": "记得改徽章"})
+
+    first = _json.dumps(agent._assemble_messages(), ensure_ascii=False)
+    assert "[传话]" in first and "记得改徽章" in first
+    assert main["inbox"] == []                      # 送达即清
+    for _ in range(2):                              # 同轮后续每一步都还在（冻结）
+        again = _json.dumps(agent._assemble_messages(), ensure_ascii=False)
+        assert "[传话]" in again and "记得改徽章" in again
+
+    main.setdefault("inbox", []).append({"from": "B", "message": "第二条"})
+    agent._assemble_full_messages()                 # 维护快照：不取件
+    assert len(main["inbox"]) == 1, "维护快照不许把传话取走"

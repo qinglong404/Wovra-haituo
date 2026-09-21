@@ -2176,6 +2176,34 @@ def test_view_assembly_watermarks_uses_assembly_caliber(monkeypatch, tmp_path):
     )
 
 
+def test_view_assembly_watermarks_uses_shared_bytes_under_v4(monkeypatch, tmp_path):
+    """V4：`B′` 必须量**真实字节**，不能拿按域重切那份（2026-09-21）。
+
+    V4 取消了重组：每个 agent 拿到的是**同一份共享历史**（未 fork）或自己的
+    fork 基线（已 fork）。此前这里仍调 `_assemble_view_messages`（旧的按域重切），
+    于是 `B′` 比 `B` 还大——实测会话 20260918-165925-fe2e72：`B=32,287` 而
+    `B′=134,510`，经济判据恒报"拆了更亏"，嵌套分裂永远不可能发生。
+    """
+    monkeypatch.setenv("WOVRA_V4", "1")
+    agent, _task = _two_domain_task(monkeypatch, tmp_path)
+    domains = registry_module.latest_domains(agent.rounds)
+    shared = agent._estimate_messages(agent._assemble_messages(deliver=False))
+    marks = agent._view_assembly_watermarks(domains, watermark=1)
+
+    assert set(marks) >= {"甲", "乙"}
+    for name in ("甲", "乙"):
+        assert marks[name]["degraded"] is False, name
+        # 未 fork 的域与共享装配逐字节相同（不是被重切出来的那份）
+        assert marks[name]["tokens"] == shared, name
+        assert marks[name]["material_tokens"] > 0      # 材料口径仍留存对照
+    # fork 过的域量自己的基线（自己干的轮全量 ＋ 别人的轮段落）
+    _task.registry.append({"id": "A", "name": "甲", "files": ["a.txt"],
+                           "status": "active", "forked_at": 1})
+    after = agent._view_assembly_watermarks(domains, watermark=1)
+    assert after["甲"]["tokens"] == agent._estimate_messages(
+        agent._fork_baseline("甲", agent.rounds))
+
+
 def test_split_coverage_lines_feed_gap_and_overlap(monkeypatch, tmp_path):
     """覆盖缺口硬数据进分裂分析（2026-09-12，§40.4 待办乙 + §44.3-5）：
 

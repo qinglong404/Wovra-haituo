@@ -1673,6 +1673,37 @@ def test_maint_state_reports_phase_elapsed_and_last_defect():
     assert empty["active"] is False and empty["elapsed"] == 0 and empty["phase"] == ""
 
 
+def test_maint_state_does_not_call_a_terminal_split_ready(monkeypatch, tmp_path):
+    """`split_state="ready"` 是**终态**，不能算"分裂中"（2026-09-21）。
+
+    `ready` 一写完就粘住（`_maybe_split_v4` 的批次过滤正是 `not in ("ready",)`；
+    落点那侧把 `running` 改写成 `ready` 表示"分析完成"）。此前把它算进 `splitting`，
+    凡是**分裂过一次**的会话，此后每次维护都被报成"分裂"——而实际在跑的是结算
+    （整理），前端于是显示"⛏ 分裂中…"（实测会话 20260918-165925-fe2e72：5 轮全
+    `ready`，一有维护在跑就误报）。`deferred` 仍算在飞（产物就绪、等轮边界生效）。
+    """
+    from wovra import serve as serve_module
+    import datetime as _dt
+
+    started = (_dt.datetime.now() - _dt.timedelta(seconds=30)).isoformat(timespec="seconds")
+    data = {
+        "rounds": [
+            {"seq": 1, "end_state": "completed", "note_state": "", "split_state": "ready"},
+            {"seq": 2, "end_state": "completed", "note_state": "", "split_state": "ready"},
+        ],
+        "history": [{"kind": "maintenance", "time": started,
+                     "detail": "启动：批次 R1-R2"}],
+    }
+    m = serve_module.maint_state(data)
+    assert m["active"] is True
+    assert m["splitting"] == []                  # ready 不是"在跑"
+    assert m["phase"] == "整理"                   # 在跑的是结算（两轮 note 都还没写）
+
+    data["rounds"][1]["split_state"] = "deferred"    # 产物就绪、等轮边界 → 仍算在飞
+    m = serve_module.maint_state(data)
+    assert m["splitting"] == [2] and m["phase"] == "分裂"
+
+
 def test_http_plan_and_meta_carry_maint(server):
     """`/plan`（每 tick）与 `session_meta`（首屏）都要带 maint——同源同口径。"""
     code, body = _get(server + "/api/sessions/s1/plan")
@@ -2015,7 +2046,9 @@ def test_v4_view_messages_gives_fork_baseline_not_domain_view(monkeypatch):
         def _fork_baseline(self, view, past):
             return [{"role": "user", "content": f"{view} 自己的轮"}] if view == "A" else None
 
-        def _assemble_messages(self):
+        def _assemble_messages(self, **_kw):
+            # `_v4_view_bytes` 是**只读诊断**：必须带 `deliver=False` 调（不许取件）
+            assert _kw.get("deliver") is False, _kw
             return [{"role": "user", "content": "共享历史"}]
 
         def _assemble_view_messages(self, view, past):

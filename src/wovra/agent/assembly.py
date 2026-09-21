@@ -51,9 +51,14 @@ def _content_chars(content) -> int:
 
 
 class _AssemblyMixin:
-    def _assemble_messages(self) -> list[dict]:
-        """装配本轮请求的上下文，并记录体量估算（终端展示与窗口保底同口径）。"""
-        msgs = self._assemble_messages_impl()
+    def _assemble_messages(self, *, deliver: bool = True) -> list[dict]:
+        """装配本轮请求的上下文，并记录体量估算（终端展示与窗口保底同口径）。
+
+        `deliver=False`：**不取件**（不投递、不清空收件箱）——维护快照与诊断
+        端点走这条路。收件箱是"送达即清"的破坏性动作，只有真正发给某个 agent
+        的那一次装配才该做（见 `_take_thread_lines`）。
+        """
+        msgs = self._assemble_messages_impl(deliver=deliver)
         self.last_context_estimate = self._estimate_messages(msgs)
         # 3a：per-agent 上下文账（每个 agent 自己的体量与窗口占比）——记的是
         # **本轮真实生效的那个视图**（开关关掉时 = 主 agent）。
@@ -80,10 +85,13 @@ class _AssemblyMixin:
         if v4_enabled():
             # 视图分化关掉之后，`_assemble_messages()` 与 force_full 版本**字节等价**
             # （同一段代码、同一个分支）——合并成"算一次、两处用"，省一次装配（纯 CPU）。
-            return self._assemble_messages()
-        return self._assemble_messages_impl(force_full=True)
+            # `deliver=False`：维护调用不是"某人的回合"，**不许取件**（取件是破坏性的
+            # ——`inbox` 送达即清；在维护提示词里清掉等于把传话丢了，见下面信封处）。
+            return self._assemble_messages(deliver=False)
+        return self._assemble_messages_impl(force_full=True, deliver=False)
 
-    def _assemble_messages_impl(self, *, force_full: bool = False) -> list[dict]:
+    def _assemble_messages_impl(self, *, force_full: bool = False,
+                                deliver: bool = True) -> list[dict]:
         """按变化频率排序装配上下文（缓存友好布局）。
 
         [1] system 人设（静态）
@@ -92,6 +100,7 @@ class _AssemblyMixin:
         [4] 当前 Round 事件（追加式全量，轮内赦免）
 
         `force_full=True` 时跳过视图分化分支（见 `_assemble_full_messages`）。
+        `deliver=False` 时不取件（见 `_assemble_messages`）。
         """
         past = [r for r in self.rounds if r is not self.current_round]
 
@@ -292,6 +301,25 @@ class _AssemblyMixin:
                         "[执行者索引]（事实态：谁实际碰过哪些文件 → 哪几轮；"
                         "与上面的职责表对不上时，以这张为准）"
                     ] + index + block)
+            # **路由依据**（2026-09-21 修，V4 断线第三处）：主 agent 的
+            # `[上一轮落点]`（事实）＋`[路由建议]`（规则起点）此前只在视图路径
+            # 注入（`_assemble_view_messages`），而 V4 取消了那条路——于是
+            # `_route_view` 每轮白算一个 `route_hint`，主 agent **永远看不到它**：
+            # 知道"只有路由该我干"，却拿不到"这一条更像谁的活"。
+            # 与视图路径同口径：**只有主 agent 起手时给**（子 agent 已在干活，
+            # 路由不是它的动作）。
+            if str(view_name or "") == views_module.MAIN_AGENT_ID:
+                block = self._route_hint_lines() + block
+        # **传话**（收件箱投递，送达即清）：`notify`/`join_with` 把消息写进目标
+        # 的 `inbox`，此前只有视图路径取件——V4 下没人取，消息**永不送达、
+        # 且收件箱无界增长**（2026-09-21 修）。同视图路径口径：只取发给本视图的。
+        # **只在 V4 取件**：旧链路的视图装配（`_assemble_view_messages`）自己取，
+        # 这条路只在它降级时才走到——在这里再取一次会破坏"开关关掉 = 字节与
+        # 旧版一致"的退路契约。
+        if v4_enabled() and deliver:
+            thread_lines = self._thread_lines(view_name)
+            if thread_lines:
+                block = thread_lines + block
 
         msgs.extend(view_msgs)
         # 当前轮与上一已整理轮之间的同一处补缝（检查点把 tool_call 留在
@@ -337,6 +365,25 @@ class _AssemblyMixin:
             # 它当"刚看到的东西"。不放前面 = 不破坏任何已缓存前缀。
             msgs.append(eye)
         return msgs
+
+    def _thread_lines(self, view_name: str, *, deliver: bool = True) -> list[str]:
+        """本轮的传话行（**轮内冻结**，见 `_take_thread_lines`）。
+
+        收件箱是"送达即清"的：只在**本轮第一次装配**取件，之后每步复用同一份
+        文本——否则第 1 步有、第 2 步没有，轮次中部改了装配字节（AGENTS.md §2）。
+        维护快照与诊断（`deliver=False`）**不取件、也不写缓存**——它们不是某人的
+        回合，取件会把传话从真正该收到的人手里拿走。
+        """
+        if not deliver:
+            return []
+        seq = int((self.current_round or {}).get("seq") or 0)
+        key = (seq, str(view_name or ""))
+        cache = getattr(self, "_thread_cache", None)
+        if cache is not None and cache[0] == key:
+            return list(cache[1])
+        lines = self._take_thread_lines(view_name)
+        self._thread_cache = (key, list(lines))
+        return lines
 
     def _take_thread_lines(self, view_name: str) -> list[str]:
         """取走并返回**发给本视图的传话**（收件箱投递，送达即清）。

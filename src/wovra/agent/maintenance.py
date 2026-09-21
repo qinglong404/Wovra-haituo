@@ -3683,6 +3683,13 @@ class _MaintenanceMixin:
 
         派生失败时退回材料口径并在 `degraded` 标出——宁可标注"口径降级"，
         也不静默换一个不同源的数（§40.2 教训：仪器给错数比没数更糟）。
+
+        **V4 口径**（2026-09-21 修）：V4 取消了按域重组，每个 agent 实际拿到的是
+        **同一份共享历史**（未 fork）或**自己的 fork 基线**（已 fork）——`B` 与
+        `B′` 于是是**同一个数**，"拆了之后比拆前更大"的旧读数（`_assemble_view_messages`
+        按域重切，实测 B=32,287 → B′=134,510）是**一条运行时不再走的路**，拿它进
+        经济判据只会恒报"不拆"。故 V4 下按真实字节量：未 fork 者量共享装配，
+        已 fork 者量其 fork 基线。
         """
         material = views_module.view_watermarks(
             self.rounds,
@@ -3698,12 +3705,22 @@ class _MaintenanceMixin:
             item["tokens"] = base
             item["degraded"] = True
             try:
-                msgs = self._assemble_view_messages(name, self.rounds)
+                msgs = (self._fork_baseline(name, self.rounds)
+                        if v4_enabled()
+                        else self._assemble_view_messages(name, self.rounds))
             except Exception:  # noqa: BLE001——派生失败退回材料口径（带标注）
                 msgs = None
             if msgs:
                 item["tokens"] = int(self._estimate_messages(msgs))
                 item["degraded"] = False
+            elif v4_enabled():
+                # 未 fork 的 agent → 与共享装配逐字节相同（不是"派生失败"）
+                try:
+                    item["tokens"] = int(self._estimate_messages(
+                        self._assemble_messages(deliver=False)))
+                    item["degraded"] = False
+                except Exception:  # noqa: BLE001
+                    pass
             if watermark is not None:
                 item["over"] = item["tokens"] >= int(watermark)
             out[str(name)] = item
