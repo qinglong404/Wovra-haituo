@@ -1644,7 +1644,12 @@ function applyPlanKpis(d){
             d.usage.ttft_work_n,d.rounds,d.steps,d.tools].join('|');
   if(ks===(window._kpiSig||''))return false;
   window._kpiSig=ks;
-  META.usage=d.usage;META.rounds=d.rounds;
+  // **只合并汇总字段，不整块替换**（2026-09-21 修）：`/plan` 的 usage 是轻量口径
+  // （只有 9 个数字，**没有 `rows`**——逐调用序列只在 `/api/sessions/<id>` 里给）。
+  // 原先整块 `META.usage=d.usage` 会把 `rows` 抹掉，于是"跑轮中点开用量页 →
+  // 逐调用图 0 次"，要等下一次完整拉取才恢复（用户报 20260921-153950-afe98d）。
+  META.usage=Object.assign({}, META.usage||{}, d.usage);
+  META.rounds=d.rounds;
   META.steps_total=d.steps;META.tools_total=d.tools||0;
   renderKpis(META.usage,META.rounds,META.tools_total,'live');
   return true;

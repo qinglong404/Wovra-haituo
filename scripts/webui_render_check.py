@@ -2884,6 +2884,36 @@ resetLive();
   console.log(`   BG 逐帧工具卡=${marks.join('→')} 思考块=${bgThinks()}`);
 }
 
+console.log('场景 ZR｜/plan 轮询不许抹掉逐调用 rows（2026-09-21 用户报"用量页 0 次"）');
+// 用户报会话 20260921-153950-afe98d 的用量页显示"逐调用 prompt 体量 · 0 次"。
+// 根因：`/plan` 的 usage 是**轻量口径**（只有 9 个汇总数字，没有 `rows`），而
+// `applyPlanKpis` 原先整块 `META.usage = d.usage` → 轮询一跑就把 `rows` 抹掉。
+__deferred.push(Promise.all(__deferred.slice()).then(async () => {
+  const ROWS = [{time:'t1',purpose:'working',prompt:11562,cached:0,ttft:1.8,finish:'tool_calls'},
+                {time:'t2',purpose:'working',prompt:12103,cached:11008,ttft:1.1,finish:'stop'}];
+  META = {id:'s1', goal:'g', status:'in_progress', mode:'managed', workspace:'/tmp',
+          updated_at:'', round_list:[], registry:[], agent_stats:[], todo:{}, chat:[],
+          usage:{calls:2,prompt:23665,cached:11008,miss:12657,completion:100,
+                 ttft_sum:2.9,ttft_work_sum:2.9,ttft_work_n:2,rows:ROWS}};
+  CUR = 's1'; TAB = 'usage';
+  const before = ((META.usage||{}).rows||[]).length;
+  // 模拟一次 /plan 轮询：轻量 usage（无 rows）
+  applyPlanKpis({usage:{calls:15,prompt:260963,cached:0,miss:260963,completion:1,
+                       ttft_sum:1,ttft_work_sum:1,ttft_work_n:1},
+                 rounds:4, steps:15, tools:30});
+  const after = ((META.usage||{}).rows||[]).length;
+  if (after !== before)
+    problems.push('ZR: /plan 轮询把逐调用 rows 抹掉了（' + before + '→' + after + '）');
+  if (Number(META.usage.calls) !== 15)
+    problems.push('ZR: 汇总字段没跟上（calls=' + META.usage.calls + '）');
+  // 用量页要画得出那几次
+  renderUsage(byId('content'));
+  const html = String(byId('content').innerHTML || '');
+  if (!/· 2 次/.test(html))
+    problems.push('ZR: 轮询后用量页画不出逐调用图（标题次数不对）');
+  console.log('   ZR rows 轮询前=' + before + ' 轮询后=' + after + ' 汇总calls=' + META.usage.calls);
+}));
+
 console.log('场景 BD｜渠道商「设为当前」当场生效：面板徽章 + 聊天页顶栏模型清单（2026-09-18 用户报）');
 // 用户报两条：点「设为当前」没反应（要关掉设置面板重开才看见），顶栏模型清单
 // 要刷新整页才生效。两条都是"改了状态没重画"，所以这条场景**真点一下**按钮，
