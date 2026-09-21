@@ -3088,9 +3088,13 @@ function renderOpenBar(){
   const hopNote=hops>0?`（本回合第 ${hops} 跳转交后接手）`:'';
   if(failed){
     const why=String(last.fail_reason||'').trim()||'本轮异常终止（原因未记录）';
+    const tip='这一轮因异常中断（常见：端点读超时/断网），事件与花费都已记账。\n'
+      +'• 点「续跑」= 接着这一轮继续干（不新开一轮、不重新判路由，与 /c 等价）\n'
+      +'• 也可以直接发新消息：那会另开一轮\n'
+      +'• 失败原因：'+why;
     bar.innerHTML=`<span class="ob-tag bad">✗ R${esc(String(last.seq))} 已失败</span>`+
       `<span class="ob-sub">· ${esc(why)}</span>`+
-      `<span class="ob-go" title="直接发一条新消息开新一轮；失败轮的原事件与花费照记" onclick="focusCompose()">继续</span>`;
+      `<span class="ob-go" id="ob-resume" title="${esc(tip)}" onclick="resumeOpenRound()">▶ 续跑</span>`;
     return;
   }
   const tip='上一轮还没有产出最终回答（中断或步数用尽），所以它还开着：\n'
@@ -3102,7 +3106,6 @@ function renderOpenBar(){
     `<span class="ob-sub">· 当前执行方 ${whoTxt}${hopNote} · 新消息将并入本轮</span>`+
     `<span class="ob-go" id="ob-resume" title="${esc(tip)}" onclick="resumeOpenRound()">▶ 续跑</span>`;
 }
-function focusCompose(){const t=document.getElementById('compose');if(t)t.focus()}
 async function resumeOpenRound(){
   const bt=document.getElementById('ob-resume');
   if(!CUR||LIVE.job){renderOpenBar();return}

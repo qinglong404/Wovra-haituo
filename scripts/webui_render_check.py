@@ -1983,7 +1983,21 @@ resetLive();
     renderOpenBar();
     const noHop = !/跳/.test(bodyOf(String(bar.innerHTML || '')));
     if (!noHop) problems.push('AU: 没有轮内转交却写了跳数');
-    console.log(`   AU 未闭合条=${!runningOn && !closedOn ? '开(合并)/跑收起/闭合收起' : '不对'} 轮号/续跑/说明=${/R7/.test(txt)&&/续跑/.test(txt)&&/新消息将并入本轮/.test(txt)} 当前执行方=${/当前执行方/.test(txt)} 跳数=${/第 2 跳/.test(txt)} 无跳不写=${noHop}`);
+    // **失败轮**（2026-09-21 用户报"R4 已失败 · 点继续没反应"）：必须①显示失败标记
+    // ②带上失败原因 ③给的是**真能续跑**的按钮（绑 resumeOpenRound），不是个只聚焦
+    // 输入框的哑按钮。
+    META.round_list = [{seq:8, active_view:'A', end_state:'failed',
+                        fail_reason:'ReadTimeout: The read operation timed out'}];
+    OPEN_SIG = ''; renderOpenBar();
+    const failTxt = String(bar.innerHTML || '');
+    if (!bar.classList.contains('show')) problems.push('AU: 失败轮没有显示条（用户只能看到"回答中却什么都没有"）');
+    if (!bar.classList.contains('fail')) problems.push('AU: 失败轮没标成 fail 样式（视觉上与未闭合混同）');
+    if (!/已失败/.test(failTxt)) problems.push('AU: 失败轮没写"已失败"');
+    if (!/ReadTimeout/.test(failTxt)) problems.push('AU: 失败轮没显示失败原因');
+    if (!/resumeOpenRound\(\)/.test(failTxt))
+      problems.push('AU: 失败轮的按钮没绑续跑（用户报"点继续没反应"）');
+    if (!/续跑/.test(failTxt)) problems.push('AU: 失败轮没有「续跑」按钮');
+    console.log(`   AU 未闭合条=${!runningOn && !closedOn ? '开(合并)/跑收起/闭合收起' : '不对'} 轮号/续跑/说明=${/R7/.test(txt)&&/续跑/.test(txt)&&/新消息将并入本轮/.test(txt)} 当前执行方=${/当前执行方/.test(txt)} 跳数=${/第 2 跳/.test(txt)} 无跳不写=${noHop} 失败轮=${/已失败/.test(failTxt)&&/ReadTimeout/.test(failTxt)&&/resumeOpenRound/.test(failTxt)}`);
   }
 }
 

@@ -388,7 +388,9 @@ def _round_seq_for(agent, content: str | None) -> int:
         return 0
     if content is None:
         last = rounds[-1] if rounds else {}
-        opened = str(last.get("end_state") or "") in ("", "open")
+        # `failed` 也算"可以接着干"的轮（`_execute_turn` 的续跑分支会先把它转回
+        # open 再 resume）——这里提前给对轮号，前端才挂得上本轮的直播块。
+        opened = str(last.get("end_state") or "") in ("", "open", "failed")
         try:
             return int(last.get("seq") or 0) if opened else 0
         except (TypeError, ValueError):
@@ -580,6 +582,25 @@ def _execute_turn(job_id: str, task_id: str, content: str) -> None:
                 agent.cancel_check = lambda: bool(job.get("cancel"))
                 try:
                     if content is None:   # /c 续跑：不注入新消息
+                        # **失败轮也能续跑**（2026-09-21 修）：轮因异常（多为
+                        # ReadTimeout/断网）收成 `failed` 时，它的事件与花费都在、
+                        # 只是缺一个最终回答——用户点「继续」就是要接着干。
+                        # `resume()` 只认 open 轮，故先把 failed 转回 open
+                        # （`fail_reason` 留着当痕迹；轮内事件一字不动）。
+                        _last = (agent.rounds or [None])[-1] if agent.rounds else None
+                        if isinstance(_last, dict) and str(
+                                _last.get("end_state") or "") == "failed":
+                            _last["end_state"] = "open"
+                            if agent.task is not None:
+                                agent.task.record(
+                                    "resume",
+                                    f"R{_last.get('seq')} 由失败态转为可续跑"
+                                    f"（原失败原因：{str(_last.get('fail_reason') or '')[:120]}）",
+                                )
+                            try:
+                                agent._persist_rounds()
+                            except Exception:  # noqa: BLE001——落盘失败不该挡住续跑
+                                pass
                         answer = agent.resume(
                             on_thinking=lambda d: _live({"k": "think", "s": d}),
                             on_answer_delta=lambda d: _live({"k": "ans", "s": d}),

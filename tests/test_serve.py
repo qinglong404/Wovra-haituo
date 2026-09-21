@@ -78,6 +78,83 @@ def test_execute_turn_failure_closes_round_as_failed(tmp_path, monkeypatch):
     assert serve._JOBS["j1"]["status"] == "error"
 
 
+def test_resume_after_failed_round_reopens_it(tmp_path, monkeypatch):
+    """**失败轮也能续跑**（2026-09-21 修，用户报"R4 已失败 · 点继续没反应"）。
+
+    轮因异常收成 `failed` 后，`resume()` 只认 open 轮 → `/c` 直接抛
+    "没有可继续的开放轮次"，前端那个「继续」按钮点了等于没点。现在续跑前
+    先把 `failed` 转回 `open`（事件与花费一字不动，`fail_reason` 留作痕迹）。
+    """
+    tasks = tmp_path / "tasks"
+    (tasks / "s1").mkdir(parents=True)
+    (tmp_path / "ws").mkdir()
+    task = {"id": "s1", "goal": "g", "status": "in_progress",
+            "workspace": str(tmp_path / "ws"), "mode": "managed",
+            "registry": [{"id": "Main", "name": "主agent"}],
+            "rounds": [{"seq": 1, "end_state": "failed", "active_view": "Main",
+                        "events": [], "user_input": {"original": "x"},
+                        "fail_reason": "ReadTimeout: The read operation timed out"}],
+            "history": []}
+    (tasks / "s1" / "task.json").write_text(
+        json.dumps(task, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tasks)
+
+    seen: dict = {}
+
+    class _Resumable:
+        """最小 agent：记录续跑时看到的轮状态，并把它干到闭合。"""
+
+        def __init__(self, task):
+            self.task = task
+            self.rounds = task.rounds
+            self.current_round = None
+            self.async_organization = True
+
+        def resume(self, **_kw):
+            last = self.rounds[-1]
+            seen["state_at_resume"] = last.get("end_state")
+            last["end_state"] = "completed"
+            self.task.save()
+            return "接着干完了"
+
+        def organize_backlog(self):
+            pass
+
+        def _persist_rounds(self):
+            self.task.rounds = self.rounds
+            self.task.save()
+
+    agent = _Resumable(task_module.Task.load("s1"))
+    monkeypatch.setattr(serve, "_build_turn_agent", lambda task: agent)
+    monkeypatch.setattr(serve, "_JOBS", {"j1": {"job_id": "j1", "task_id": "s1",
+                                                "status": "queued", "live": []}})
+    from wovra.tools import safety as _safety
+    monkeypatch.setattr(_safety, "is_bound", lambda: True)
+    monkeypatch.setattr(_safety, "workspace_root",
+                        lambda: str(Path(task["workspace"]).resolve()))
+
+    serve._execute_turn("j1", "s1", None)          # content=None = /c 续跑
+
+    # 续跑那一刻轮已被转回 open（否则 resume 会拒绝）
+    assert seen["state_at_resume"] == "open"
+    saved = json.loads((tasks / "s1" / "task.json").read_text(encoding="utf-8"))
+    assert saved["rounds"][-1]["end_state"] == "completed"
+    assert serve._JOBS["j1"]["status"] == "done"
+    # 失败原因留作痕迹，不因续跑被抹掉
+    assert saved["rounds"][-1].get("fail_reason")
+
+
+def test_round_seq_for_treats_failed_as_resumable():
+    """续跑的**轮号预报**要把 failed 算成"可接着干"——否则前端挂不上直播块。"""
+    class _A:
+        rounds = [{"seq": 7, "end_state": "failed"}]
+    assert serve._round_seq_for(_A(), None) == 7
+
+    class _B:
+        rounds = [{"seq": 3, "end_state": "completed"}]
+    assert serve._round_seq_for(_B(), None) == 0
+
+
 def test_session_meta_running_needs_live_job(server, tmp_path, monkeypatch):
     """`running` 只认活动作业；末轮未闭合不再冒充"运行中"（2026-09-20 修）。"""
     code, body = _get(server + "/api/sessions/s1")

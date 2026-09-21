@@ -15,6 +15,7 @@ import、git 状态、测试收集、worklog/脚本体量、检索与 web 通道
 """
 import argparse
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -50,7 +51,8 @@ def main() -> int:
     wl = ROOT / "docs/worklog-20260911.md"
     if wl.exists():
         text = wl.read_text(encoding="utf-8")
-        print(f"[worklog] {len(text.splitlines())} 行 / {text.count('## §')} 节")
+        secs = len(re.findall(r"^## §\d+", text, re.M))
+        print(f"[worklog] {len(text.splitlines())} 行 / {secs} 节")
 
     scripts = sorted(ROOT.glob("scripts/*.py"))
     print(f"[scripts] {len(scripts)} 个仪器脚本")
