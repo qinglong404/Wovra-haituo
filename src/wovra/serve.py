@@ -1083,6 +1083,18 @@ def pending_views(task_id: str, domain: str = "") -> dict | None:
     except (OSError, ValueError, json.JSONDecodeError):
         return None
     agent._persist_rounds = lambda: None       # 预览：绝不落盘
+    # **观测字段必须原样还回去**（2026-09-21 修）：预览要真装配一遍各视图，而
+    # `_assemble_messages` 经 `_touch_view_context` **就地写** `ctx_cur/ctx_peak/
+    # window`。写进去的是"假如它现在跑一轮"的**假想值**，不是它真跑过的观测——而
+    # 下面 `_shared_views_payload` 的 fork 支路正是读 `ctx_cur`，当"各自最近一次
+    # 装配的体量"报到界面上。不还原 = **预览把自己的假想当成实测报出去**：实测
+    # 会话 20260918-165925-fe2e72 的真实观测 Main=11,640，界面却显示 75,699——
+    # 主 agent 明明只做路由，看着像背着 7.6 万上下文（用户："怎么可能 main 上下文
+    # 也这么多？活都是 A 在干，其就路由一下。"）。
+    _obs = {
+        str(e.get("id")): {k: e.get(k) for k in ("ctx_cur", "ctx_peak", "window")}
+        for e in (task.registry or []) if isinstance(e, dict)
+    }
     # **"重组前（整理后全量）" = 全量材料装配**（`_assemble_full_messages`）：
     # 它不看视图/归属，含**所有**轮（包括分给子 agent 的那些），这才是"重组前"
     # 的正确口径。此前取的是 `_assemble_messages()`——§41 之后主 agent 也走
@@ -1103,6 +1115,13 @@ def pending_views(task_id: str, domain: str = "") -> dict | None:
         agent._settle_views()
     except Exception:  # noqa: BLE001——预览失败不该影响任何东西
         pass
+    # 装配预演结束：把观测字段还原成"真跑过的那份"（见上面 `_obs` 处）
+    for e in (task.registry or []):
+        if not isinstance(e, dict):
+            continue
+        snap = _obs.get(str(e.get("id")))
+        if snap:
+            e.update(snap)
     if _v4_on():
         return _shared_views_payload(agent, task)
     out = []

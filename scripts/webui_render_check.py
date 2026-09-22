@@ -482,6 +482,30 @@ if (!html.includes('120K') || !html.includes('42K')) problems.push('E2: 各家�
 if (html.includes('0 条消息')) problems.push('E2: 读了 fork 行没有的 count（显示 0 条消息）');
 if (html.includes('重组后')) problems.push('E2: fork 会话仍写"重组后"（V4 没有重组这回事）');
 
+console.log('场景 E2b｜fork 会话里"还没干过活"的 agent 如实说未激活 + 主 agent 只报路由那一下的量');
+// ① `ctx_cur=0` 的 agent（从没被激活）此前落到"无数据"——那会被读成"仪器坏了/数丢了"，
+//    其实它只是还没干活（V4 未激活 = 零成本待命）。
+// ② 主 agent 只做路由：它的 `ctx_cur` 是**轮首路由那一下**的装配体量，本该很小。
+//    要是这里显示成大数，那是服务端投影把自己的假想写进了观测
+//    （2026-09-21 用户："怎么可能 main 上下文也这么多？"）。
+META = { id:'s4b', registry:[
+  {id:'Main', name:'主agent', status:'active', ctx_cur:11640, ctx_peak:99000, window:1000000, rounds:6, steps:40},
+  {id:'A', name:'附件', status:'active', ctx_cur:73891, ctx_peak:73891, window:1000000, rounds:1, steps:12, forked_at:6},
+  {id:'B', name:'后端', status:'active', ctx_cur:0, ctx_peak:0, window:0, rounds:0, steps:0}],
+  round_list:[] };
+VIEWSIZES = { sig:'f2b', window:1000000, basis:'tiktoken:cl100k_base', shared:false, forked:true,
+  agents:[{id:'Main', name:'主agent', is_main:true, count:0, total_chars:0, tokens:11640, forked_at:0},
+          {id:'A', name:'附件', is_main:false, count:0, total_chars:0, tokens:73891, forked_at:6},
+          {id:'B', name:'后端', is_main:false, count:0, total_chars:0, tokens:0, forked_at:0}] };
+renderCtxbar();
+html = byId('ctxbar').innerHTML;
+check('E2b 三行', html, 3);
+if (!html.includes('11.6K')) problems.push('E2b: 主 agent 的量没按观测显示（路由那一下本该很小）');
+if (!html.includes('73.9K')) problems.push('E2b: A 的实测没显示');
+if (html.includes('无数据')) problems.push('E2b: 没激活的 agent 被报成"无数据"（该说未激活）');
+if (!html.includes('未激活')) problems.push('E2b: 没激活的 agent 没写"未激活（零成本待命）"');
+if (html.includes('≈')) problems.push('E2b: fork 会话不该出现 ≈ 投影（V4 没有重组后视图）');
+
 console.log('场景 E3｜上下文窗口**按步更新**（/plan 的现读观测要真的重画顶部条）');
 // 共享态（V4）：这份体量来自注册表**每步都在刷**的观测，不是投影
 META = { id:'s5', registry:[
@@ -3143,7 +3167,7 @@ Promise.all(__deferred).then(()=>{
     process.exitCode = 1;
     return;
   }
-  console.log('渲染核对：通过（62 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 工具卡不许被自己吞掉 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量全查）');
+  console.log('渲染核对：通过（63 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 工具卡不许被自己吞掉 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量全查）');
 });
 """
 

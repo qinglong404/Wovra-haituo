@@ -1736,6 +1736,52 @@ def test_plan_carries_forked_every_tick(server, tmp_path):
     assert body["forked"] is True, "轮内 fork 之后 /plan 必须现读出来（否则要整页刷新）"
 
 
+def test_view_sizes_reports_the_observation_not_the_projection(monkeypatch, tmp_path):
+    """`/view-sizes` 报的必须是**真观测**，不能是它自己刚模拟出来的假想（2026-09-21）。
+
+    `pending_views` 要真装配一遍各视图（那是"若现在生效会是什么样"），而装配会经
+    `_touch_view_context` **就地写** `ctx_cur`——写进去的是"假如它现在跑一轮"的假想值。
+    而 `_shared_views_payload` 的 fork 支路又正是读 `ctx_cur` 当"各自最近一次装配的
+    体量"报到界面上：不还原，预览就把**自己的假想当成实测**报出去。实测会话
+    20260918-165925-fe2e72：真实观测 Main=11,640，界面却显示 75,699——主 agent 明明
+    只做路由，看着像背着 7.6 万上下文（用户："怎么可能 main 上下文也这么多？"）。
+    """
+    from wovra import serve as serve_module
+    from wovra.task import Task
+
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
+    monkeypatch.setenv("WOVRA_V4", "1")
+    sid = "projobs"
+    task = Task.create(goal="g")
+    task.id = sid                    # 存到 <tmp>/projobs/task.json（pending_views 按 id 取）
+    task.rounds = [{
+        "seq": 1, "user_input": {"original": "写个文件", "normalized": ""},
+        "events": [{"id": "R1-E01", "type": "user",
+                    "message": {"role": "user", "content": "写个文件"}},
+                   {"id": "R1-E02", "type": "final_answer",
+                    "message": {"role": "assistant", "content": "好了"}}],
+        "end_state": "completed", "org_state": "",
+    }]
+    task.registry = [
+        {"id": "Main", "name": "主agent", "status": "active", "files": [],
+         # 真观测：主 agent 只在小装配里跑过（就当作 11,640 那种小值）
+         "ctx_cur": 12345, "ctx_peak": 99999, "window": 1000000},
+        {"id": "A", "name": "附件", "status": "active", "files": [],
+         "ctx_cur": 54321, "ctx_peak": 54321, "window": 1000000, "forked_at": 1},
+    ]
+    task.save()
+
+    got = serve_module.pending_views(sid)
+    assert got is not None and got.get("forked") is True
+    by_id = {a["id"]: a for a in got["agents"]}
+    assert by_id["Main"]["tokens"] == 12345, "主 agent 报出来的必须是真观测，不是预览的假想"
+    assert by_id["A"]["tokens"] == 54321
+    # 盘上也不能被写脏（本函数本来就"绝不落盘"，这里连观测都不许改）
+    disk = json.loads((tmp_path / sid / "task.json").read_text(encoding="utf-8"))
+    assert {e["id"]: e.get("ctx_cur") for e in disk["registry"]} == \
+        {"Main": 12345, "A": 54321}
+
+
 def test_maint_state_treats_unfinished_start_as_stale_not_running():
     """**未收尾的启动 ≠ 正在跑**（2026-09-15 做 README 截图时实测到的）。
 
