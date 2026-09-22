@@ -1,4 +1,6 @@
-"""分域管线真实测试：R1-R28（第一次水位触发点）跑 org → split 串行。
+"""[退役] 本脚本针对的旧 org / 分裂链已随对照组删除（worklog §225）：它调的函数不存在了，重跑会 NameError。当前口径用 scripts/maint_health.py（常驻仪器）。
+
+分域管线真实测试：R1-R28（第一次水位触发点）跑 org → split 串行。
 
 用法：.venv/bin/python scripts/split_test.py
 观察点：

@@ -288,9 +288,9 @@ def test_responsibility_table_shows_real_files_and_split_demands_boundaries():
     assert "src/a.py" in lines[0] and "tests/test_a.py" in lines[0]
     assert "未划定" not in lines[0]
 
-    split_text = prompts_module._SPLIT_INSTRUCTIONS
-    assert "②**边界**" in split_text and "什么不归我" in split_text
-    assert "③**什么信号落到我这里**" in split_text
+    split_text = prompts_module._SPLIT_LIVE_INSTRUCTIONS
+    assert "②边界" in split_text and "什么不归我" in split_text
+    assert "③什么信号落到我这里" in split_text
     responsibility = prompts_module._RESPONSIBILITY_SCHEMA["function"][
         "parameters"]["properties"]["description"]["description"]
     assert "职责说明书" in responsibility

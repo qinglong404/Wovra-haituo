@@ -28,7 +28,6 @@ merge / dissolve 等真出现「Agent 垃圾堆」的实证再说（不给未发
 from typing import Iterable, Optional
 
 from .economics import PREFIX_BREAK_TOKENS, split_benefit
-from .registry import MAIN_AGENT_ID
 
 # 动作取值（名字即口径，不再造同义词）
 SPLIT = "split"
@@ -122,7 +121,6 @@ def summary_lines(actions: Iterable[dict] | None, limit: int = 6) -> list[str]:
     items = [a for a in (actions or []) if isinstance(a, dict)]
     if not items:
         return []
-    new_cnt = sum(1 for a in items if a["action"] == SPLIT)
     head = (
         f"生命周期动作：{len(items)} 域——{split_action_count(items, SPLIT)} 个 "
         f"{SPLIT}（本批新发现职责）、{split_action_count(items, NO_SPLIT)} 个 "

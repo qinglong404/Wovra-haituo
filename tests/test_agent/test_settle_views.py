@@ -13,10 +13,11 @@
 5. **环境块恒归主 agent**（R68 口径不变）；
 6. **不丢块**——归属完整性仍成立（每块至少一个归宿）。
 """
-import pytest
+import json
 
 from wovra import registry as registry_module
 from wovra import routing as routing_module
+from wovra import task as task_module
 from wovra import views as views_module
 from wovra.agent import Agent
 from wovra.task import Task
@@ -174,28 +175,57 @@ def test_settled_round_chat_block_follows_view_and_nothing_lost(monkeypatch):
     assert built["completeness"]["ok"] is True
 
 
-def _async_product_fixture(monkeypatch):
-    """一次异步维护：产物已就绪（pending_org，已落盘），尚未落地。
+def _note_chunk(seqs):
+    """V4 结算路的一次提交（一批轮一条 note）。"""
+    return _chunk(_delta(tool_calls=[
+        _fragment(0, id="n1", name="submit_round_notes",
+                  arguments=json.dumps(
+                      {"notes": [{"seq": s, "sentence": f"第{s}轮结论", "failures": []}
+                                 for s in seqs]}, ensure_ascii=False)),
+    ]))
 
-    用真实水位路径（`_maybe_organize_batch` 同步执行 org+split）产出暂存物，
-    故下游 promote 面对的是真实形状的产物。
+
+def _split_chunk(args: str):
+    """V4 分域路的一次提交（submit_domains 的 JSON 参数）。"""
+    return _chunk(_delta(tool_calls=[
+        _fragment(0, id="d1", name="submit_domains", arguments=args),
+    ]))
+
+
+def _async_product_fixture(monkeypatch, tmp_path):
+    """一次同步维护：产物已就绪（pending_org，已落盘），尚未落地。
+
+    走真实水位路径（`_maybe_organize_batch` 同步结算 ＋ 分域）产出暂存物，
+    故下游 promote 面对的是真实形状的产物。两轮各写一个不同文件 → 同轮共现
+    分成两簇，代码判"分"，分域才会真的发出。
     """
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
+    monkeypatch.setenv("WOVRA_ROUND_NOTE", "1")
     task = Task.create(goal="g")
-    task.rounds = [_mk_file_round(1, "看下 index.html 演示页", ["index.html"])]
-    task.rounds[0]["org_state"] = ""
+    task.rounds = [
+        _mk_file_round(1, "看下 index.html 演示页", ["index.html"]),
+        _mk_file_round(2, "改下 app.js 脚本", ["app.js"]),
+    ]
+    for r in task.rounds:
+        r["end_state"] = "completed"
+        r["org_state"] = ""
     agent = Agent(
-        llm=_StubLLM([[_chunk(_delta(content=_org_json()))]],
-                     split_responses=[[_domains_chunk()]]),
+        llm=_StubLLM([_note_chunk([1, 2])],
+                     split_responses=[[_split_chunk(json.dumps({
+                         "thoughts": [],
+                         "domains": [{"name": "web 演示", "description": "…",
+                                      "paths": ["index.html", "app.js"]}],
+                         "split_assessment": {"splittable": True, "reason": "两条线"},
+                     }, ensure_ascii=False))]]),
         tools=[], task=task, org_watermark=0, org_grace_rounds=0,
-        org_cooldown_rounds=0,
+        org_cooldown_rounds=0, async_organization=False,
     )
     agent.last_context_estimate = 5000
     agent._maybe_organize_batch()
     return agent, task
 
 
-@pytest.mark.xfail(reason="夹具是旧 org 流水线形状，待按 V4 判据改写（worklog §222）；口径本身没变")
-def test_product_never_lands_into_another_instance_running_round(monkeypatch):
+def test_product_never_lands_into_another_instance_running_round(monkeypatch, tmp_path):
     """§50 跨实例补丁（serve 每轮新建 agent）：轮边界纪律按**盘上**判。
 
     维护线程（旧实例）看不见下一轮（新实例）——它的 `current_round` 恒为
@@ -207,7 +237,7 @@ def test_product_never_lands_into_another_instance_running_round(monkeypatch):
     同时钉住"空闲直接做"（2026-09-14 用户口径）：判定不白等——维护线程
     当场把已闭合轮的归属判好、记进预备区（`pending_view`），边界只做生效。
     """
-    agent, task = _async_product_fixture(monkeypatch)
+    agent, task = _async_product_fixture(monkeypatch, tmp_path)
     assert task.rounds[0]["pending_org"]["domains"]      # 产物暂存、已落盘
 
     # 另一个实例在跑下一轮（serve）
@@ -225,15 +255,15 @@ def test_product_never_lands_into_another_instance_running_round(monkeypatch):
     fresh = Task.load(task.id)
     assert not any(r.get("domains") for r in fresh.rounds)
     assert fresh.rounds[0].get("pending_org")            # 上下文替换仍在暂存区
-    # A 步（2026-09-15 用户裁定"能提前的都提前"）：全量路径下归属**立刻生效**
-    # （装配不读 active_view）；仍在暂存区的是 `domains` 那笔上下文替换
+    # A 步（2026-09-15 用户裁定"能提前的都提前"）：归属**立刻生效**（装配不读
+    # active_view）；仍在暂存区的是 `domains` 那笔上下文替换
     assert fresh.rounds[0]["active_view"] == "web 演示"
     assert "pending_view" not in fresh.rounds[0]
 
     # 运行中的轮中途落盘：产物/预备值不得影响它的装配路径
     runner._persist_rounds()
     assert not any(r.get("domains") for r in runner.rounds)
-    assert runner._assemble_view_messages("Main", runner.rounds) is None
+    assert not views_module.latest_domains(runner.rounds), "运行中的轮不许看见域树"
 
     # 轮闭合 → 边界生效：预备值落地 + 域树落地（注册表已在 A 步提前长好）
     runner.close_round()

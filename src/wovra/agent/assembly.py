@@ -17,7 +17,6 @@ from . import note as note_module
 from ..task import _MODEL_SIDE_SECTIONS
 from ..tools import eyes as eyes_module
 from ..tools import safety as tools_module
-from . import note as note_module
 from .support import (
     state_render_budget,
     _runtime_reminder,
@@ -69,9 +68,9 @@ class _AssemblyMixin:
     def _assemble_full_messages(self) -> list[dict]:
         """**全量材料装配**（不看 active_view）：维护管线专用（2026-09-12）。
 
-        整理/分域是**全局**作业——它要处理的正是"所有未整理轮的全部材料"，
-        而视图装配（`_assemble_view_messages`）只给得出某一个域那一份料。
-        §41 让主 agent 也走视图装配之后，`_maint_snapshot` 继续复用
+        整理/分域是**全局**作业——它要处理的正是"所有未整理轮的全部材料"。
+        曾经用 `_assemble_messages()` 当维护输入，那等于把输入缩成"某一个视图
+        那一桶"：实测
         `_assemble_messages()` 就等于把维护输入换成了"主 agent 那一桶"：实测
         同一会话 9 条消息 vs 全量 188 条，模型看不到料 → 整理连续失败 → 7 轮
         原文永远挂着、随后以全分辨率灌进各视图（worklog §44，根因起点）。
@@ -167,11 +166,6 @@ class _AssemblyMixin:
                 self.current_round,
                 blocks=blocks_module.segment_round_by_file(self.current_round),
             )
-        done_gens = sorted(
-            {r.get("org_generation", 1) for r in past
-             if r.get("org_state") == "done"}
-        )
-        keep_min = done_gens[-1] - 2 if done_gens else 0
         # 协议补缝状态：上一已整理轮的收尾 tool_call 原文（见循环内注释）
         prev_compact_tail: Optional[dict] = None
         prev_was_compact = False
@@ -242,15 +236,6 @@ class _AssemblyMixin:
         block = []
         if state_render:
             block.append(state_render)
-        # V4：不注入文件地图——它要回答的"有哪些文件、碰过几次"已由"段落 ＋ 检索窗口
-        # ＋ 尾部职责表（按域列文件）"覆盖，而它随文件变动会作废信封（180~1,000 tok/次）。
-        file_map: list[str] = []
-        if file_map:
-            block.append(
-                "[历史涉及文件]（这些轮次的原文已整理收纳，修改前先 read_file "
-                "获取现状，通读时用大 num_lines 一次读完）"
-            )
-            block += file_map
         todo_lines = self._todo_tail_lines(view_name)
         if todo_lines:
             block = todo_lines + block
@@ -275,9 +260,7 @@ class _AssemblyMixin:
         # （实测会话 20260921-153950-afe98d 续跑时反复出现）。
         # 判据 = **有子 agent 条目 或 有域树**（见 `_split_happened`）：注册表条目是
         # 分域落地，域树是分域产物生效——两者任一成立都说明"已经有分工可言"。
-        # **只在 V4 注入**：旧链路（`WOVRA_V4=0`）仍走视图装配，身份/职责表在那里
-        # 已经由 `_assemble_view_messages` 给过；这里再加会重复、且破坏"开关关掉 =
-        # 字节与旧版一致"的退路契约（test_active_view_off_uses_legacy_assembly）。
+        # **只在"分域落过地"时注入**，见上：没有别的 agent 时这三样是噪声。
         if self.task is not None and self._split_happened():
             identity = routing_module.identity_card(view_name, self.task.registry)
             if identity:
@@ -305,9 +288,8 @@ class _AssemblyMixin:
         # **传话**（收件箱投递，送达即清）：`notify`/`join_with` 把消息写进目标
         # 的 `inbox`，此前只有视图路径取件——V4 下没人取，消息**永不送达、
         # 且收件箱无界增长**（2026-09-21 修）。同视图路径口径：只取发给本视图的。
-        # **只在 V4 取件**：旧链路的视图装配（`_assemble_view_messages`）自己取，
-        # 这条路只在它降级时才走到——在这里再取一次会破坏"开关关掉 = 字节与
-        # 旧版一致"的退路契约。
+        # 送达到位是**只此一处**：此前只有按域视图装配那条路取件，而那条路
+        # 已删——不再这里取，消息就永远不送达、收件箱还会无界增长。
         if deliver:
             thread_lines = self._thread_lines(view_name)
             if thread_lines:
@@ -643,91 +625,6 @@ class _AssemblyMixin:
             "（「已转交 ▨▨」之类的话对用户没有信息量），也不要再转回主 agent。",
         ]
 
-    def _view_round_head(self, r: dict, rec: dict, index: dict) -> list[str]:
-        """本视图里一轮的轮头（用户原文/意图/约束）+ 该轮用户块。"""
-        lines: list[str] = []
-        ui = r.get("user_input") or {}
-        anchor = r.get("merged_anchor")
-        lines.append(f"[{anchor}]" if anchor else f"[R{r.get('seq')}]")
-        if ui.get("original"):
-            lines.append(f"👤 用户: \"{ui['original']}\"")
-        if anchor:
-            # 合并组：**组内每一轮的用户原话都保留**（与紧凑视图同口径，
-            # 2026-09-14 修：视图路径此前只渲染组首那条，组内其余用户原文丢）
-            members = sorted(
-                (m for m in self.rounds if m.get("merged_skip") == anchor),
-                key=lambda m: int(m.get("seq") or 0),
-            )
-            for m in members:
-                text = str((m.get("user_input") or {}).get("original") or "")
-                if text:
-                    lines.append(f"👤 用户: \"{text}\"")
-        if ui.get("normalized"):
-            lines.append(f"🎯 意图: {ui['normalized']}")
-        if ui.get("key_constraints"):
-            lines.append(f"📌 关键约束: {ui['key_constraints']}")
-        for bid in rec.get("user_ids") or []:
-            item = index.get(bid)
-            if item is None:
-                continue
-            text = self._block_user_text(item)
-            lines.append(f"▸ {bid}（用户补充输入）: {text}" if text else f"▸ {bid}（用户补充输入）")
-        return lines
-
-    def _view_round_detail(
-        self, r: dict, rec: dict, index: dict, keep_min: Optional[int] = None
-    ) -> list[str]:
-        """本域块：已整理的给一行全分辨率描述，未整理的给原文（可 expand 取回）。
-
-        分辨率损失只允许来自整理，不来自装配——未整理的块在这里直接摊开
-        原文，与今天的装配口径一致。
-
-        **分档（2026-09-12）**：早于 `keep_min`（本视图自己最近 3 批整理）
-        的轮只给「文件名清单 + N 块已折叠」，与装配二级折叠同口径。折叠只改
-        渲染文本、不改归属——块 ID 仍在 `own_ids` 里，按轮号 `expand_history`
-        可展开本轮取回原文。
-        """
-        summaries = r.get("block_summaries") or {}
-        if views_module.is_folded(r, keep_min):
-            return views_module.folded_block_lines(r, rec, index)
-        # 合并组组首：组的块描述键是 "R1-2-B1" 这种**组 ID**，不在块索引里——
-        # 直接按组前缀取（2026-09-14 修：此前只按 own_ids 找，组的合并描述
-        # 永远渲染不出来，只剩每轮各自的 digest 兜底行）
-        if r.get("merged_anchor"):
-            grp = str(r["merged_anchor"])
-            group_lines = [f"▸ {bid}: {txt}" for bid, txt in summaries.items()
-                           if str(bid).startswith(grp + "-") and txt]
-            if group_lines:
-                return group_lines
-        lines: list[str] = []
-        for bid in rec.get("own_ids") or []:
-            item = index.get(bid)
-            if item is None:
-                continue
-            if summaries.get(bid):
-                lines.append(f"▸ {bid}: {summaries[bid]}")
-            else:
-                lines.append(self._expand_block(bid))
-        return lines or ["（本视图无本域块）"]
-
-    def _block_user_text(self, item: dict) -> str:
-        """块内的用户输入原文（user 块用；取块自带 events 的内容）。"""
-        r = item.get("round") or {}
-        by_id = {e.get("id"): e for e in (r.get("events") or [])}
-        block = item["block"]
-        chosen = block.get("events") or [
-            e.get("id") for e in (r.get("events") or [])
-        ][block.get("start", 0): block.get("end", 0) + 1]
-        parts: list[str] = []
-        for eid in chosen:
-            e = by_id.get(eid)
-            if not e:
-                continue
-            body = str((e.get("message") or {}).get("content") or "").strip()
-            if body:
-                parts.append(body)
-        return " ".join(parts).strip()
-
     @staticmethod
     def _other_plan_lines(others: dict) -> list[str]:
         """他域计划的一行索引（谁 / 到哪一步）——看得见、认得清，但不许替它改。"""
@@ -781,59 +678,6 @@ class _AssemblyMixin:
                 f"[挂起人工验收] {len(deferred)} 项，阶段收尾一次性呈交"
             )
         return lines + self._other_plan_lines(others)
-
-    def _milestone_map_lines(self, rounds: list[dict]) -> list[str]:
-        """轮 ↔ 阶段映射（整理/分域指令的现状归属辅助）。
-
-        阶段 = 可验收单元（`todo.history` 已验收 + 进行中的 `milestone`），
-        带 M{n} 编号与 `{round, event, block}` 锚点。同一阶段的轮通常同属一个
-        功能域，映射帮整理/分域分析判断现状归属；历史条目缺 started_seq
-        （迁移前的旧数据）时按"上一阶段闭合轮 +1"推断，保证区间无重叠。
-        无阶段记录返回空列表。
-        """
-        plans = self.task.plans_index() if self.task is not None else {}
-        spans: list[tuple[int, Optional[int], str, str]] = []
-        prev_end = 0
-        history: list[dict] = []
-        for plan in plans.values():                     # 计划按 agent 分：阶段历史合并看
-            history += list((plan or {}).get("history") or [])
-        for e in history:
-            end = e.get("closed_seq")
-            if end is None:
-                continue
-            start = e.get("started_seq")
-            if not start or start <= prev_end:
-                start = prev_end + 1
-            label = f"{e.get('id')} " if e.get("id") else ""
-            spans.append((start, end, label + str(e.get("goal") or ""), "已验收"))
-            prev_end = end
-        # 进行中的阶段：**每本计划各看一次**（计划按 agent 分），标注归属
-        for owner, plan in sorted(plans.items()):
-            m = (plan or {}).get("milestone")
-            if not m or not m.get("started_seq"):
-                continue
-            start = int(m["started_seq"])
-            if start <= prev_end:
-                start = prev_end + 1
-            label = f"{m.get('id')} " if m.get("id") else ""
-            spans.append((start, None, f"{label}{m.get('goal') or ''}（{owner}）", "进行中"))
-        if not spans:
-            return []
-        lines = [
-            "[轮↔阶段映射]（阶段 = 可验收单元，带 M 编号；同一阶段的轮通常同属"
-            "一个功能域，辅助现状归属判断）"
-        ]
-        for r in rounds:
-            seq = r["seq"]
-            tag = "未进入任何阶段"
-            for start, end, goal, status in spans:
-                if (end is None and seq >= start) or (
-                    end is not None and start <= seq <= end
-                ):
-                    tag = f"阶段『{goal[:36]}』（{status}）"
-                    break
-            lines.append(f"  R{seq} ← {tag}")
-        return lines
 
     def _current_round_messages(self) -> list[dict]:
         """轮内赦免：当前 Round 事件全量进入上下文，不做任何内容截断。
@@ -1306,155 +1150,6 @@ class _AssemblyMixin:
                 parts.append(f"--- {e['id']} ({e['type']}) ---\n{body}")
             return "\n".join(parts)
         return f"未找到块: {block_id}"
-
-    def _render_compact(self, r: dict) -> Optional[str]:
-        """已整理轮次的紧凑视图：👤用户原文 + 🎯意图 + 📌关键约束 + 逐块细节。
-
-        整理生效后轮次以此形态常驻上下文——它是"水位折叠"的落点，
-        细节永不丢失（expand_history 按块 ID/事件 ID 取回原文）。
-        2026-09-08 用户拍板：块描述承载完整细节；2026-09-09 修订为信息量
-        自适应（低信息量块两三行即可）。轮首保留第一版视图的
-        用户意图三行式。无块描述的旧整理轮回退到精修事件索引。
-        2026-09-10 合并显示：连续纯聊天轮合并为组——非组首轮返回
-        None（调用方跳过，不产生视图），组首轮头部显示 [R1-2] 锚点。
-        """
-        if r.get("merged_skip"):
-            return None
-        ui = r["user_input"]
-        if r.get("merged_anchor"):
-            anchor = r["merged_anchor"]
-            lines = [f"[{anchor}]"]
-            # 合并组：组内所有轮的用户原文都保留（R1-2 里 R2 的 👤 不能丢）
-            seqs = [r["seq"]]
-            seqs += [
-                rr["seq"] for rr in self.rounds
-                if rr.get("merged_skip") == anchor
-            ]
-            seqs.sort()
-            for seq in seqs:
-                rr = next(x for x in self.rounds if x["seq"] == seq)
-                lines.append(f"👤 用户: \"{rr['user_input']['original']}\"")
-        else:
-            lines = [f"[R{r['seq']}]"]
-            lines.append(f"👤 用户: \"{ui['original']}\"")
-        if ui.get("normalized"):
-            lines.append(f"🎯 意图: {ui['normalized']}")
-        if ui.get("key_constraints"):
-            lines.append(f"📌 关键约束: {ui['key_constraints']}")
-        summaries = r.get("block_summaries") or {}
-        if summaries:
-            lines.append("块细节：")
-            # 块结构**现场重算 v3**（segment_round_by_file）——与整理产物同源。
-            # 不能用 r["blocks"]：那是 close_round 落的 v1 粗分块，两套分块器
-            # 编号空间相同（R{n}-B{k}）但切法不同（v1 以写/改为截止，无写轮整轮
-            # 一块；v3 按文件聚合）。按 v1 遍历 + 用 v3 键查表会**静默丢描述**：
-            # 实测本会话 R1（纯读轮）v1=1 块 / v3=24 块，24 条描述只有 1 条进了
-            # 上下文，另外 23 条（逐个文件读完后的知识沉淀）永不显示。
-            # 这也让视图里的块 ID 与 expand_history 的重算口径一致（同 v3）。
-            blocks = blocks_module.segment_round_by_file(r)
-            if blocks:
-                for b in blocks:
-                    s = summaries.get(b["id"])
-                    if s:
-                        lines.append(f"▸ {b['id']}: {s}")
-            else:
-                for bid in sorted(summaries, key=lambda x: int(x.rsplit("-B", 1)[-1])):
-                    lines.append(f"▸ {bid}: {summaries[bid]}")
-        else:
-            idx = self._round_index_lines(r)
-            if idx:
-                lines.append("事件索引：")
-                lines += idx
-        return "\n".join(lines)
-
-
-    def _render_collapsed(self, r: dict, ledger) -> Optional[str]:
-        """早期轮二级折叠视图（2026-09-12 用户拍板：只保留最近几批的细节）。
-
-        折叠行 = 👤 原文 + 🎯 意图 + 📌 关键约束 + **涉及文件名清单**。
-        块摘要**不再进折叠档**——块细节只由最近 keep_min 代（紧凑档）承载，
-        更老的轮"要了再取"（expand_history 轮号 → summary 档 → full 档）。
-
-        为什么改（2026-09-12 实测）：旧实现保留"文件仍存活"的块的完整摘要，
-        而真实会话里多数文件长期 live，于是折叠档**单调膨胀**——实测本会话
-        24 个折叠轮 46,782 tok，其中 80%（33,938 tok）是块摘要，把装配地板
-        顶到 101,826 tok、超过 100,000 水位线：压缩刚结束就已在触发线之上，
-        冷却一到期立刻再压，压了等于没压。二级折叠后折叠档降到 ~10.7K tok。
-
-        文件状态用装配时的实时 ledger（整理时的状态会过期，新会话文件可能
-        重建/删除）；已删文件标「已删」但仍列出——清单是"这轮碰过什么"的
-        索引，细节缺失由状态标注补位，比整块消失好。
-        """
-        if r.get("merged_skip"):
-            return None
-        lines = [f"[R{r['seq']}]（折叠）"]
-        ui = r["user_input"]
-        lines.append(f"👤 用户: \"{ui['original']}\"")
-        if ui.get("normalized"):
-            lines.append(f"🎯 意图: {ui['normalized']}")
-        if ui.get("key_constraints"):
-            lines.append(f"📌 关键约束: {ui['key_constraints']}")
-        # 现场重算 v3 块（不信持久化：旧轮 blocks 可能是 v1 粗分块）
-        files: list[str] = []
-        for b in blocks_module.segment_round_by_file(r):
-            if b.get("kind") != "file":
-                continue
-            f = str(b.get("file") or "")
-            if f and f not in files:
-                files.append(f)
-        if files:
-            parts = [
-                f"{f}（已删）" if ledger.state_of(f) == "dead" else f
-                for f in files
-            ]
-            lines.append("涉及文件：" + "、".join(parts))
-        folded = len(r.get("block_summaries") or {})
-        if folded:
-            lines.append(
-                f"（{folded} 块细节已折叠：expand_history(pattern=…) 检索细节、"
-                f"或 ids=\"R{r['seq']}\" around=… 看窗口；文件现状用 read_file）"
-            )
-        return "\n".join(lines)
-
-
-    def _file_map_lines(self, rounds: list[dict]) -> list[str]:
-        """把已整理轮次里出现过的文件整理成一张"文件地图"。
-
-        文件内容随轮次降档后，模型曾经只能盲目分片重爬（实测一个
-        轮里 39 次 read_file 重读同一文件）。地图只给"哪些文件、
-        在哪些轮被写过/读过"，指引精准定位，不携带内容成本。
-        """
-        touched: dict[str, dict[str, list[int]]] = {}
-        for r in rounds:
-            for e in r.get("events", []):
-                if e["type"] != "tool_call":
-                    continue
-                for tc in e["message"].get("tool_calls", []) or []:
-                    fn = tc.get("function", {})
-                    if fn.get("name") not in ("write_file", "edit_file", "read_file"):
-                        continue
-                    try:
-                        path = json.loads(fn.get("arguments") or "{}").get("path")
-                    except ValueError:
-                        continue
-                    if not path:
-                        continue
-                    info = touched.setdefault(path, {"w": [], "r": []})
-                    if fn["name"] == "read_file":
-                        info["r"].append(r["seq"])
-                    else:
-                        info["w"].append(r["seq"])
-        lines = []
-        for path, info in touched.items():
-            parts = []
-            if info["w"]:
-                wrote = "R" + ",R".join(dict.fromkeys(map(str, info["w"])))
-                parts.append(f"写于 {wrote}")
-            if info["r"]:
-                read = "R" + ",R".join(dict.fromkeys(map(str, info["r"])))
-                parts.append(f"读于 {read}")
-            lines.append(f"- {path}（{'；'.join(parts)}）")
-        return lines
 
     # 细节展开的暂定值（2026-09-17 用户口径："暂时不设置，有数据了再说"）——
     # 先用这三个默认值跑，每次调用的模式/命中数/返回体量都记进 history（`_note_expand`），

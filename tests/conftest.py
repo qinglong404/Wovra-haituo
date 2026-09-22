@@ -20,21 +20,12 @@ def _isolate_tasks_root(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _legacy_paths_by_default(monkeypatch):
-    """测试默认跑**旧链路**（`WOVRA_V4=0`）——**这是"对照组"的一部分，待删**。
-
-    V4 行为由 `tests/test_agent/test_v4_mode.py` 显式打开并覆盖。
-    """
-    monkeypatch.setenv("WOVRA_V4", "0")
-
-
-@pytest.fixture(autouse=True)
 def _round_note_off_by_default(monkeypatch):
     """默认关掉"每轮一段话"的同步结算。
 
-    它在**每次轮闭合**多打一次 LLM，而本套测试按老链路脚本化响应（多一次调用会
+    它在**每次轮闭合**多打一次 LLM，而本套测试按脚本化响应驱动（多一次调用会
     吃掉下一个脚本项、并改变成本/步数读数）。该功能由 `tests/test_agent/test_round_note.py`
-    显式开启并覆盖；生产默认开（`WOVRA_ROUND_NOTE`）。
+    与需要真实维护链的用例显式开启；生产默认开（`WOVRA_ROUND_NOTE`）。
     """
     monkeypatch.setenv("WOVRA_ROUND_NOTE", "0")
 

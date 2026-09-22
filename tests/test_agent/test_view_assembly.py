@@ -161,7 +161,6 @@ def test_v4_assembly_carries_identity_card_and_duty_table(monkeypatch):
     用户 R5 只回了「A」一个字母，主 agent 自己跑了 9 步去改 **B 名下的**
     `docs/worklog-20260911.md` 并提交，`route_to` 一次没调。
     """
-    monkeypatch.setenv("WOVRA_V4", "1")
     task = _task_with_domains([_mk_file_round(1, "写工具", ["src/wovra/tools/safety.py"])])
     agent = _agent(task)
     _make_open_round(agent, 2, "继续")

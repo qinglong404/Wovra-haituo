@@ -63,8 +63,6 @@ def _acquire_session_lock(task: Task) -> None:
     不会报"已存在"，锁就形同虚设）；锁文件记录持有者 PID，
     持锁进程已死亡时视为陈旧锁并清除。
     """
-    import time as _time
-
     lock = _session_lock_path(task)
     for _ in range(2):
         try:

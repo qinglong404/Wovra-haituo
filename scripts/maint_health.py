@@ -87,35 +87,12 @@ def report(task_id: str) -> None:
         agent = Agent(llm=SimpleNamespace(model="stub"), tools=[], task=task)
         from wovra.agent import note as note_module
 
-        # 包住两种渲染，分别记账——比事后反推可靠
-        sizes = {"compact": 0, "collapsed": 0, "originals": 0}
-        rounds = {"compact": 0, "collapsed": 0}
-        orig_c, orig_f = agent._render_compact, agent._render_collapsed
-
-        def _count_original(r):
-            # 装配对每个已整理轮**另外**追加一条 user 消息（👤 原文）——
-            # 第一版仪器漏计这一块，导致分项之和比总估算少 84K（踩过）。
-            sizes["originals"] += tokens_module.estimate(
-                str((r.get("user_input") or {}).get("original") or "")
-            )
-
-        def compact(r):
-            text = orig_c(r)
-            if text:
-                sizes["compact"] += tokens_module.estimate(text)
-                rounds["compact"] += 1
-                _count_original(r)
-            return text
-
-        def collapsed(r, ledger):
-            text = orig_f(r, ledger)
-            if text:
-                sizes["collapsed"] += tokens_module.estimate(text)
-                rounds["collapsed"] += 1
-                _count_original(r)
-            return text
-
-        agent._render_compact, agent._render_collapsed = compact, collapsed
+        # 分桶（V4 口径，2026-09-22 改）：装配里只有三种历史字节——段落档
+        # （`note`：用户原话逐字 ＋ 一句话）、没写成段落的轮原文、以及尾部信封。
+        # 旧链路那套"包住 `_render_compact`/`_render_collapsed` 记账"随对照组删除
+        # 一并取消：那两个渲染器已无调用点，包装它只会数出恒为 0 的桶。
+        sizes = {"notes": 0}
+        rounds = {"notes": 0}
         # 系统人设（真实口径：cli.prompt 的 managed 提示词 + 工作区 AGENTS.md）
         try:
             from wovra.cli.prompt import _system_prompt
@@ -137,115 +114,98 @@ def report(task_id: str) -> None:
 
         total = agent.last_context_estimate
         system_tok = tokens_module.estimate(agent.system_prompt or "")
-        # 旧全量基线（2026-09-12，视图分化默认开之后必需）：装配层现在只给
-        # 本轮视图那份料，故 `total` 是**主 agent 自己那桶**，不再是"今天
-        # 的装配"。A/B 的分母必须是旧行为（单体全量），否则 A 读出来恒 100%
-        # ——仪器给错数比没数更糟（§40.2 同款教训）。做法：临时把开关关掉
-        # 再装配一次，量完立刻还原（只读，不落盘）。
-        import os as _os2
-        from wovra import routing as routing_module
-        _env_key = routing_module.ACTIVE_VIEW_ENV
-        _saved_env = _os2.environ.get(_env_key)
-        # **基线段不计数**（2026-09-17 修）：这次装配会把 `_render_compact` 再跑一遍，
-        # 而计数器还挂着 → 紧凑桶被重复累加（旧链路会话实测打出"偏差 66%"，
-        # 其实全是仪器自己在数两遍）。量基线时先把包装摘掉。
-        agent._render_compact, agent._render_collapsed = orig_c, orig_f
-        try:
-            _os2.environ[_env_key] = "0"
-            legacy_total = agent._estimate_messages(agent._assemble_messages())
-        finally:
-            agent._render_compact, agent._render_collapsed = compact, collapsed
-            if _saved_env is None:
-                _os2.environ.pop(_env_key, None)
-            else:
-                _os2.environ[_env_key] = _saved_env
-        agent.last_context_estimate = total  # 量完还原（后续节读的是真实口径）
-        # 未整理轮原文：装配的分支条件是 `org_state != "done"`（全部历史轮），
-        # **不是** `end_state == completed`——未闭合的轮同样全量进上下文。
-        # 第一版按 completed 过滤，自检报出 57% 偏差（这就是它该干的活）。
+        # V4（2026-09-22）：装配只有一份（所有 agent 共用的共享历史），不再有
+        # "主 agent 只看到自己那桶"那回事——`total` 就是装配全量。旧的"临时关掉
+        # 开关再装一次拿全量基线"随之取消（开关本身已随对照组删除）。
+        legacy_total = total
         past = [r for r in task.rounds if r is not agent.current_round]
-        # **V4 口径**（2026-09-17 修）：V4 里 `org_state` 永远不写（整理那一路停用），
-        # 压缩由 `folded` ＋ note 承担——不认这一条，会把已折成段落的轮也算成
-        # "未整理原文"，于是分项之和凭空多出折叠前那一大坨（实测打出
-        # "偏差 70%——口径有漏项" 和负地板，**全是仪器自己的口径错**）。
-        v4 = _v4_on()
-        folded_rounds = [
-            r for r in past
-            if r.get("folded") and str(r.get("note_state") or "") == "done"
-        ] if v4 else []
-        if folded_rounds:
-            for r in folded_rounds:
-                sizes["collapsed"] += note_module.est_note_tokens(r)
-                rounds["collapsed"] += 1
-        raw_rounds = [r for r in past
-                      if r.get("org_state") != "done" and r not in folded_rounds]
+        # **V4 口径**（2026-09-22 改）：装配里只有三种历史字节——段落档（note）、
+        # 没写成段落的轮原文、尾部信封。判据与装配逐字一致：
+        #   * `end_state == "open"` 的轮**不进任何视图的历史**（只算进正在干的那个
+        #     agent 的当前轮）；
+        #   * `note_state == "done"` 且（`folded` 或本视图就是主 agent）→ 按段落进
+        #     （主 agent 只做路由，写成 note 就提前按段落渲染，不等折档）；
+        #   * 其余轮原文全量（分辨率损失只允许来自整理，不来自装配）。
+        # 段落档用 `note.est_note_tokens` 估（＝用户原话逐字 ＋ 一句话）——"用户原文"
+        # 这一桶已在其中，不再单列（单列就是重复计数）。
+        view_name = agent._active_view()
+        router_only = str(view_name or "") == views_module.MAIN_AGENT_ID
+        note_rounds, raw_rounds, open_rounds = [], [], []
+        for r in past:
+            if str(r.get("end_state") or "") == "open":
+                open_rounds.append(r)
+            elif (str(r.get("note_state") or "") == "done"
+                    and (r.get("folded") or router_only)):
+                note_rounds.append(r)
+            else:
+                raw_rounds.append(r)
+        for r in note_rounds:
+            sizes["notes"] += note_module.est_note_tokens(r)
+            rounds["notes"] += 1
         raw_msgs = [e["message"] for r in raw_rounds for e in r["events"]]
         raw_tok = Agent._estimate_messages(raw_msgs) if raw_msgs else 0
         # 当前开放轮（轮内赦免的追加消息）
         cur_tok = Agent._estimate_messages(agent._current_round_messages()) if agent.current_round else 0
 
-        # 信封三块直接量（不靠减法反推——反推会把未计入的部分算进信封）
+        # 信封直接量两桶（账本 ＋ todo）；文件地图 V4 不注入（见装配注释），
+        # 身份卡/职责表/执行者索引/路由依据/传话取件量少且随状态变，
+        # 归入下面的"信封差额"一起看。
         state_tok = tokens_module.estimate(
             task.get_state().render(state_render_budget(), sections=_MODEL_SIDE_SECTIONS)
         )
-        organized = [r for r in task.rounds
-                     if r is not agent.current_round and r.get("org_state") == "done"]
-        file_map = agent._file_map_lines(organized)
-        map_tok = tokens_module.estimate("\n".join(file_map))
         todo_tok = tokens_module.estimate("\n".join(agent._todo_tail_lines()))
-        envelope = state_tok + map_tok + todo_tok
+        envelope = state_tok + todo_tok
         floor = total - raw_tok
 
-        watermark, grace, cooldown = (
-            agent._org_watermark, agent._org_grace, agent._org_cooldown
-        )
+        watermark = agent._org_watermark
+        grace = agent._org_grace
         seq = task.rounds[-1]["seq"] if task.rounds else 0
-        last_maint = max(
-            (r["seq"] for r in task.rounds
-             if r.get("org_state") == "done"
-             or (r.get("org_state") == "pending" and r["seq"] in agent._org_inflight)),
+        # 上次换档落地的轮：V4 只认 `folded`（`org_state` 那套已停用）
+        last_fold = max(
+            (int(r["seq"]) for r in task.rounds
+             if r.get("folded") and r.get("seq")),
             default=0,
         )
         below = total < watermark
         in_grace = seq <= grace
-        in_cooldown = bool(last_maint) and seq - last_maint <= cooldown
         if below:
             verdict = f"不触发（未达线，还差 {watermark - total:,}）"
         elif in_grace:
             verdict = f"不触发（宽限期内，R{grace} 前全豁免）"
-        elif in_cooldown:
-            verdict = (f"不触发（最小间隔：上次维护 R{last_maint}，"
-                       f"R{last_maint + cooldown + 1} 才放行）")
         else:
-            verdict = "**到线且未被挡 → 下一轮闭合即触发**"
+            verdict = "**到线 → 下一轮闭合即换档**（换档不设冷却：只在到线时发生）"
+            # 旧链路的"最小间隔"随整理那一路停用，口径见 `_advance_fold_line`
 
         state = task.get_state()
         model_side = state.render(state_render_budget(), sections=_MODEL_SIDE_SECTIONS)
         counts = {f: len(getattr(state, f) or []) for f in _MODEL_SIDE_SECTIONS}
 
-        print(f"会话 {task_id}　轮 {seq}（未整理 {len(raw_rounds)}）　"
+        # 自洽性校验（**仪器给错数比没数更糟**）：分项之和不得超出装配总量——
+        # 超出就是漏项或重复计数（旧链路就踩过"段落被数两遍"）。差额是尾部那些
+        # 没单列的东西：身份卡/职责表/执行者索引/路由依据/传话/附件/眼睛图片。
+        parts = system_tok + sizes["notes"] + raw_tok + cur_tok + envelope
+        gap = total - parts
+        flag = "OK" if gap >= 0 else f"**分项之和超出装配 {abs(gap):,} tok——口径有漏项或重复计数**"
+
+        print(f"会话 {task_id}　轮 {seq}（未整理原文 {len(raw_rounds)} 轮）　"
               f"org 代次 {agent._org_generation}")
         print("── 触发判定 ──")
-        print(f"本轮装配口径（active_view {agent._active_view()}）{total:,} / "
+        print(f"本轮装配口径（active_view {view_name}）{total:,} / "
               f"触发线 {watermark:,}　→ {verdict}")
-        print(f"宽限 {grace} 轮　最小间隔 {cooldown} 轮　上次维护 R{last_maint or '-'}")
+        print(f"宽限 {grace} 轮　上次换档 R{last_fold or '-'}")
         print("── 地板构成（装配总估算拆分）──")
         print(f"合计 {total:,}　system {system_tok:,}　"
-              f"用户原文 {sizes['originals']:,}　"
-              f"紧凑 {sizes['compact']:,}（{rounds['compact']} 轮）　"
-              f"折叠 {sizes['collapsed']:,}（{rounds['collapsed']} 轮）　"
-              f"未整理原文 {raw_tok:,}（{len(raw_rounds)} 轮）"
-              + ("　← V4：折叠轮按段落计（不在这行里）" if v4 else ""))
-        print(f"信封 {envelope:,}（账本 {state_tok:,} / 文件地图 {map_tok:,} / "
-              f"todo {todo_tok:,}）")
+              f"段落档 {sizes['notes']:,}（{rounds['notes']} 轮）　"
+              f"未整理原文 {raw_tok:,}（{len(raw_rounds)} 轮）")
+        print(f"信封 {envelope:,}（账本 {state_tok:,} / todo {todo_tok:,}）"
+              f"　其他尾部 {max(gap, 0):,}　{flag}")
         # **逐轮明细**（2026-09-17 加）：用户问"整理完怎么还这么大"时，答案永远在
-        # "哪一轮没折"上——给出未折叠轮的原文体量与它折成段落后的大小（差额就是
+        # "哪一轮没折"上——给出未折轮的原文体量与它折成段落后的大小（差额就是
         # 整理能省下的量），比只有总数好查。
-        unfolded = [r for r in past if r not in folded_rounds]
-        if unfolded:
-            print(f"── 未整理轮的体量（{len(unfolded)} 轮；整理压的就是这些）──")
+        if raw_rounds:
+            print(f"── 未整理轮的体量（{len(raw_rounds)} 轮；整理压的就是这些）──")
             ranked = sorted(
-                unfolded,
+                raw_rounds,
                 key=lambda r: -Agent._estimate_messages(
                     [e.get("message") or {} for e in r.get("events") or []]
                 ),
@@ -261,8 +221,9 @@ def report(task_id: str) -> None:
                       f"　占上下文 {share:.0%}{note}")
             if len(ranked) > 6:
                 print(f"  …另 {len(ranked) - 6} 轮（其余都小）")
-        print(f"当前开放轮 {cur_tok:,}（{'进行中' if agent.current_round else '无'}）")
-        print(f"未整理轮 {len(raw_rounds)} 轮")
+        print(f"当前开放轮 {cur_tok:,}（{'进行中' if agent.current_round else '无'}）"
+              + (f"　另有 {len(open_rounds)} 个开放轮不进历史（别人的在飞工作）"
+                 if open_rounds and not agent.current_round else ""))
         # ── 整理判定（2026-09-18 加：会话 20260918-095302-f8c67a 顶着 261K 没整理）──
         # 直接调运行时那份 `_fold_plan`（纯函数、不改状态）——**同一份代码**，
         # 不会出现"仪器说该折、运行时没折"。用户问"为什么还没压缩"时答案就在这行。
@@ -282,21 +243,10 @@ def report(task_id: str) -> None:
                 print(f"整理后 ≈{after:,}（省 {max(total - after, 0):,}）；停手：{why}")
             else:
                 print(f"**不会整理**：{why}")
-        # 口径（2026-09-12 订正）：地板与分项核对是**材料口径**的量（全量装配
-        # `legacy_total`）。此前拿"本轮装配口径"的 `total` 当分母——视图分化
-        # 开启后 total 只是"当前视图那一桶"，于是打出「地板 −168,137／
-        # 分项核对偏差 1121%」这种自相矛盾读数（worklog §44.3-6：不是算错，
-        # 是两个口径混用）。两个口径各自成行，不再互相验算。
-        print(f"材料口径（旧全量装配）{legacy_total:,}"
-              f"　地板（材料口径 − 未整理原文）= {floor:,}"
+        # 地板＝装配总量 − 未整理原文（"不管料多少都固定背着的那坨"）。
+        # V4 下装配只有一份（共享历史），故分母就是 `total`（旧"材料口径"取消）。
+        print(f"地板（装配 {legacy_total:,} − 未整理原文）= {floor:,}"
               f"　占触发线 {floor / watermark:.0%}")
-        # 自洽性校验：材料口径的分项之和必须回到全量装配（容差 5%）——
-        # 仪器给错数比没数更糟。
-        parts = (system_tok + sizes["originals"] + sizes["compact"]
-                 + sizes["collapsed"] + raw_tok + cur_tok + envelope)
-        drift = abs(parts - legacy_total) / max(legacy_total, 1)
-        flag = "OK" if drift <= 0.05 else f"**偏差 {drift:.0%}——口径有漏项**"
-        print(f"分项核对（材料口径）：{parts:,} vs 全量装配 {legacy_total:,}　{flag}")
         print("── 缓存命中（全历史 llm_call）──")
         calls = _parse_llm_calls(task)
         if not calls:
@@ -463,19 +413,8 @@ def report(task_id: str) -> None:
             sticky = (len(seq_views) - switches) / len(seq_views) if seq_views else 0.0
             print(f"active_view 序列 {len(seq_views)} 轮　切换 {switches} 次　"
                   f"粘滞率 {sticky:.1%}（目标 >80%）")
-            # 视图装配 A/B（步 2 验收第 2 条的实测口径：路由到某域时装配体量
-            # 应 ≤ 今天的 70%）。只读派生：直接调 _assemble_view_messages，
-            # 不落盘、不改材料、不碰 env。
-            #
-            # 口径（2026-09-12 修正）：分母是**旧全量**（开关关掉时的装配，
-            # `legacy_total`），不是 `total`——视图分化默认开后 `total` 本身
-            # 就是主 agent 视图，拿它当 100% 会让每个视图都"看起来"≥100%。
-            # 分子同样扣掉当前轮（轮内赦免，两边都带它）。
-            #
-            # **V4 口径**（2026-09-21 修）：V4 取消了按域重组，运行时**不再走**
-            # `_assemble_view_messages`——拿它当分子会打出"每个域都 300%+"的
-            # 假读数（实测 B=32,287 而"视图"134,510）。分子改成各 agent 的
-            # **真实字节**：未 fork 量共享装配、已 fork 量自己的基线。
+            # 视图装配 A/B：各 agent 的**真实字节**（未 fork 量共享装配、已 fork 量
+            # 自己的基线），分母＝装配总量（V4 只有一份），两边都扣当前轮。
             base = max(legacy_total - cur_tok, 1)
             rows = []
             for name in sorted(
@@ -484,11 +423,8 @@ def report(task_id: str) -> None:
                 if len(rows) >= 5:
                     break
                 try:
-                    if _v4_on():
-                        view_msgs = (agent._fork_baseline(name, agent.rounds)
-                                     or agent._assemble_messages(deliver=False))
-                    else:
-                        view_msgs = agent._assemble_view_messages(name, agent.rounds)
+                    view_msgs = (agent._fork_baseline(name, agent.rounds)
+                                 or agent._assemble_messages(deliver=False))
                 except Exception as error:  # noqa: BLE001
                     rows.append(f"{name}：派生失败 {error!r}")
                     continue
@@ -498,9 +434,7 @@ def report(task_id: str) -> None:
                 tok = max(Agent._estimate_messages(view_msgs) - cur_tok, 0)
                 rows.append(f"{name} {tok:,}（{tok / base:.0%}）")
             if rows:
-                caliber = ("V4 共享/fork 口径" if _v4_on()
-                           else "装配口径（按域重组）")
-                print(f"视图装配 A/B（分子={caliber}；旧全量（单体装配）"
+                print(f"视图装配 A/B（分子=各 agent 真实字节；装配总量"
                       f"{base:,} tok ＝100%，已扣当前轮）：" + "　".join(rows))
             # 隔离否定断言（真实会话材料，步 2 验收第 2 条的后半句）：
             # **每个视图**（含主 agent）字节里，非本视图的块 ID、块描述、
@@ -550,12 +484,6 @@ def report(task_id: str) -> None:
                   + f"　本域块 ID 保留 {kept} 个")
         except Exception as error:  # noqa: BLE001——体检不该因某节不可用而失败
             print(f"（域视图不可用：{error!r}）")
-
-
-def _v4_on() -> bool:
-    """V4 开关（取消重组 ＋ 整理停用）：仪器据此换压缩口径。"""
-
-    return True      # 对照组已删：只剩当前这一版
 
 
 def main() -> int:

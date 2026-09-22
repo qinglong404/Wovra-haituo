@@ -169,7 +169,7 @@ def answer_live_start() -> None:
 def answer_live_append(text: str) -> None:
     """追加回答增量：支持原位刷新的终端里更新 Live（只看尾部），
     否则直接输出纯文本增量。"""
-    global _answer_buffer, _answer_live
+    global _answer_live
     _answer_buffer.append(text)
     if _answer_live is None and _live_capable():
         # 不用 transient（2026-09-11 实测）：transient 结束时"擦掉实时帧
@@ -208,7 +208,6 @@ def tool_pair(name: str, result_detail: str, limit: int = 100) -> str:
     """
     status = _classify(result_detail)
     if status != "ok":
-        first_line = (result_detail.splitlines() or [""])[0]
         reason = _head_reason(result_detail, limit)
         color = "yellow" if status == "deny" else "red"
         return paint(f"  [调用] {name} → {_status_label(status)}：{reason}", color)

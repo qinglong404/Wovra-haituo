@@ -1,6 +1,7 @@
-"""V4 行为开关（`WOVRA_V4`，默认开）：取消重组 ＋ 整理停用 ＋ 分域按活性文件。
+"""当前这一版（原 V4）的形状：取消重组 ＋ 整理停用 ＋ 分域按活性文件。
 
-本套测试**显式打开**它（conftest 默认关，让其余测试跑旧链路）。
+对照组（`WOVRA_V4` 开关与按域视图装配那一路）已于 2026-09-22 删除；
+本文件的用例是这一版口径的钉子。
 """
 
 import json
@@ -48,19 +49,18 @@ def _rounds_with_file(path: str, seq: int = 1) -> list[dict]:
 
 
 def test_v4_does_not_run_organization_but_does_split(monkeypatch, tmp_path):
-    """整理停用（叙事由每轮一段话承担）；水位只驱动结构树。"""
+    """整理那一路（org）已随对照组删除；水位只驱动**结算 ＋ 结构树**。"""
     agent, _task = _agent(monkeypatch, tmp_path, _rounds_with_file("a.py"),
                           org_watermark=0, org_grace_rounds=0)
     agent.last_context_estimate = 10 ** 6
     calls: list[str] = []
 
-    def boom(*_args, **_kwargs):
-        raise AssertionError("V4 下不该再跑整理（org）")
-
-    monkeypatch.setattr(agent, "_organize_rounds", boom)
+    assert not hasattr(agent, "_organize_rounds"), "整理那一路已删（不留入口）"
+    monkeypatch.setattr(agent, "_settle_round_notes",
+                        lambda **kw: calls.append("notes"))
     monkeypatch.setattr(agent, "_maybe_split_v4", lambda: calls.append("split"))
     agent._maybe_organize_batch()
-    assert calls == ["split"]
+    assert calls == ["notes", "split"]        # 结算在前、结构树在后
 
 
 def test_v4_split_reads_live_files_not_block_map(monkeypatch, tmp_path):

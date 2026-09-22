@@ -25,6 +25,7 @@ import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Iterable
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import registry as registry_module
@@ -263,7 +264,6 @@ def agent_stats(
     reg = registry if registry is not None else (data.get("registry") or [])
     domains = registry_module.latest_domains(rounds)
     ledger = views_module.agent_ledger(rounds, domains, reg)
-    account = views_module.round_account(rounds, domains, reg)
     cost = agent_cost_map(data)
 
     per: dict[str, dict] = {}
@@ -432,9 +432,7 @@ def _execute_turn(job_id: str, task_id: str, content: str) -> None:
     ask → 空回答、confirm → 拒绝。补丁只在轮线程生命周期内生效并恢复。
     """
     job = _JOBS[job_id]
-    from .agent import MODE_MANAGED
     from .cli import prompt as _cli_prompt
-    from .cli.prompt import _build_agent  # 懒导入：避免 cli↔serve 循环依赖
     from .cli.session import _acquire_session_lock, _release_session_lock
     from .tools import interaction as _interaction
     from .tools import safety as _safety
@@ -1121,15 +1119,6 @@ def pending_views(task_id: str, domain: str = "") -> dict | None:
         str(e.get("id")): {k: e.get(k) for k in ("ctx_cur", "ctx_peak", "window")}
         for e in (task.registry or []) if isinstance(e, dict)
     }
-    # **"重组前（整理后全量）" = 全量材料装配**（`_assemble_full_messages`）：
-    # 它不看视图/归属，含**所有**轮（包括分给子 agent 的那些），这才是"重组前"
-    # 的正确口径。此前取的是 `_assemble_messages()`——§41 之后主 agent 也走
-    # **视图装配**，于是面板里只剩主 agent 那份料：分出去的轮（如 R7、R8）
-    # 看起来"丢了"（2026-09-14 用户实测报障）。
-    try:
-        _pre_settle = agent._assemble_full_messages()
-    except Exception:  # noqa: BLE001
-        _pre_settle = None
     try:
         # 完整开场状态（promote + 渐近归属 _settle_views）——只 promote 不够：
         # 视图装配依赖各轮/块的域归属判定（505a101 起归属在 settle 里做）。
@@ -1148,100 +1137,7 @@ def pending_views(task_id: str, domain: str = "") -> dict | None:
         snap = _obs.get(str(e.get("id")))
         if snap:
             e.update(snap)
-    if _v4_on():
-        return _shared_views_payload(agent, task)
-    out = []
-    # 主 agent 也有"重组后视图"（不含分出去的域块），与全量装配不是一回事——
-    # 同样列出来，用户才能对照"主 agent 现在看到什么"
-    entries = list(task.registry or [])
-    if not any(str(e.get("id")) == "Main" for e in entries):
-        entries.insert(0, {"id": "Main", "name": "主agent"})
-    for e in entries:
-        if domain and domain not in (str(e.get("name")), str(e.get("id"))):
-            continue
-        got = None
-        # 必须用 agent.rounds：settle 的产物写进 agent 自己的那份列表，
-        # task.rounds 是加载时的另一份副本（否则域信息看不见 → 装配降级 None）
-        # 主 agent 先按 **id**（`Main` 才是视图名；显示名"主agent"对不上
-        # 任何归属名，会装配出"空视图"——2026-09-14 用户实测报障）
-        keys = ((str(e.get("id") or ""), str(e.get("name") or ""))
-                if str(e.get("id")) == "Main"
-                else (str(e.get("name") or ""), str(e.get("id") or "")))
-        got = None      # 对照组删除后只剩按视图名物化那一条路
-        if got is None:
-            continue
-        try:
-            tok = int(agent._estimate_messages(got))   # 与运行时同口径（防单位混用）
-        except Exception:  # noqa: BLE001
-            tok = sum(len(_content_text(m.get("content"))) for m in got) // 3
-        msgs, total, trunc = [], 0, 0
-        for m in got:
-            raw = _content_text(m.get("content"))
-            total += len(raw)
-            body = raw
-            if len(raw) > _DUMP_CAP:
-                body = raw[:_DUMP_CAP] + chr(10) + f"…（本条截断，原 {len(raw):,} 字符）"
-                trunc += 1
-            msgs.append({"role": m.get("role"), "content": body, "len": len(raw),
-                         "tool_calls": len(m.get("tool_calls") or [])})
-        is_main = str(e.get("id")) == "Main"
-        out.append({"id": e.get("id"), "name": e.get("name"),
-                    "is_main": is_main,
-                    "description": str(e.get("description") or "")[:160],
-                    "file_domains": list(e.get("file_domains") or []),
-                    # 新口径（§61/§63）：具体文件清单 + 历史层。前端优先渲染这两个，
-                    # 只在都为空时退回 file_domains（历史数据）——§66.3 待办收口
-                    "files": list(e.get("files") or []),
-                    "history_files": list(e.get("history_files") or []),
-                    "messages": msgs, "count": len(msgs),
-                    "total_chars": total, "tokens": tok, "truncated": trunc})
-    if out:
-        # 主 agent 的"整理后、未按域重组"全文 = settle 之前的装配（见上）；
-        full = (_pre_settle if _pre_settle is not None
-                else agent._assemble_full_messages())
-        alt_chars = sum(len(_content_text(m.get("content"))) for m in full)
-        alt_msgs, alt_trunc = [], 0
-        for m in full:
-            raw = _content_text(m.get("content"))
-            body = raw
-            if len(raw) > _DUMP_CAP:
-                body = raw[:_DUMP_CAP] + chr(10) + f"…（本条截断，原 {len(raw):,} 字符）"
-                alt_trunc += 1
-            alt_msgs.append({"role": m.get("role"), "content": body, "len": len(raw),
-                             "tool_calls": len(m.get("tool_calls") or [])})
-        try:
-            alt_tok = int(agent._estimate_messages(full))
-        except Exception:  # noqa: BLE001
-            alt_tok = alt_chars // 3
-        out[0]["alt_chars"] = alt_chars
-        out[0]["alt_count"] = len(full)
-        out[0]["alt_tokens"] = alt_tok
-        out[0]["alt_messages"] = alt_msgs
-        out[0]["alt_truncated"] = alt_trunc
-    if not out and _pre_settle is not None:
-        # 无分域产物（或视图降级）：至少给出"当前装配"一档，别让抽屉空着
-        msgs, total, trunc = [], 0, 0
-        for m in _pre_settle:
-            raw = _content_text(m.get("content"))
-            total += len(raw)
-            body = raw
-            if len(raw) > _DUMP_CAP:
-                body = raw[:_DUMP_CAP] + chr(10) + f"…（本条截断，原 {len(raw):,} 字符）"
-                trunc += 1
-            msgs.append({"role": m.get("role"), "content": body,
-                         "len": len(raw), "tool_calls": len(m.get("tool_calls") or [])})
-        try:
-            tok = int(agent._estimate_messages(_pre_settle))
-        except Exception:  # noqa: BLE001
-            tok = total // 3
-        out.append({"id": "Main", "name": "主agent", "is_main": True, "count": len(msgs),
-                    "total_chars": total, "tokens": tok, "truncated": trunc,
-                    "messages": msgs, "description": "", "file_domains": []})
-    return {"agents": out, "pending": True,
-            # 该会话的模型上下文窗口（各视图共用）——投影要"占窗口多少"当分母，
-            # 未运行过的条目注册表里 window=0（没有观测），分母得从这里给
-            "window": int(agent._agent_window()),
-            "note": "在内存中模拟产物生效所得（不改动会话）；真实生效发生在轮闭合或开新轮时"}
+    return _shared_views_payload(agent, task)
 
 
 # 重组后视图体量的缓存：键 = task.json 的**完整路径**（不是 task_id——不同
@@ -1251,11 +1147,6 @@ def pending_views(task_id: str, domain: str = "") -> dict | None:
 # `_json` 写回时抛 `ConnectionAbortedError` 刷屏（2026-09-13 用户实测）。
 _VIEW_SIZES_CACHE: dict[str, tuple[tuple[int, int], dict]] = {}
 _VIEW_SIZES_LOCK = threading.Lock()
-
-
-def _v4_on() -> bool:
-    """V4 开关（取消重组）。serve 只用来决定**投影口径**，不参与装配。"""
-    return True      # 对照组已删：只剩当前这一版（原 `WOVRA_V4` 开关）
 
 
 def _shared_views_payload(agent, task) -> dict:
@@ -1563,8 +1454,6 @@ def _org_state_of(r: dict, running: bool = False) -> str:
     legacy = str(r.get("org_state") or "")
     if legacy:
         return legacy
-    if not _v4_on():
-        return "raw"
     if r.get("folded"):
         return "done"
     return "pending" if _note_pending_for(r, running) else "raw"
@@ -1803,21 +1692,11 @@ def view_messages(task_id: str, view: str) -> dict | None:
                 break
     agent = _build_agent(task, mode=task.mode or MODE_MANAGED)
     agent.current_round = None
-    if _v4_on():
-        msgs, note = _v4_view_bytes(agent, task, view)
-        if msgs is None:
-            return {"view": view, "available": False, "messages": [],
-                    "total_chars": 0, "note": "材料装不出来（见 history 里的留痕）"}
-        return {"view": view, "available": True, "note": note,
-                "messages": [{"role": m.get("role"),
-                              "content": m.get("content", "")} for m in msgs],
-                "total_chars": sum(len(m.get("content", "")) for m in msgs)}
-    msgs = agent._assemble_view_messages(view, task.rounds or [])
+    msgs, note = _v4_view_bytes(agent, task, view)
     if msgs is None:
         return {"view": view, "available": False, "messages": [],
-                "total_chars": 0,
-                "note": "无分域产物或视图降级：装配走全量路径（无独立视图）"}
-    return {"view": view, "available": True,
+                "total_chars": 0, "note": "材料装不出来（见 history 里的留痕）"}
+    return {"view": view, "available": True, "note": note,
             "messages": [{"role": m.get("role"),
                           "content": m.get("content", "")} for m in msgs],
             "total_chars": sum(len(m.get("content", "")) for m in msgs)}
@@ -1849,24 +1728,14 @@ def context_dump(task_id: str, mode: str = "view",
         note = ("全量原文：所有轮事件未经整理/压缩（未整理轮原样、已整理轮也按原文）"
                 "——与模型当前实际所见不同，仅供对照")
     elif view:
-        if _v4_on():
-            # V4 取消按域重组：`_assemble_view_messages` 那条路运行时不再走，
-            # 拿它当"这个 agent 看到什么"会给出没人会看到的一份。
-            got, note = _v4_view_bytes(agent, task, view)
-            if got is None:
-                got = agent._assemble_messages(deliver=False)
-                note = "材料装不出来，以下是共享历史（主装配）"
-            msgs = got
-        else:
-            got = agent._assemble_view_messages(view, task.rounds or [])
-            if got is None:
-                # 无独立视图（未分域/视图降级）：回退到主装配——用户要的是
-                # "这个 agent 现在看到什么"，不是一句"不可用"
-                msgs = agent._assemble_messages(deliver=False)
-                note = (f"{view} 无独立视图（未分域或走全量路径）——"
-                        "以下为主装配视图（整理/压缩生效后）")
-            else:
-                msgs = got
+        # V4 取消按域重组：`_assemble_view_messages` 那条路已随对照组删除，
+        # 这里给的是该 agent 的**真实字节**——fork 过就量自己的基线，没 fork
+        # 过就量共享装配（就是运行时那一份）。
+        got, note = _v4_view_bytes(agent, task, view)
+        if got is None:
+            got = agent._assemble_messages(deliver=False)
+            note = "材料装不出来，以下是共享历史（主装配）"
+        msgs = got
     else:
         msgs = agent._assemble_messages(deliver=False)
         note = "当前装配视图：整理/压缩/分档生效后，模型下一轮实际会看到的上下文"

@@ -479,27 +479,6 @@ def _file_lines_and_count(pairs: Iterable[tuple[str, dict]], ledger) -> list[str
     return lines
 
 
-def folded_block_lines(
-    r: dict,
-    rec: dict,
-    index: Optional[dict[str, dict]] = None,
-    ledger=None,
-) -> list[str]:
-    """装配侧：本视图里某一折叠轮的块行（装配的 rec 用 own_ids/user_ids 形态）。
-
-    用户块**不折叠**——它与轮头用户原文同规则（用户输入是输入，不是细节）；
-    折叠只针对本域块**描述**（那才是会单调膨胀的部分），块 ID 一律保留
-    （R68 口径：没有块 ID，`expand_history` 就取不回原文）。
-    """
-    idx = index or {}
-    pairs = [
-        (str(bid), idx.get(str(bid)))
-        for bid in (rec.get("own_ids") or [])
-        if idx.get(str(bid)) is not None
-    ]
-    return _file_lines_and_count(pairs, ledger)
-
-
 def _bnum(bid: str) -> int:
     """块号（排序键；解析不出来当 0）。"""
     try:

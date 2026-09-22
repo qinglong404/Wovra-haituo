@@ -264,10 +264,13 @@ def test_plans_are_per_agent_and_others_are_read_only(tmp_path, monkeypatch):
     assert (task.plans_index()["乙"]["milestone"] or {}).get("goal") == "乙的活"
 
 
-def test_stage_map_lines_rounds_to_stages(monkeypatch, tmp_path):
-    """轮 ↔ 阶段映射：verify 历史带 started_seq 精确成段；缺 started_seq
-    的旧数据按"上一阶段闭合轮 +1"推断；进行中阶段标进行中；无阶段记录
-    返回空列表（不注入指令）。阶段带 M 编号（§53 用户口径：要编号 + 锚点）。"""
+def test_stage_records_carry_round_anchors(monkeypatch, tmp_path):
+    """阶段记录带轮锚点：started_seq 落在检查点那轮、closed_seq 落在验收轮。
+
+    这两个字段是**账本数据**（谁在哪个轮推进/验收了哪一步）——`started_seq`
+    由 `test_start_stage_acceptance_cap_and_started_seq` 钉住；这里补
+    `closed_seq`（verify_stage 那一刻的轮号），它是人视图与后续查询的锚点。
+    """
     monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
     task = Task.create(goal="g")
     agent = Agent(llm=_StubLLM(), tools=[], task=task)
@@ -279,31 +282,13 @@ def test_stage_map_lines_rounds_to_stages(monkeypatch, tmp_path):
     agent.close_round()
     agent._open_or_reuse_round("继续")
     agent.todo(action="start_stage", goal="阶段乙", acceptance=["可点"])
-    agent.todo(action="add_item", text="乙-1")
-    agent.todo(action="check_item", text="乙-1")
-    agent.todo(action="verify_stage", evidence="演示通过")   # 记在 R2 检查点
-    agent.close_round()
-    agent._open_or_reuse_round("再继续")
-    agent.todo(action="start_stage", goal="阶段丙", acceptance=["好看"])
 
-    lines = agent._milestone_map_lines(agent.rounds)
-    assert "  R1 ← 阶段『M1 阶段甲』（已验收）" in lines
-    assert "  R2 ← 阶段『M2 阶段乙』（已验收）" in lines
-    # 进行中的阶段标出**归属**（计划按 agent 分：这样一眼看出是谁那本在跑）
-    assert "  R3 ← 阶段『M3 阶段丙（Main）』（进行中）" in lines
-
-    # 旧数据兼容：无 started_seq 时按上一阶段闭合轮 +1 推断，区间不重叠
-    for e in task.todo["history"]:
-        e.pop("started_seq", None)
-    lines2 = agent._milestone_map_lines(agent.rounds)
-    assert "  R1 ← 阶段『M1 阶段甲』（已验收）" in lines2
-    assert "  R2 ← 阶段『M2 阶段乙』（已验收）" in lines2
-    # 进行中的阶段标出**归属**（计划按 agent 分：这样一眼看出是谁那本在跑）
-    assert "  R3 ← 阶段『M3 阶段丙（Main）』（进行中）" in lines2
-
-    # 无阶段记录：返回空列表，指令不注入映射段
-    agent2 = Agent(llm=_StubLLM(), tools=[], task=Task.create(goal="g2"))
-    assert agent2._milestone_map_lines([{"seq": 1}]) == []
+    plan = task.plan_of(registry_module.MAIN_AGENT_ID) or {}
+    history = plan.get("history") or []
+    assert [e["goal"] for e in history] == ["阶段甲"]
+    assert history[0]["started_seq"] == 1
+    assert history[0]["closed_seq"] == 1
+    assert (plan.get("milestone") or {}).get("goal") == "阶段乙"
 
 
 def test_registry_default_and_comm_guards():

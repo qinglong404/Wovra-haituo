@@ -1,4 +1,6 @@
-"""真实整理测试：181052 会话前 28 轮用标签提示词跑一次 org。
+"""[退役] 本脚本针对的旧 org / 分裂链已随对照组删除（worklog §225）：它调的函数不存在了，重跑会 NameError。当前口径用 scripts/maint_health.py（常驻仪器）。
+
+真实整理测试：181052 会话前 28 轮用标签提示词跑一次 org。
 
 用法（项目根执行）：
     .venv/bin/python scripts/org_test_28.py --dry   # 只生成地图+指令，不调用 LLM

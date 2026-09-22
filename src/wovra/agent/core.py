@@ -588,8 +588,6 @@ class _CoreMixin:
         调用点两处：新轮开启（产物生效之后，见 `_settle_and_route`）与渐近
         归属补判（`_settle_views`，record=False 时只补判不逐条留痕）。
         """
-        from .. import routing as routing_module
-
         target = round_ if round_ is not None else self.current_round
         if target is None:
             return views_module.MAIN_AGENT_ID
@@ -660,8 +658,6 @@ class _CoreMixin:
         进行的活。已归域的轮不反复推翻（归属只随新产物前进）；判定结果不变
         时不写盘，故反复 promote 无抖动。
         """
-        from .. import routing as routing_module
-
         if self.task is None:
             return 0
         if not views_module.latest_domains(self.rounds):
@@ -871,24 +867,6 @@ class _CoreMixin:
         # 这份地图（追加进历史那条）与"段落 ＋ 尾部职责表"重复，且它一变就是一次历史
         # 追加（前缀变化）——**停用**（对照组删除后，这里只剩这一条口径）。
         return False
-        subs = [e for e in (self.task.registry or [])
-                if isinstance(e, dict) and e.get("name")
-                and str(e.get("id") or "") != registry_module.MAIN_AGENT_ID]
-        if not subs:
-            return False
-        lines, sig = views_module.file_map_lines(self.rounds, self.task.registry)
-        if not lines or not sig or sig == str(self.task.file_map_sig or ""):
-            return False
-        self.task.file_map_sig = sig
-        shown = lines[:120]
-        # 抬头只说格式，不解释机制（同 §80 的产品口径：机制说明不进产品文案）
-        body = "[文件地图]（每行 = 文件｜状态｜归属域｜一句话描述）\n"
-        body += "\n".join(shown)
-        if len(lines) > len(shown):
-            body += f"\n…（共 {len(lines)} 个文件，只列前 {len(shown)} 行）"
-        self._record_event("runtime_note", _runtime_reminder(body))
-        self.task.record("maintenance", f"文件地图注入（签名 {sig}，{len(lines)} 个文件）")
-        return True
 
     def _relay_to_next_participant(self, answer: str) -> bool:
         """会合交棒：本轮还有排队的参与者就把接力棒交给下一个（返回 True）。
@@ -1608,11 +1586,11 @@ class _CoreMixin:
                 # （含 request id）落 history，finish_reason 记 stream_error
                 if self.task is not None:
                     self.task.record("empty_stream", f"stream_error: {error}")
-                content, ordered, _usage = "", [], None
+                content, ordered = "", []
 
             if ordered:
                 empty_streak = 0
-                ev = self._record_event(
+                self._record_event(
                     "tool_call",
                     {
                         "role": "assistant",
@@ -1678,7 +1656,7 @@ class _CoreMixin:
                 if self.on_progress:
                     self.on_progress("响应为空（流被中断），自动重试…")
                 continue
-            ev_ans = self._record_event(
+            self._record_event(
                 "final_answer", {"role": "assistant", "content": answer},
                 thinking=self._last_thinking)
             if self.task is not None:

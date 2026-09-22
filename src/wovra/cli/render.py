@@ -144,7 +144,7 @@ def _run_turn(agent: Agent, instruction: str | None) -> str:
             tool_watch_thread.join(timeout=1)  # 等待中的 tick 自然退出，不会补打
 
     def on_tool_call(name: str, arguments: str) -> None:
-        nonlocal line_open, phase
+        nonlocal phase
         ui.answer_live_stop()  # 停掉回答渲染，交出终端输出权
         _break_line()
         phase = ""
@@ -152,7 +152,7 @@ def _run_turn(agent: Agent, instruction: str | None) -> str:
         _start_tool_watch(name)
 
     def on_tool_result(name: str, result: str) -> None:
-        nonlocal line_open, phase
+        nonlocal phase
         _stop_tool_watch()
         _break_line()
         phase = ""
@@ -161,7 +161,7 @@ def _run_turn(agent: Agent, instruction: str | None) -> str:
     def on_progress(text: str) -> None:
         # 同步回调（主线程执行）：模型响应等待中、工具动作进行中的即时提示。
         # "正在写入文件中…"在模型刚报出工具名时就显示，不等参数输完
-        nonlocal line_open, phase
+        nonlocal phase
         last_progress_at[0] = time.monotonic()
         ui.answer_live_stop()
         _break_line()

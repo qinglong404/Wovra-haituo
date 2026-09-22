@@ -103,44 +103,6 @@ def test_assembly_does_not_duplicate_last_closed_round(monkeypatch, tmp_path):
     assert all(m.get("content") != "上一个轮的消息" for m in assembled)
 
 
-def test_chat_block_share_counts_fallback_only():
-    """残留桶占比只算 fallback（纯对话）块：文件工作块不摊进闲聊占比。"""
-    from wovra import blocks as blocks_module
-
-    agent = Agent(llm=_StubLLM(), tools=[])
-
-    def _ev(eid, etype, content, tool_call=None):
-        message = {"role": "user" if etype == "user" else
-                   ("assistant" if etype != "tool_result" else "tool"),
-                   "content": content}
-        if tool_call:
-            message["tool_calls"] = [{"id": f"c{eid}", "function": tool_call}]
-        return {"id": eid, "type": etype, "status": "", "truncated": "",
-                "message": message}
-
-    chat_round = {"seq": 1, "user_input": {"original": "u", "normalized": ""},
-                  "events": [_ev("R1-E01", "user", "u"),
-                             _ev("R1-E02", "final_answer", "聊" * 200)]}
-    tiny_chat = {"seq": 1, "user_input": {"original": "u", "normalized": ""},
-                 "events": [_ev("R1-E01", "user", "u"),
-                            _ev("R1-E02", "final_answer", "好")]}
-    file_round = {"seq": 2, "user_input": {"original": "hi", "normalized": ""},
-                  "events": [_ev("R2-E01", "user", "hi"),
-                             _ev("R2-E02", "tool_call", "",
-                                 {"name": "write_file",
-                                  "arguments": '{"path": "a.py"}'}),
-                             _ev("R2-E03", "tool_result", "内容" * 300)]}
-
-    rbs = {r["seq"]: blocks_module.segment_round_by_file(r)
-           for r in (chat_round, file_round)}
-    # 纯聊天轮：全部是 fallback → 占比 ≈ 100%
-    share_chat = agent._chat_block_share([chat_round], rbs)
-    assert share_chat > 0.9
-    # 文件工作轮 + 极小聊天轮：文件块不摊进占比 → 残留桶占比很小
-    share_work = agent._chat_block_share([tiny_chat, file_round], rbs)
-    assert 0.0 < share_work < 0.15
-
-
 def test_extract_domains_accepts_empty_domains():
     """判不可分时空 domains 是合法结果，不能被当无产物丢弃（2026-09-11
     实测：合法的"不可分"响应被当失败，分域静默落空）。"""
@@ -318,31 +280,19 @@ def test_split_salvages_truncated_product():
     assert _salvage_state_json("模型这次没调工具，只说了几句话") is None
 
 
-def test_split_instruction_marks_rounds_for_descriptions(monkeypatch, tmp_path):
-    """硬数据每行带**轮数**、指令允许叶子省描述（产物瘦身防截断）。"""
-    task = Task.create(goal="目标")
-    task.rounds = [
-        _mk_file_round(1, "写 a", ["src/a.py"]),
-        _mk_file_round(2, "再写 a", ["src/a.py"]),
-        _mk_file_round(3, "写 b", ["src/b.py"]),
-    ]
-    for r in task.rounds:
-        r["org_state"] = ""
-    agent = Agent(llm=_StubLLM([[ _chunk(_delta(content=_org_json() or "")) ]]),
-                  tools=[], task=task)
-    lines, n = agent._split_hard_data(agent.rounds)
-    joined = "\n".join(lines)
-    assert n == 2
-    assert "src/a.py" in joined and "轮 2" in joined     # 多轮文件有轮数
-    assert "src/b.py" in joined and "轮 1" in joined     # 单轮文件也有（叶子据此省描述）
-    # 指令里写明新口径（2026-09-15 用户："分域只需要写结构树和每个 agent 的
-    # 职责，其它都不需要搞了"）：节点用 path 声明范围、不逐文件列清单、
-    # 文件描述由 Runtime 取文件开头
+def test_split_instruction_asks_structure_tree_only(monkeypatch, tmp_path):
+    """V4 分域指令：节点用 `path` 声明**范围**、由代码机械匹配文件归属，
+    **不逐文件列清单**，文件说明由 Runtime 取文件开头。
+
+    用户口径（2026-09-15）："分域只需要写结构树和每个 agent 的职责，
+    其它都不需要搞了"。
+    """
     from wovra.agent import prompts as prompts_module
-    instr = prompts_module._SPLIT_INSTRUCTIONS
-    assert "每个节点填 name + parent + path" in instr
-    assert "不要逐文件列清单" in instr
-    assert "文件开头" in instr
+
+    instr = prompts_module._SPLIT_LIVE_INSTRUCTIONS
+    assert "每个节点填 name + parent" in instr and "path" in instr
+    assert "你不用列文件清单" in instr
+    assert "机械匹配" in instr
 
 
 def test_split_normalizes_prefixless_path_refs(monkeypatch, tmp_path):
@@ -475,48 +425,58 @@ def _files_domains_chunk():
     ]))
 
 
-def test_split_view_watermarks_skips_main_agent_and_empty_domains(monkeypatch, tmp_path):
-    """主 agent 是兜底桶（不参与"分不分自己"）；无域时不产生硬数据行。"""
+def test_view_watermarks_only_main_bucket_when_no_domains(monkeypatch, tmp_path):
+    """主 agent 是兜底桶（不参与"分不分自己"）；无域时只有它这一个桶。"""
     agent = Agent(llm=_StubLLM(), tools=[])
     agent.rounds = [_mk_file_round(1, "写文件", ["a.txt"])]
-    assert agent._split_view_watermarks() == []          # 无分域产物 → 无行
+    marks = agent._view_assembly_watermarks([])
+    assert list(marks) == [views_module.MAIN_AGENT_ID]    # 无分域产物 → 只有兜底桶
 
-    agent.rounds[0]["domains"] = [{"name": "甲", "file_domains": ["a.txt"]}]
-    lines = agent._split_view_watermarks()
-    joined = "\n".join(lines)
-    assert "甲" in joined
-    assert "主agent" not in joined and "A：" not in joined
+    domains = [{"name": "甲", "file_domains": ["a.txt"]}]
+    agent.rounds[0]["domains"] = domains
+    marks = agent._view_assembly_watermarks(domains, watermark=1)
+    assert "甲" in marks and marks["甲"]["tokens"] > 0
+    assert views_module.MAIN_AGENT_ID in marks            # 兜底桶仍在（份额对照用）
+    assert "主agent" not in marks                         # 不按显示名另立一个桶
 
 
-def test_split_hard_data_lists_live_files(monkeypatch, tmp_path):
-    """硬数据（零 LLM）：活性文件清单 + 数量；只读文件不算活性。"""
+def test_live_file_lines_lists_live_files_with_head_note(monkeypatch, tmp_path):
+    """分域输入（零 LLM）：活性文件清单（编号 ＋ 路径）＋ **文件开头那行说明**；
+    只读文件不算活性（它是历史，不是分域单元）。"""
+    from wovra.tools import safety as safety_module
+
+    ws = tmp_path / "ws"
+    ws.mkdir(parents=True)
+    (ws / "a.txt").write_text("# 甲模块：解析入口\n正文\n", encoding="utf-8")
+    (ws / "b.txt").write_text("# 乙模块：渲染出口\n正文\n", encoding="utf-8")
+    monkeypatch.setattr(safety_module, "workspace_root", lambda: str(ws))
+
     agent = Agent(llm=_StubLLM(), tools=[])
-    agent.rounds = [_mk_file_round(1, "写文件", ["a.txt", "b.txt"])]
-    lines, n = agent._split_hard_data(agent.rounds)
-    assert n == 2
+    agent.rounds = [
+        _mk_file_round(1, "写文件", ["a.txt", "b.txt"]),
+        _mk_read_round(2, "读一眼旧文件", ["old.txt"]),
+    ]
+    lines = agent._live_file_lines()
+    assert len(lines) == 2                       # 只读的不算
     joined = "\n".join(lines)
     assert "a.txt" in joined and "b.txt" in joined
-    assert "活性文件数：2" in joined
+    assert "old.txt" not in joined
+    assert "甲模块：解析入口" in joined          # 说明取文件开头（代码取，不问模型）
 
 
-def test_split_hard_data_lists_non_live_files_as_history(monkeypatch, tmp_path):
-    """非 LIVE 文件单独列一段、**逐条列出且必须挂满**（2026-09-14 用户口径：
-    磁盘上没了不等于没用——它们的结论后面要装配进上下文）：
-    不占分域单元、不计入上限。"""
+def test_non_live_files_are_not_split_units():
+    """非 LIVE（只读/已删）不是分域单元：列给模型的只有活性文件。
+
+    用户口径（2026-09-12）：LIVE = 整理时判定"这份内容现在还在"；
+    只读与已删的挂到相关活跃文件下当历史，不单独成域。
+    """
     agent = Agent(llm=_StubLLM(), tools=[])
     agent.rounds = [
         _mk_file_round(1, "写文件", ["a.txt"]),
         _mk_read_round(2, "读一眼旧文件", ["old.txt"]),
     ]
-    lines, n = agent._split_hard_data(agent.rounds)
-    joined = "\n".join(lines)
-    assert n == 1                                   # 只读的不算活性、不计上限
-    assert "非 LIVE 文件清单" in joined and "共 1 个" in joined
-    assert "H00 = old.txt" in joined and "L00 = a.txt" in joined
-    # 2026-09-15 新口径：文件归属由代码按 path 范围**机械分配**、历史文件由 Runtime
-    # **机械挂载**——故硬数据里不再要求"逐文件写编号 / 一个不漏地填 history_files"
-    assert "机械分配" in joined and "机械挂载" in joined
-    assert "不需要" in joined and "history_files" in joined
+    assert agent._live_files() == ["a.txt"]
+    assert agent._non_live_files() == ["old.txt"]
 
 
 def test_dedupe_domains_cross_domain_blocks():
@@ -553,34 +513,48 @@ def _dangling(msgs: list[dict]) -> list[str]:
     return sorted(bad | pending)
 
 
-@pytest.mark.xfail(reason="夹具是旧 org 流水线形状，待按 V4 判据改写（worklog §222）；口径本身没变")
+def _note_chunk(seqs):
+    """V4 结算路的一次提交（一批轮一条 note）。"""
+    return [_chunk(_delta(tool_calls=[
+        _fragment(0, id="n1", name="submit_round_notes",
+                  arguments=json.dumps(
+                      {"notes": [{"seq": s, "sentence": f"第{s}轮结论", "failures": []}
+                                 for s in seqs]}, ensure_ascii=False)),
+    ]))]
+
+
+def _note_calls(agent) -> list[dict]:
+    return [
+        c for c in agent.llm.calls
+        if any("[结算指令]" in str(m.get("content") or "") for m in c["messages"])
+    ]
+
+
 def test_maint_snapshot_gate_defers_on_dangling_tail(monkeypatch, tmp_path):
     """协议闸门：装配尾悬空时**不取快照**，置 deferred，结果落盘后补做。
 
-    原始触发场景（2026-09-11 400 实测的修法）：检查点切轮会在**工具方法体内**
-    闭合轮（todo→verify_milestone→close_round），此刻调用方的 tool 结果尚未
-    落盘，装配尾部是未回复的 tool_calls——取快照追加整理指令会被严格端点
-    直接 400（实测 21:27 那批 1 秒失败、未计费）。
+    触发场景：检查点切轮会在**工具方法体内**闭合轮（todo→verify_milestone→
+    close_round），此刻调用方的 tool 结果尚未落盘，装配尾部是未回复的
+    tool_calls——取快照追加结算指令会被严格端点直接 400。
 
-    **§53（2026-09-12）之后检查点改为轮内标记、不再切轮**，内置路径不再在
-    工具方法体内闭合轮，故闸门成为**防御性**路径（\\c 续跑、中断重放、未来
-    任何"工具体内闭合"的实现仍需要它）。本用例直接构造那个现场，钉住闸门
-    本身与 deferred 的补做回路。
+    §53（2026-09-12）之后检查点改为轮内标记、不再切轮，故闸门成为**防御性**
+    路径（\\c 续跑、中断重放、任何"工具体内闭合"的实现仍需要它）。本用例直接
+    构造那个现场，钉住闸门本身与 deferred 的补做回路。
     """
     monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
+    monkeypatch.setenv("WOVRA_ROUND_NOTE", "1")     # 结算路：本用例要真实发起
     task = Task.create(goal="g")
     agent = Agent(
-        llm=_StubLLM([[_chunk(_delta(content=_batch_org_json([1])))]]),
+        llm=_StubLLM([_note_chunk([1])]),
         tools=[], task=task, org_watermark=0, org_grace_rounds=0,
         org_cooldown_rounds=0, async_organization=False,
     )
     agent._open_or_reuse_round("干活")
     agent._record_event("user", {"role": "user", "content": "干活"})
-    # 模拟"轮已在工具方法体内闭合"（§53 之前由检查点触发）——不走 close_round，
-    # 免得它顺手把这次水位检查做掉（那样就测不到闸门了）
+    # 模拟"轮已在工具方法体内闭合"——不走 close_round，免得它顺手把这次水位
+    # 检查做掉（那样就测不到闸门了）
     r = agent.rounds[-1]
     r["end_state"] = "completed"
-    r["org_state"] = ""
     agent.current_round = None
 
     # 闭合那一刻的装配尾：一条未回复的 tool_calls（调用方结果尚未落盘）
@@ -599,7 +573,7 @@ def test_maint_snapshot_gate_defers_on_dangling_tail(monkeypatch, tmp_path):
     agent._maybe_organize_batch()          # 水位到线，但尾部悬空 → 推迟
 
     assert agent._maint_deferred is True   # 推迟，不冒 400 的风险
-    assert agent.llm.calls == []           # 一条整理调用都没发
+    assert agent.llm.calls == []           # 一条结算调用都没发
     details = [e["detail"] for e in task.history if e["kind"] == "maintenance"]
     assert any("水位检查推迟" in d for d in details), details
 
@@ -612,14 +586,11 @@ def test_maint_snapshot_gate_defers_on_dangling_tail(monkeypatch, tmp_path):
     agent._finish_tool_result("call_1", "todo", args, "OK")
 
     assert agent._maint_deferred is False  # 已补做，标记复位
-    org_calls = [c for c in agent.llm.calls
-                 if any("[整理指令]" in str(m.get("content") or "")
-                        for m in c["messages"])]
-    assert len(org_calls) == 1, "结果落盘后应补发起整理（不吞掉这次触发）"
-    assert _dangling(org_calls[0]["messages"]) == []  # 补做时输入协议完整
+    calls = _note_calls(agent)
+    assert len(calls) == 1, "结果落盘后应补发起结算（不吞掉这次触发）"
+    assert _dangling(calls[0]["messages"]) == []  # 补做时输入协议完整
 
 
-@pytest.mark.xfail(reason="夹具是旧 org 流水线形状，待按 V4 判据改写（worklog §222）；口径本身没变")
 def test_maint_snapshot_taken_when_protocol_complete(monkeypatch, tmp_path):
     """反向对照：协议完整时不推迟——水位检查照常在轮闭合那一刻发起。
 
@@ -628,22 +599,60 @@ def test_maint_snapshot_taken_when_protocol_complete(monkeypatch, tmp_path):
     """
     monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
     monkeypatch.setattr("wovra.tokens.estimate", lambda text: len(text or "") // 4)
+    monkeypatch.setenv("WOVRA_ROUND_NOTE", "1")     # 结算路：本用例要真实发起
     task = Task.create(goal="x")
     task.rounds = [_round(1, "甲" * 2400, "甲" * 2400)]
-    task.rounds[0]["org_state"] = ""
+    task.rounds[0]["end_state"] = "completed"
+    task.rounds[0]["org_state"] = ""      # 未维护过（夹具默认给 done，那是旧口径）
     agent = Agent(
-        llm=_StubLLM([[_chunk(_delta(content=_batch_org_json([1])))]]),
+        llm=_StubLLM([_note_chunk([1])]),
         tools=[], task=task, org_watermark=2000, org_grace_rounds=0,
-        org_cooldown_rounds=0,
+        org_cooldown_rounds=0, async_organization=False,
     )
     agent.last_context_estimate = 5000
     agent._maybe_organize_batch()
 
     assert agent._maint_deferred is False  # 未推迟
-    assert len(agent.llm.calls) == 1       # 即时发起
+    assert len(agent.llm.calls) == 1       # 即时发起（结算一批一次）
 
 
-@pytest.mark.xfail(reason="夹具是旧 org 流水线形状，待按 V4 判据改写（worklog §222）；口径本身没变")
+def _v4_split_chunk(files, name="A 域"):
+    """V4 分域产物：一个节点声明这些文件的 path 范围。"""
+    return _chunk(_delta(tool_calls=[
+        _fragment(0, id="d1", name="submit_domains", arguments=json.dumps({
+            "thoughts": [],
+            "domains": [{"name": name, "description": "这条线", "paths": list(files)}],
+            "split_assessment": {"splittable": True, "reason": "两条独立工作线"},
+        }, ensure_ascii=False)),
+    ]))
+
+
+def _v4_split_fixture(monkeypatch, tmp_path):
+    """V4 夹具：两轮各写一个不同文件（同轮共现分成两簇 → 代码判"分"）。
+
+    产出一批真实形状的暂存产物（`pending_org["domains"]`），供落地/边界类
+    用例使用——不是手糊的假产物。
+    """
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
+    monkeypatch.setenv("WOVRA_ROUND_NOTE", "1")
+    task = Task.create(goal="目标")
+    task.rounds = [
+        _mk_file_round(1, "写 a.py", ["a.py"]),
+        _mk_file_round(2, "写 b.py", ["b.py"]),
+    ]
+    for r in task.rounds:
+        r["end_state"] = "completed"
+        r["org_state"] = ""            # 未维护过（旧口径字段，冷却闸门仍读它）
+    agent = Agent(
+        llm=_StubLLM([_note_chunk([1, 2])],
+                     split_responses=[[_v4_split_chunk(["a.py", "b.py"])]]),
+        tools=[], task=task, org_watermark=0, org_grace_rounds=0,
+        org_cooldown_rounds=0, async_organization=False,
+    )
+    agent.last_context_estimate = 5000
+    return agent, task
+
+
 def test_product_settles_at_round_close_before_next_round(monkeypatch, tmp_path):
     """§50：产物在「分域之后、下一轮对话之前」生效。
 
@@ -652,42 +661,30 @@ def test_product_settles_at_round_close_before_next_round(monkeypatch, tmp_path)
     没有开放轮）就把产物落地——注册表长出子 agent、历史轮补判归位，下一轮
     开场不必再建账。
     """
-    monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
-    task = Task.create(goal="目标")
-    agent = Agent(
-        llm=_StubLLM(
-            [[_chunk(_delta(content="干完了"))], [_chunk(_delta(content=_org_json()))]],
-            split_responses=[[_domains_chunk()]],
-        ),
-        tools=[], task=task,
-        org_watermark=0, org_grace_rounds=0, org_cooldown_rounds=0,
-    )
+    agent, task = _v4_split_fixture(monkeypatch, tmp_path)
+    agent.current_round = None
+    agent._maybe_organize_batch()        # 同步：结算 ＋ 分域（产物先暂存）
+    assert task.rounds[0]["pending_org"]["domains"]      # 产物已就绪、还没落地
 
-    agent.run("问")                      # 轮闭合 → 水位检查（同步）→ 即时生效
+    agent._settle_after_maintenance()    # 轮闭合边界 → 落地
 
-    assert [e["id"] for e in task.registry] == ["Main", "A"]   # 子 agent 已建好
-    assert task.rounds[0]["domains"][0]["name"] == "web 演示"   # 域树已落档
-    assert "pending_org" not in task.rounds[0]                 # 暂存区已清空
-    # 注册表可能已由 A 步提前落实（"提前落实"/"落实…注册表条目"两可），但必须有账
+    assert [e["id"] for e in task.registry] == ["Main", "A"]    # 子 agent 已建好
+    assert task.rounds[0]["domains"][0]["name"] == "A 域"       # 域树已落档
+    assert "pending_org" not in task.rounds[0]                  # 暂存区已清空
     assert any(
-        "registry：" in str(h.get("detail")) and "子 agent" in str(h.get("detail"))
-        or "registry：分域产物落实为注册表条目" in str(h.get("detail"))
+        "增量落地" in str(h.get("detail")) or "提前" in str(h.get("detail"))
         for h in task.history if h.get("kind") == "maintenance"
-    )
+    ), "落地的账必须留痕"
 
 
-@pytest.mark.xfail(reason="夹具是旧 org 流水线形状，待按 V4 判据改写（worklog §222）；口径本身没变")
 def test_product_settle_defers_while_a_round_is_open(monkeypatch, tmp_path):
     """有开放轮时不生效（缓存前缀纪律：轮内不许改写历史字节）。
 
     异步维护跑完时用户可能已经进了下一轮——那时产物照旧暂存，等下一次轮开启
     生效；与 `_open_or_reuse_round` 共用 `_view_lock`，两者不会交错。
     """
-    agent, task = _split_fixture(
-        monkeypatch, tmp_path,
-        org_pool=[[_chunk(_delta(content=_org_json()))]],
-        split_pool=[[_domains_chunk()]],
-    )
+    agent, task = _v4_split_fixture(monkeypatch, tmp_path)
+    agent.current_round = None
     agent._maybe_organize_batch()         # 同步跑完，产物先暂存
 
     assert task.rounds[0]["pending_org"]["domains"]      # 暂存区有产物
@@ -809,12 +806,12 @@ def test_view_assembly_watermarks_uses_shared_bytes_under_v4(monkeypatch, tmp_pa
         agent._fork_baseline("甲", agent.rounds))
 
 
-def test_split_coverage_lines_feed_gap_and_overlap(monkeypatch, tmp_path):
-    """覆盖缺口硬数据进分域分析（2026-09-12，§40.4 待办乙 + §44.3-5）：
+def test_coverage_gap_reachable_from_agent_rounds(monkeypatch, tmp_path):
+    """覆盖缺口（未覆盖文件 / 多域共命轮）由 Runtime 机械现算，判定仍归模型。
 
-    未覆盖文件 = 本批分域的漏项（掉主 agent 兜底桶）；多域共命轮 = 父子域语义
-    重叠/分域过细的信号（抬高视图切换频率、压低粘滞率）。两条都由 Runtime
-    机械现算，判定仍归模型。
+    未覆盖文件 = 本批分域的漏项（落进**公共文件**）；多域共命轮 = 父子域语义
+    重叠/分域过细的信号。单一实现是 `views.coverage_gap`（运行时喂给分域模型的
+    硬数据与仪器读的是同一函数，见 test_views.py 的口径测试）。
     """
     agent, _task = _two_domain_task(monkeypatch, tmp_path)
     # 甲乙共命 R1；R2 只有谁也不认领的 c.txt
@@ -826,14 +823,14 @@ def test_split_coverage_lines_feed_gap_and_overlap(monkeypatch, tmp_path):
                 "arguments": json.dumps({"path": "b.txt", "content": "x"})}}]}},
     ])
     agent.rounds.append(_mk_file_round(2, "写 c", ["c.txt"]))
-    agent.rounds[0]["domains"] = [
+    domains = [
         {"name": "甲", "file_domains": ["a.txt"]},
         {"name": "乙", "file_domains": ["b.txt"]},
     ]
 
-    joined = "\n".join(agent._split_coverage_lines(agent.rounds))
-    assert "分域覆盖缺口：1 个文件" in joined and "c.txt" in joined
-    assert "多域共命轮：1 轮" in joined and "R1（2 域）" in joined
+    gap = views_module.coverage_gap(domains, agent.rounds)
+    assert list(gap["uncovered"]) == ["c.txt"]
+    assert list(gap["overlapped_rounds"]) == [1]
 
 
 def test_resolve_file_refs_translates_ids_and_reports_defects():
@@ -1014,12 +1011,11 @@ def _early_fixture(monkeypatch, tmp_path, *, prior_tree=False, newer_round=False
     return agent, task
 
 
-@pytest.mark.xfail(reason="夹具是旧 org 流水线形状，待按 V4 判据改写（worklog §222）；口径本身没变")
 def test_early_publish_lands_registry_while_round_open(monkeypatch, tmp_path):
     """A 步：全量路径下，产物就绪就落**注册表**（子 agent 即时可见），不等轮边界。
 
-    用户口径更正（2026-09-15）：「下一轮闭合生效」只指**上下文替换**。全量路径的装配
-    不读注册表（职责表只在视图路径的系统段），所以子 agent 出现不必等。
+    用户口径更正（2026-09-15）：「下一轮闭合生效」只指**上下文替换**。装配不读
+    注册表的部分（子 agent 出现）不必等。
     """
     agent, task = _early_fixture(monkeypatch, tmp_path)
     landed = agent._publish_product_early()
@@ -1028,8 +1024,7 @@ def test_early_publish_lands_registry_while_round_open(monkeypatch, tmp_path):
     assert [str(e.get("id")) for e in task.registry] == ["Main", "A"], "子 agent 应立即出现"
     assert task.rounds[0]["pending_org"].get("registry_landed") is True
     assert not task.rounds[0].get("domains"), "域树（上下文替换）仍必须等轮边界"
-    assert task.rounds[0].get("split_state") == "ready"
-    assert any("提前落实" in str(e.get("detail")) for e in task.history)
+    assert any("增量落地" in str(e.get("detail")) for e in task.history)
     # 开放轮没被碰：字节相关字段一律未写
     assert task.rounds[-1].get("domains") is None
 
@@ -1241,13 +1236,11 @@ def test_extract_domains_merges_responsibilities_into_nodes():
     assert domains[1]["description"] == "节点自带"            # 自带优先，不覆盖
 
 
-def test_split_instruction_puts_responsibilities_last():
-    """指令与 schema 都要写明"树在前、职责在最后一节"——顺序就是成功率。"""
+def test_responsibilities_schema_comes_last():
+    """schema 里 `responsibilities` 排在 `domains` 之前——超长截断先丢它，
+    结构树（domains）保住。顺序就是成功率。"""
     from wovra.agent import prompts as prompts_module
 
-    instr = prompts_module._SPLIT_INSTRUCTIONS
-    assert "最后一节" in instr and "responsibilities" in instr
-    assert "先写" in instr and "最后写职责" in instr
     schema = json.dumps(prompts_module._ORG_DOMAINS_SCHEMA["function"]["parameters"],
                         ensure_ascii=False)
     assert "responsibilities" in schema

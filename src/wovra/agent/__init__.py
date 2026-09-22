@@ -2,8 +2,7 @@
 """
 
 # 包结构（2026-09-11 重构，纯搬迁）：类由四个 mixin 组装，方法面
-# （含私有方法）与拆分前逐字一致——scripts / tests 直接调用
-# agent._organize_rounds() 等私有方法不受影响。
+# （含私有方法）与拆分前逐字一致——scripts / tests 直接调私有方法。
 from .core import _CoreMixin
 from .ledger import _LedgerMixin
 from .assembly import _AssemblyMixin
@@ -25,12 +24,9 @@ from .prompts import (  # noqa: F401
     _CONSULT_SCHEMA,
     _LIST_AGENTS_SCHEMA,
     _NOTIFY_SCHEMA,
-    _ROUTE_TO_SCHEMA,
     _ORG_DOMAINS_SCHEMA,
-    _ORG_META_INFO,
     _ORG_SUBMIT_SCHEMA,
-    _ORG_TAG_INSTRUCTIONS,
-    _SPLIT_INSTRUCTIONS,
+    _ROUTE_TO_SCHEMA,
     _TODO_SCHEMA,
 )
 

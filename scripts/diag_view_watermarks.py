@@ -1,4 +1,6 @@
-"""一次性取证：为什么 _split_view_watermarks 在测试夹具下返回空（用完保留，不删）。"""
+"""[退役] 本脚本针对的旧 org / 分裂链已随对照组删除（worklog §225）：它调的函数不存在了，重跑会 NameError。当前口径用 scripts/maint_health.py（常驻仪器）。
+
+一次性取证：为什么 _split_view_watermarks 在测试夹具下返回空（用完保留，不删）。"""
 import json
 import sys
 import traceback

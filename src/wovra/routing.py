@@ -29,14 +29,11 @@
 把它转给更相关方（跨域参考自己 read_file 解决，见身份卡的接活判据）。只付
 一跳的代价——故规则宁可精，不必贪全。
 """
-import os
 from typing import Iterable, Optional
 
 from .registry import MAIN_AGENT_ID
 
-# 视图分化的总开关（2026-09-12 用户拍板：**默认开**——「先追求效果，再考虑
-# 成本」）。主 agent 与子域走同一套装配分叉；显式给 0/false/no/off 才退回
-# 单体全量装配（对照实验与出问题时的退路）。
+
 def _entries(registry: Optional[Iterable[dict]]) -> list[dict]:
     return [e for e in (registry or []) if isinstance(e, dict) and e.get("name")]
 

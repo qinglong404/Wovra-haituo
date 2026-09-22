@@ -54,8 +54,6 @@ def _records(task: Task) -> str:
 def _agent(monkeypatch, tmp_path, pool, *, batch_max=None, enabled=True, **kw):
     monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
     monkeypatch.setenv("WOVRA_ROUND_NOTE", "1" if enabled else "0")
-    # 攒批结算的落点在 V4 那条路（旧链路不看 note，也不折档）
-    monkeypatch.setenv("WOVRA_V4", "1")
     task = Task.create(goal="g")
     agent = Agent(llm=_StubLLM(pool), tools=[], task=task, **kw)
     if batch_max is not None:
