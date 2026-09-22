@@ -2892,28 +2892,26 @@ resetLive();
     chat:[], public_files:[] };
   renderProject(byId('content'));
   html = byId('content').innerHTML;
-  // **判据改成数"框"**：画布上同一个名字会出现两次（框里 + 悬停说明），数字符串次数不再等于"几个节点"。
-  const boxNames = [...html.matchAll(/<div class="dbt"[^>]*>([\s\S]*?)<\/div>/g)]
-    .map(m => m[1].replace(/<[^>]+>/g, ''));
-  const autoBoxes = boxNames.filter(n => /（Runtime 自动归类）/.test(n)).length;
-  if (autoBoxes !== 1)
-    problems.push('BF: 多个 Runtime 自动归类桶没合并成一个框（框数 ' + autoBoxes + '）');
+  // 只读/已删文件**不是 agent**（不进 ID 层级，§226 起画布只画 agent）——合并成**一处**汇总。
+  const autoMentions = (html.match(/（Runtime 自动归类）/g) || []).length;
+  if (autoMentions !== 1)
+    problems.push('BF: 多个 Runtime 自动归类桶没合并成一处（出现 ' + autoMentions + ' 处）');
   for (const gone of ['docs（Runtime 自动归类）','src（Runtime 自动归类）','tests（Runtime 自动归类）'])
     if (html.includes(gone)) problems.push('BF: 被并掉的桶名还在（' + gone + '）');
   if (!/只读\/已删文件（Runtime 自动归类）/.test(html))
-    problems.push('BF: 合并后的节点名不对');
+    problems.push('BF: 合并后的名字不对');
   for (const f of ['docs/one.md','src/x.py','tests/y.py'])
-    if (!html.includes(f)) problems.push('BF: 合并节点没带全各桶的历史文件（缺 ' + f + '）');
-  console.log('   BF 合并归类=' + autoBoxes + '个框 历史文件齐全');
+    if (!html.includes(f)) problems.push('BF: 合并后没带全各桶的历史文件（缺 ' + f + '）');
+  console.log('   BF 合并归类=1处汇总 历史文件齐全');
   console.log('   BF 有主不报=true 没人管要报=true 公共区不报=true 摘牌时机=写/改那刻'
     + ' 两个面=活性↔只读/已删');
 }
 
-console.log('场景 BJ｜项目结构树 = 画布式（一个分类一个框 + 折线），颜色是另一层（2026-09-21 用户口径）');
-// 用户原话："就像他们画流程图那样的，一个框一个框的……和画布一样的可视化。" 加上既有的
-// 两条口径：①历次产物**累加**（同一分类名只出现一次，第一次出现的位置就定了它）
-// ②颜色是**另一层**——方框按"当前"归属的 agent 上色（agent 与职责会变，树只长不改）。
-// 判据：画布容器 + 方框数 + 折线数 + 坐标算出来了 + 分类累加 + 合并名分段上色 + 不列活性文件。
+console.log('场景 BJ｜项目结构树：层级由 ID 定（一级 A、B…；二级 A-1），不是从名字猜（2026-09-21 用户" A，B是同级标签啊"）');
+// 用户口径："就按他们画流程图那样，一个框一个框的"＋"层级由 ID 定：一级 A、B……二级 A-1，
+// 三级 A-1-1"。所以判据的核心是**同级必须画在同一层**——曾经用"名字里含不含别的名字"去猜
+// 父子，把同级的 B 画成了 A 的父亲（语义直接错了）。
+// 这一场：A=甲域、B=乙域 是同级的两个顶层域；C-1 是 C 的子域（id 带一段 → 第二层）。
 {
   META = { id:'s1', workspace:'/repo/proj', round_list:[
       {seq:1, split:{domains:[
@@ -2921,43 +2919,64 @@ console.log('场景 BJ｜项目结构树 = 画布式（一个分类一个框 + �
           {name:'乙域', files:['src/b.py'], description:'乙这一摊'}],
         live_files:['src/a.py','src/b.py'], unassigned:[], assessment:{}}},
       {seq:5, split:{domains:[
-          {name:'甲域＋乙域', files:['src/a.py','src/b.py'], history_files:['docs/old.md'],
-           description:'两摊并成一摊'}],
-        live_files:['src/a.py','src/b.py'], unassigned:[], assessment:{}}}],
+          {name:'丙域', files:['src/c.py'], description:'丙这一摊'},
+          {name:'丙域-子', files:['src/c1.py'], parent:'丙域', description:'丙的子域'}],
+        live_files:['src/c.py','src/c1.py'], unassigned:[], assessment:{}}}],
     registry:[
+      {id:'Main', name:'主agent', status:'active', files:[], history_files:[]},
       {id:'A', name:'甲域', status:'active', files:['src/a.py'], history_files:[]},
       {id:'B', name:'乙域', status:'active', files:['src/b.py'], history_files:[]},
-      {id:'C', name:'甲域＋乙域', status:'active', files:['src/a.py','src/b.py'],
-       history_files:['docs/old.md']}],
+      {id:'C', name:'丙域', status:'active', files:['src/c.py'], history_files:['docs/old.md']},
+      {id:'C-1', name:'丙域-子', status:'active', files:['src/c1.py'], history_files:[]}],
     chat:[], public_files:[] };
   TREE = { files:[], root:'/x', truncated:false, cur:'s1' };
   TREESEL = new Set(); VIEWSIZES = null;
   renderProject(byId('content'));
   const page = byId('content').innerHTML;
   const cv = splitTreeHtml();
-  // ① 画布式：方框 + 折线
   if (!cv.includes('class="dcv"')) problems.push('BJ: 没画成画布（缺 .dcv）');
+  // ① 方框：Main + A + B + C + C-1 = 5；折线：Main→A/B/C 三条 + C→C-1 一条 = 4
   const boxes = (cv.match(/class="dbox/g) || []).length;
-  const edges = (cv.match(/<path d="/g) || []).length;
-  if (boxes !== 4) problems.push('BJ: 方框数不对（' + boxes + '，应 根+合并+甲域+乙域 = 4）');
-  if (edges !== 3) problems.push('BJ: 折线数不对（' + edges + '，应是 3 条父子边）');
-  const pos = (cv.match(/left:[\d.]+px;top:[\d.]+px/g) || []).length;
-  if (pos !== 4) problems.push('BJ: 方框没写坐标（算出来 ' + pos + ' 个，布局没跑）');
-  // ② 历次分类**累加**（R1 的两支 + R5 的合并分类都在，后者没把前者盖掉）
-  for (const nm of ['甲域','乙域','甲域＋乙域'])
-    if (!cv.includes(nm)) problems.push('BJ: 分类没累加（缺 ' + nm + '）');
-  if (!cv.includes('生长于')) problems.push('BJ: 没说明它是长出来的');
-  // ③ 合并名按"＋"分段各自上色（用户要的"某一段文字变色"）
-  if (!cv.includes('＋</span>')) problems.push('BJ: 合并名没按"＋"分段上色');
+  const edges = (cv.match(/<path d="M/g) || []).length;
+  if (boxes !== 5) problems.push('BJ: 方框数不对（' + boxes + '，应 5）');
+  if (edges !== 4) problems.push('BJ: 折线数不对（' + edges + '，应 4）');
+  // ② **同级必须在同一层**：A、B、C 的 top 必须相同（这就是用户报的那条歧义）
+  const tops = [...cv.matchAll(/class="dbox(?: root)?"[^>]*style="left:[\d.]+px;top:([\d.]+)px/g)]
+    .map(m => m[1]);
+  const lvl1 = tops.filter(t => t === tops[0]);        // 第一层（Main）
+  if (!tops.length) problems.push('BJ: 没读到方框坐标');
+  const levels = [...new Set(tops.map(Number))].sort((a,b)=>a-b);   // 按 y 升序 = 从根往下
+  const rows = levels.map(l => tops.filter(t => Number(t) === l).length);
+  if (rows[0] !== 1) problems.push('BJ: 第一层不止一个框（' + rows[0] + '，应只有主 agent）');
+  if (rows[1] !== 3) problems.push('BJ: 顶层三个域没画在同一层（该层 ' + rows[1] + ' 个，应 3 —— A/B/C 必须同级）');
+  if (rows[2] !== 1) problems.push('BJ: 子域 C-1 没画在第二层（该层 ' + rows[2] + ' 个，应 1）');
+  // **直接判用户报的那条**：A 与 B 必须画在**同一层**（同一 y）；C-1 必须在 C 的下一层
+  // `(?:(?!class="dbox)[\s\S])*?` 防止**跨框**匹配（主 agent 那个框没有 chip，
+  // 否则它的坐标会被算到下一个框的 id 上——第一版就这么错，A 读成了主 agent 的 y）
+  const boxList = [...cv.matchAll(/class="dbox(?: root)?"[^>]*style="left:([\d.]+)px;top:([\d.]+)px[^>]*>(?:(?!class="dbox)[\s\S])*?<span class="chip"[^>]*>([^<]+)<\/span>/g)]
+    .map(m => ({ x:+m[1], y:+m[2], id:m[3].trim() }));
+  const yOf = (id) => (boxList.find(b => b.id === id) || {}).y;
+  if (yOf('A') === undefined || yOf('B') === undefined)
+    problems.push('BJ: 读不到 A/B 方框的坐标（' + JSON.stringify(boxList.map(b=>b.id)) + '）');
+  else if (yOf('A') !== yOf('B'))
+    problems.push('BJ: A 与 B 没画在同一层（y ' + yOf('A') + ' vs ' + yOf('B') + '）——同级被画成父子');
+  if (!(yOf('C-1') > yOf('C')))
+    problems.push('BJ: 子域 C-1 不在 C 的下一层（y ' + yOf('C-1') + ' vs ' + yOf('C') + '）');
+  // ③ id 层级本身：C-1 是 C 的子（折线把 C 连到 C-1）
+  if (!/C-1/.test(cv)) problems.push('BJ: 子域 C-1 没出现');
+  // ④ 合并名按"＋"分段上色 与 归属色
   const cols = new Set(cv.match(/var\(--pal-\d\)/g) || []);
   if (cols.size < 3) problems.push('BJ: 归属颜色没上到方框上（只 ' + cols.size + ' 种）');
-  // ④ 活性文件仍不逐条列（历史文件走悬停说明，不占画布）
+  // ⑤ 活性文件仍不逐条列；历史文件在悬停说明里
   const fds = (cv.match(/class="fd"/g) || []).length;
   if (fds !== 0) problems.push('BJ: 树上还列着活性文件（.fd ' + fds + ' 个）');
   if (!cv.includes('docs/old.md')) problems.push('BJ: 历史文件丢了（悬停说明里该有）');
-  // ⑤ 它已搬到**整行画布**（文件树与职责卡下面），不再挤在右侧卡片里
+  // ⑥ 生长轨迹是一行时间线，**不参与层级**
+  if (!cv.includes('生长轨迹')) problems.push('BJ: 没有生长轨迹那一行');
+  // ⑦ 它占整行（文件树与职责卡下面）
   if (!page.includes('class="proj-canvas"')) problems.push('BJ: 结构树没放到整行（缺 .proj-canvas）');
-  console.log('   BJ 画布 框=' + boxes + ' 折线=' + edges + ' 坐标=' + pos + ' 颜色=' + cols.size + '种');
+  console.log('   BJ 框=' + boxes + ' 折线=' + edges + ' 层级=' + JSON.stringify(rows)
+    + ' 颜色=' + cols.size + '种');
 }
 
 Promise.all(__deferred).then(()=>{
