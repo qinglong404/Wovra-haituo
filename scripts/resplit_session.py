@@ -48,6 +48,83 @@ from wovra import task as task_module                   # noqa: E402
 COPY_ROOT = Path("/tmp/wovra-resplit/tasks")
 
 
+def _set_tree(task, args, *, apply: bool) -> int:
+    """**手工给定域树**，走生产路径落地（`build_entries` → `backfill` → settle）。
+
+    JSON 形态：`{"round": 1, "domains": [{"name": "...", "description": "...",
+    "files": [...], "history_files": [...]}, ...]}`（`round` 可省，默认挂到最近一个
+    带域树的轮；没有就挂最后一轮）。`files` 不写时按 `path` 范围机械分活性文件。
+
+    用途：① 机械归并把树吞掉之后手工恢复正确结构；② 复现某个结构做验收。
+    默认先**清掉子 agent**（id 按位置重发，A/B/C…），`--keep-agents` 则按名字就地更新。
+    """
+    import json as _json
+
+    payload = _json.loads(Path(args.set_tree).read_text(encoding="utf-8"))
+    domains = payload.get("domains") or []
+    if not domains:
+        raise SystemExit("--set-tree 里没有 domains")
+    rounds = task.rounds or []
+    seq = int(payload.get("round") or args.tree_round or 0)
+    if not seq:
+        tree_rounds = [int(r.get("seq") or 0) for r in rounds if r.get("domains")]
+        seq = (tree_rounds or [int(r.get("seq") or 0) for r in rounds])[-1]
+    target = next((r for r in rounds if int(r.get("seq") or 0) == seq), None)
+    if target is None:
+        raise SystemExit(f"第 {seq} 轮不存在。现有轮：{[r.get('seq') for r in rounds]}")
+    if args.keep_agents:
+        print("保留现有注册表（按名字就地更新）")
+    else:
+        rounds_n, dropped = _reset_split_state(task, keep_agents=False)
+        print(f"清掉旧产物：{rounds_n} 轮标记、注册表子 agent {dropped or '（无）'}")
+    target["domains"] = domains
+    target["split_state"] = "ready"
+    for r in rounds:
+        if int(r.get("seq") or 0) > seq and not r.get("domains"):
+            r.pop("pending_org", None)
+    agent = _build_agent(task, mode=task.mode or MODE_MANAGED,
+                         async_organization=False)
+    agent.rounds = task.rounds
+    # 生产路径落地：注册表（位置发 id）＋ 各轮归属（装配/面板都读它）
+    added, updated = registry_module.backfill(task.registry, task.rounds)
+    print(f"注册表回填：新增 {added or '（无）'}　更新 {updated or '（无）'}")
+    agent._settle_views()
+    # 运行时状态按**材料事实**落（该域名下有命中轮 → active）——与分裂落地同一条路
+    agent._record_split_lifecycle(domains)
+    # fork 盖章（`{"fork": {"域名": 轮号}}`）：清掉子 agent 后重发 id 会丢这个事实，
+    # "它在这一轮首次激活"要能复原（状态栏按它区分"各自一份"与"共用共享历史"）
+    for name, seq in (payload.get("fork") or {}).items():
+        entry = next((e for e in task.registry if isinstance(e, dict)
+                      and str(e.get("name")) == str(name)), None)
+        if entry is not None:
+            entry["forked_at"] = int(seq)
+            print(f"fork 盖章：{name} ← R{seq}")
+    task.record("maintenance",
+                f"手工置入域树（R{seq}）：{[d.get('name') for d in domains]}"
+                "——走生产路径落地（--set-tree）")
+    if apply:
+        agent._persist_rounds()
+        task.save()
+        print("已落盘。")
+    else:
+        print("（演练：要落到会话上，加 --apply）")
+    _print_tree(task)
+    _print_registry(task)
+    return 0
+
+
+def _print_tree(task) -> None:
+    print("\n=== 轮上的域树 ===")
+    for r in task.rounds or []:
+        doms = r.get("domains") or []
+        if not doms:
+            continue
+        print(f"  R{r.get('seq')}：")
+        for d in doms:
+            print(f"    {d.get('name')}｜文件 {len(d.get('files') or [])}"
+                  f"｜历史 {len(d.get('history_files') or [])}")
+
+
 def _reset_split_state(task, keep_agents: bool = False) -> tuple[int, list[str]]:
     """清掉旧分裂产物：轮上的 split_state/domains ＋ 注册表里的子 agent。
 
@@ -144,6 +221,13 @@ def main() -> int:
     ap.add_argument("--keep-agents", action="store_true",
                     help="**保留现有注册表**，只清 split_state——验『增量演进』（名字即身份、"
                          "只增不重排）时用；默认是全量重置（清掉子 agent 再重跑）")
+    ap.add_argument("--set-tree", default="", metavar="FILE",
+                    help="**手工给定域树**（JSON：{\"round\": N?, \"domains\": "
+                         "[{name, description, files|path, history_files?}]}），走生产路径"
+                         "落地（build_entries → backfill → settle → 落盘）。用于修复被"
+                         "机械归并吞掉的树、或复现某个结构；默认先清掉子 agent 再落地")
+    ap.add_argument("--tree-round", type=int, default=0, metavar="N",
+                    help="配 --set-tree：树挂到第 N 轮（默认挂到最近一个带域树的轮）")
     args = ap.parse_args()
 
     src = task_module.TASKS_ROOT / args.session_id
@@ -169,6 +253,8 @@ def main() -> int:
 
     if args.drop_round:
         return _drop_round(task, args.drop_round, apply=args.apply)
+    if args.set_tree:
+        return _set_tree(task, args, apply=args.apply)
     rounds_n, dropped = _reset_split_state(task, args.keep_agents)
     print(f"清掉旧产物：{rounds_n} 轮标记、注册表子 agent {dropped or '（无）'}")
 

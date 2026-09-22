@@ -1737,14 +1737,14 @@ def test_plan_carries_forked_every_tick(server, tmp_path):
 
 
 def test_view_sizes_reports_the_observation_not_the_projection(monkeypatch, tmp_path):
-    """`/view-sizes` 报的必须是**真观测**，不能是它自己刚模拟出来的假想（2026-09-21）。
+    """预览**不许把假想写进观测**；观测另存 `measured`，主数走现算（2026-09-21 立、09-20 改）。
 
     `pending_views` 要真装配一遍各视图（那是"若现在生效会是什么样"），而装配会经
     `_touch_view_context` **就地写** `ctx_cur`——写进去的是"假如它现在跑一轮"的假想值。
-    而 `_shared_views_payload` 的 fork 支路又正是读 `ctx_cur` 当"各自最近一次装配的
-    体量"报到界面上：不还原，预览就把**自己的假想当成实测**报出去。实测会话
-    20260918-165925-fe2e72：真实观测 Main=11,640，界面却显示 75,699——主 agent 明明
-    只做路由，看着像背着 7.6 万上下文（用户："怎么可能 main 上下文也这么多？"）。
+    实测会话 20260918-165925-fe2e72：真实观测 Main=11,640，界面却显示 75,699——主 agent
+    明明只做路由，看着像背着 7.6 万上下文（用户："怎么可能 main 上下文也这么多？"）。
+    所以：**观测字段一个字节都不许被预览改**（本测试后半段），且报出去的数字必须
+    标明来源——`tokens` 是现装一遍算的（材料一变就变），`measured` 才是它上次真跑的观测。
     """
     from wovra import serve as serve_module
     from wovra.task import Task
@@ -1774,8 +1774,12 @@ def test_view_sizes_reports_the_observation_not_the_projection(monkeypatch, tmp_
     got = serve_module.pending_views(sid)
     assert got is not None and got.get("forked") is True
     by_id = {a["id"]: a for a in got["agents"]}
-    assert by_id["Main"]["tokens"] == 12345, "主 agent 报出来的必须是真观测，不是预览的假想"
-    assert by_id["A"]["tokens"] == 54321
+    # 观测如实带出来（前端拿它标"· 实测 N（上次跑）"），没有被预览污染
+    assert by_id["Main"]["measured"] == 12345
+    assert by_id["A"]["measured"] == 54321
+    # 主数 = 现装一遍算出来的体量（材料一变就变），不是上一次的观测
+    assert 0 < by_id["Main"]["tokens"] != 12345
+    assert 0 < by_id["A"]["tokens"] != 54321
     # 盘上也不能被写脏（本函数本来就"绝不落盘"，这里连观测都不许改）
     disk = json.loads((tmp_path / sid / "task.json").read_text(encoding="utf-8"))
     assert {e["id"]: e.get("ctx_cur") for e in disk["registry"]} == \
@@ -2041,14 +2045,20 @@ def test_session_summary_counts_folded_as_done_under_v4(monkeypatch):
 
 
 def test_views_payload_is_fork_aware(monkeypatch):
-    """fork 之后各家上下文不再相同：投影要给**逐 agent** 的行（数字取按视图观察），
-    不再说"共享一份"（2026-09-17）。"""
+    """fork 之后各家上下文不再相同：投影要给**逐 agent** 的行，**而且是现算的体量**。
+
+    口径（2026-09-20 用户："显示延迟……不要将除了文本替换以外的内容，放在新轮生效"）：
+    原先给的是注册表里的 `ctx_cur`（它**上次真跑**时的观测）——整理把段落档折到 8K 了，
+    界面还写 113.6K。现在逐 agent 现装一遍（`_fork_baseline`），`ctx_cur` 另存成
+    `measured` 供前端标"· 实测 N"。
+    """
     from wovra import serve as serve_module
 
     monkeypatch.setenv("WOVRA_V4", "1")
     tricky = {"id": "s-fork"}
 
     class _Task:
+        rounds = [{"seq": 1, "events": []}]
         registry = [
             {"id": "Main", "name": "主agent", "files": [], "ctx_cur": 900},
             {"id": "A", "name": "附件", "files": ["a.py"], "ctx_cur": 420, "forked_at": 3},
@@ -2058,8 +2068,17 @@ def test_views_payload_is_fork_aware(monkeypatch):
             raise AssertionError("投影不该落盘")
 
     class _Agent:
-        def _assemble_messages(self):
-            raise AssertionError("fork 过的会话不该再算「一份共享」那份装配")
+        def _fork_baseline(self, view, rounds):
+            """A 有自己那一份；Main 没 fork（`_fork_baseline` 返回 None）→ 共享那一份。"""
+            if str(view) == "附件":
+                return [{"role": "user", "content": "y" * 300}]
+            return None
+
+        def _assemble_messages(self, deliver=True):
+            return [{"role": "user", "content": "z" * 90}]
+
+        def _estimate_messages(self, msgs):
+            return sum(len(str(m.get("content") or "")) for m in msgs) // 3
 
         def _agent_window(self):
             return 1_000_000
@@ -2071,8 +2090,12 @@ def test_views_payload_is_fork_aware(monkeypatch):
     # 当成旧链路（那会去读 legacy 才有的 count/total_chars → 显示 0 条 0 字符）
     assert payload["forked"] is True
     rows = {r["id"]: r for r in payload["agents"]}
-    assert rows["A"]["tokens"] == 420 and rows["A"]["forked_at"] == 3
-    assert rows["Main"]["tokens"] == 900
+    # A 的 300 字符 → 现算 100 tok（**不是**它的旧观测 420）；旧观测另存 measured
+    assert rows["A"]["tokens"] == 100 and rows["A"]["forked_at"] == 3
+    assert rows["A"]["measured"] == 420
+    assert rows["A"]["count"] == 1 and rows["A"]["total_chars"] == 300
+    # Main 没 fork → 现装的是共享那一份（90 字符 → 30 tok），旧观测 900 只是 measured
+    assert rows["Main"]["tokens"] == 30 and rows["Main"]["measured"] == 900
     assert "fork" in payload["note"]
 
 

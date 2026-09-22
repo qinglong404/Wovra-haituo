@@ -652,9 +652,16 @@ class _AssemblyMixin:
         return msgs
 
     def _fork_baseline(self, view_name: str, past: list[dict]) -> Optional[list[dict]]:
-        """fork 过的子 agent 的**基线**：自己的轮全量 ＋ 别人的轮段落（V4 §3.8）。
+        """fork 过的子 agent 的**基线**：自己还在动的轮全量 ＋ 其余的轮一段话（V4 §3.8）。
 
         返回 None ＝"不走 fork 路径"（主 agent、还没激活的、或基线为空时按公共上下文走）。
+
+        **整理过的轮对谁都算整理**（2026-09-20 修，用户报"理完 A 还是 113.6K"）：
+        原先"自己干的轮一律全量"，于是**已整理成一段话的轮**也会被原文复活——整理白做
+        （实测会话 20260918-165925-fe2e72：R6 已折成段落、共享历史 9.7K，可 A 的 fork
+        基线仍把 R6 的 92 个事件原文装了回去 = 113.6K）。判据与共享那份**同一把尺子**
+        （`r["folded"]`，见 `_assemble_messages_impl`）：折过的轮对谁都进段落；只有
+        **还没折**的自己那几轮才按原文进（那才是它正在干、需要逐字的工作记忆）。
         """
         if not view_name or str(view_name) == views_module.MAIN_AGENT_ID:
             return None                       # **Main 不 fork**（它就是公共上下文）
@@ -669,12 +676,19 @@ class _AssemblyMixin:
             if not isinstance(r, dict):
                 continue
             seq = int(r.get("seq") or 0)
-            if seq <= forked_at and str(r.get("active_view") or "") == str(view_name):
-                # fork 那一轮起、自己干的：全量
+            # "自己的轮" = **fork 那一刻起**（`seq >= forked_at`）自己在跑的那些轮——
+            # `forked_at` 是它的基线点（2026-09-17 §182："回落=把 forked_at 推到当前轮
+            # 重建前缀"），此前的轮是它接手时的公共快照。原先这里的判据写反了
+            # （`seq <= forked_at`），于是**fork 之后自己干的轮**反被当成"别人的轮"
+            # 压成段落（2026-09-20 一并订正）。
+            own = (seq >= forked_at
+                   and str(r.get("active_view") or "") == str(view_name))
+            if own and not r.get("folded"):
+                # fork 之后、自己干的、**还没整理**的轮：全量
                 for e in r.get("events") or []:
                     msgs.append(e.get("message") or {})
                 continue
-            # 别人的轮（或 fork 之前的自己）：只进一段话 ＋ 用户原话逐字
+            # 别人的轮（或 fork 之前的公共快照、或已整理的轮）：一段话 ＋ 用户原话逐字
             if str(r.get("note_state") or "") == "done":
                 msgs.append({"role": "user", "content": note_module.user_slot(r)})
                 msgs.append({"role": "assistant", "content": note_module.render_note(r)})

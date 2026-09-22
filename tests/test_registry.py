@@ -279,6 +279,51 @@ def test_backfill_lets_the_tree_reassign_a_claimed_file():
     assert registry_module.registry_defects(registry) == []
 
 
+def test_same_name_entries_are_merged_into_one_identity():
+    """**同名即同一身份**：同名两条合成一条（2026-09-20，实测会话 20260918-165925-fe2e72）。
+
+    名字是路由、执行者索引、权限归属共用的唯一身份；同名两条 = 面板上并列两个同名
+    agent（那条空壳显示成"B 未激活（零成本待命）"）。重复怎么来的：产物落地按**名字**
+    就地更新，而加载期回填按**位置**发 id——同一棵树在两条路径上认到不同 id 就都留下了。
+    """
+    registry = [
+        {"id": "Main", "name": "主agent", "files": [], "history_files": []},
+        # 有文件的那条该留下
+        {"id": "A", "name": "视觉眼睛与看图预算＋项目说明与工作日志＋webui 前端页面",
+         "files": ["src/eyes.py", "webui/index.html"],
+         "history_files": ["src/old.py"], "file_notes": {"src/eyes.py": "看图通道"}},
+        # 空壳（同名）
+        {"id": "B", "name": "视觉眼睛与看图预算＋项目说明与工作日志＋webui 前端页面",
+         "files": [], "history_files": ["docs/x.md"], "file_notes": {"docs/x.md": "记录"}},
+        {"id": "C", "name": "别的域", "files": ["docs/other.md"], "history_files": []},
+    ]
+
+    notes = registry_module.merge_same_name_entries(registry)
+
+    assert [e["id"] for e in registry] == ["Main", "A", "C"], "空壳没被并掉"
+    a = next(e for e in registry if e["id"] == "A")
+    assert sorted(a["files"]) == ["src/eyes.py", "webui/index.html"]
+    assert "docs/x.md" in a["history_files"]                  # 历史也并进来（不丢记录）
+    assert a["file_notes"].get("docs/x.md") == "记录"
+    assert notes and "同名合并" in notes[0]
+    assert registry_module.registry_defects(registry) == []
+
+
+def test_same_name_merge_never_steals_another_entrys_file():
+    """合并**不许**把已属他人的文件并进来（一个文件只能一个域）。"""
+    registry = [
+        {"id": "Main", "name": "主agent", "files": [], "history_files": []},
+        {"id": "A", "name": "同名", "files": ["a.py"], "history_files": []},
+        {"id": "B", "name": "同名", "files": ["a.py"], "history_files": []},
+    ]
+
+    registry_module.merge_same_name_entries(registry)
+
+    assert registry_module.registry_defects(registry) == [], "合并制造了 F2 重叠"
+    a = next(e for e in registry if e["id"] == "A")
+    assert a["files"] == ["a.py"]                             # 只留一份，不重复也不抢别人的
+
+
 def test_top_id_and_legacy_migration():
     """ID 体系 v1 → v2 的机械迁移（2026-09-12 用户拍板）。
 

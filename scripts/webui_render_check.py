@@ -490,29 +490,29 @@ if (!html.includes('120K') || !html.includes('42K')) problems.push('E2: 各家�
 if (html.includes('0 条消息')) problems.push('E2: 读了 fork 行没有的 count（显示 0 条消息）');
 if (html.includes('重组后')) problems.push('E2: fork 会话仍写"重组后"（V4 没有重组这回事）');
 
-console.log('场景 E2b｜fork 会话里"还没干过活"的 agent 如实说未激活 + 主 agent 只报路由那一下的量');
-// ① `ctx_cur=0` 的 agent（从没被激活）此前落到"无数据"——那会被读成"仪器坏了/数丢了"，
-//    其实它只是还没干活（V4 未激活 = 零成本待命）。
-// ② 主 agent 只做路由：它的 `ctx_cur` 是**轮首路由那一下**的装配体量，本该很小。
-//    要是这里显示成大数，那是服务端投影把自己的假想写进了观测
-//    （2026-09-21 用户："怎么可能 main 上下文也这么多？"）。
+console.log('场景 E2b｜fork 会话：主数必须是**现算的体量**，旧实测只当副标；没干过活的如实说未激活');
+// **口径已换**（2026-09-20 用户报"显示延迟……不要将除了文本替换以外的内容，放在新轮
+// 生效"）：fork 态原先拿注册表里的 `ctx_cur`（它**上次真跑**时的观测）当主数——整理把
+// 段落档折到 8K 了、界面还写 73.9K（实测会话 20260918-165925-fe2e72：A 现算 7,822，
+// 界面写 113,625）。现在服务端每次都现装一遍（`_fork_baseline`），前端**主数 = 现算**，
+// 旧观测退成"· 实测 N"。原先那条"fork 会话不该出现 ≈"的断言随旧口径作废。
 META = { id:'s4b', registry:[
   {id:'Main', name:'主agent', status:'active', ctx_cur:11640, ctx_peak:99000, window:1000000, rounds:6, steps:40},
   {id:'A', name:'附件', status:'active', ctx_cur:73891, ctx_peak:73891, window:1000000, rounds:1, steps:12, forked_at:6},
   {id:'B', name:'后端', status:'active', ctx_cur:0, ctx_peak:0, window:0, rounds:0, steps:0}],
   round_list:[] };
 VIEWSIZES = { sig:'f2b', window:1000000, basis:'tiktoken:cl100k_base', shared:false, forked:true,
-  agents:[{id:'Main', name:'主agent', is_main:true, count:0, total_chars:0, tokens:11640, forked_at:0},
-          {id:'A', name:'附件', is_main:false, count:0, total_chars:0, tokens:73891, forked_at:6},
+  agents:[{id:'Main', name:'主agent', is_main:true, count:14, total_chars:20000, tokens:11640, measured:11640, forked_at:0},
+          {id:'A', name:'附件', is_main:false, count:13, total_chars:15000, tokens:8123, measured:73891, forked_at:6},
           {id:'B', name:'后端', is_main:false, count:0, total_chars:0, tokens:0, forked_at:0}] };
 renderCtxbar();
 html = byId('ctxbar').innerHTML;
 check('E2b 三行', html, 3);
-if (!html.includes('11.6K')) problems.push('E2b: 主 agent 的量没按观测显示（路由那一下本该很小）');
-if (!html.includes('73.9K')) problems.push('E2b: A 的实测没显示');
+if (!html.includes('≈8.1K')) problems.push('E2b: A 没按**现算**的体量显示（应 ≈8.1K，旧实测 73.9K 只是副标）');
+if (!html.includes('实测 73.9K')) problems.push('E2b: 旧实测没标出来（该写"· 实测 73.9K"）');
+if (!html.includes('11.6K')) problems.push('E2b: 主 agent 的量没显示（路由那一下本该很小）');
 if (html.includes('无数据')) problems.push('E2b: 没激活的 agent 被报成"无数据"（该说未激活）');
 if (!html.includes('未激活')) problems.push('E2b: 没激活的 agent 没写"未激活（零成本待命）"');
-if (html.includes('≈')) problems.push('E2b: fork 会话不该出现 ≈ 投影（V4 没有重组后视图）');
 
 console.log('场景 E3｜上下文窗口**按步更新**（/plan 的现读观测要真的重画顶部条）');
 // 共享态（V4）：这份体量来自注册表**每步都在刷**的观测，不是投影
@@ -2979,6 +2979,77 @@ console.log('场景 BJ｜项目结构树：层级由 ID 定（一级 A、B…；
     + ' 颜色=' + cols.size + '种');
 }
 
+console.log('场景 BK｜真数据（20260918-165925-fe2e72）：两个分裂的树 + fork 上下文按**现算**显示');
+// 用户报的那屏：状态栏 `Main 9.7K / A 113.6K / B 未激活（零成本待命）`＋结构树只有一个
+// 三段名节点。真因两条：① fork 支路把 `ctx_cur`（上次真跑的观测）当主数——整理把段落档
+// 折到 7.8K 了它还写 113.6K；② 机械归并把两条工作线拼成一个名字、注册表留下同名空壳。
+// 这里用**修好之后的真形状**钉住显示：A(webui 前端页面) 现算 7.8K、旧观测 113.6K 只当副标；
+// 三个域节点同级画在结构树里；Main 与未激活的 B/C 说"共用共享历史"而不是"无数据"。
+{
+  META = { id:'20260918-165925-fe2e72', workspace:'/home/qinglong404/bc/python/Wovra', round_list:[
+      {seq:5, active_view:'Main', split:{domains:[
+          {name:'webui 前端页面', files:['webui/index.html','webui/vendor/github.min.css',
+            'scripts/webui_render_check.py','scripts/webui_preview.py','output/_cal_font.html'],
+           description:'webui 页面与渲染核对/预览脚本'},
+          {name:'视觉眼睛与看图预算', files:['src/wovra/tools/eyes.py','src/wovra/agent/support.py',
+            'src/wovra/agent/core.py','src/wovra/cli/prompt.py','src/wovra/agent/assembly.py',
+            'tests/test_agent/test_image_budget.py','tests/test_tools/test_eyes.py'],
+           description:'screenshot 投递与 view_image 回读、agent 侧注入'},
+          {name:'项目说明与工作日志', files:['README.md','README.zh-CN.md','docs/worklog-20260911.md'],
+           description:'README（两版）与 worklog'}],
+        live_files:['webui/index.html','src/wovra/tools/eyes.py','README.md'],
+        unassigned:[], assessment:{}}}],
+    registry:[
+      {id:'Main', name:'主agent', status:'active', files:[], history_files:[],
+       ctx_cur:9729, ctx_peak:99000, window:1000000},
+      {id:'A', name:'webui 前端页面', status:'active', files:['webui/index.html'],
+       history_files:[], ctx_cur:113625, ctx_peak:113625, window:1000000, forked_at:6},
+      {id:'B', name:'视觉眼睛与看图预算', status:'active', files:['src/wovra/tools/eyes.py'],
+       history_files:[], ctx_cur:0, ctx_peak:0, window:0},
+      {id:'C', name:'项目说明与工作日志', status:'active', files:['README.md'],
+       history_files:[], ctx_cur:0, ctx_peak:0, window:0}],
+    chat:[], public_files:[] };
+  TREE = { files:[], root:'/x', truncated:false, cur:'20260918-165925-fe2e72' };
+  TREESEL = new Set();
+  // fork 态：服务端现装一遍给的 `tokens`；`measured` 是它上次真跑的观测
+  VIEWSIZES = { sig:'bk', window:1000000, basis:'tiktoken:cl100k_base',
+    shared:false, forked:true,
+    agents:[
+      {id:'Main', name:'主agent', is_main:true, count:14, total_chars:20000,
+       tokens:9729, measured:9204, forked_at:0},
+      {id:'A', name:'webui 前端页面', is_main:false, count:13, total_chars:15000,
+       tokens:7822, measured:113625, forked_at:6},
+      {id:'B', name:'视觉眼睛与看图预算', is_main:false, count:14, total_chars:20000,
+       tokens:9729, measured:0, forked_at:0},
+      {id:'C', name:'项目说明与工作日志', is_main:false, count:14, total_chars:20000,
+       tokens:9729, measured:0, forked_at:0}] };
+  renderCtxbar();
+  const bar = byId('ctxbar').innerHTML;
+  check('BK 状态栏四行', bar, 4);
+  if (!bar.includes('≈7.8K')) problems.push('BK: A 没按现算体量显示（应 ≈7.8K）');
+  if (!bar.includes('实测 113.6K')) problems.push('BK: A 的旧观测没标出来（该写 · 实测 113.6K）');
+  if (bar.includes('未激活（零成本待命）')) {
+    problems.push('BK: 未激活的 B/C 被说成"零成本待命"——它们有共享历史那一份体量，该如实报数');
+  }
+  if (!bar.includes('未激活（共用共享历史）')) problems.push('BK: 未激活的 B/C 没说明"共用共享历史"');
+  // 结构树：三个域必须都在，且同级（A/B/C 顶层）
+  renderProject(byId('content'));
+  const cv = splitTreeHtml();
+  const boxes = (cv.match(/class="dbox/g) || []).length;
+  if (boxes !== 4) problems.push('BK: 结构树方框数不对（' + boxes + '，应 4 = Main + 三个域）');
+  for (const n of ['webui 前端页面', '视觉眼睛与看图预算', '项目说明与工作日志']) {
+    if (!cv.includes(n)) problems.push('BK: 结构树少了节点「' + n + '」');
+  }
+  if (/＋/.test(cv)) {
+    const chips = [...cv.matchAll(/<span class="chip"[^>]*>([^<]*)<\/span>/g)]
+      .map(m => m[1]);
+    if (chips.some(x => x.includes('＋'))) {
+      problems.push('BK: 还画着机械拼出来的三段名（＋ 号）——归并该被挡住的');
+    }
+  }
+  console.log('   BK 状态栏=4 行 A现算≈7.8K 旧观测=副标 树方框=' + boxes);
+}
+
 Promise.all(__deferred).then(()=>{
   if (problems.length) {
     console.log('渲染核对：失败 ' + problems.length + ' 项');
@@ -2986,7 +3057,7 @@ Promise.all(__deferred).then(()=>{
     process.exitCode = 1;
     return;
   }
-  console.log('渲染核对：通过（65 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 工具卡不许被自己吞掉 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量/主题切换全查）');
+  console.log('渲染核对：通过（66 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 工具卡不许被自己吞掉 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量/主题切换全查）');
 });
 """
 

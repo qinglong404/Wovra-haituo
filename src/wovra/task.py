@@ -779,6 +779,15 @@ class Task:
                 ),
             )
             task.save()
+        # **同名条目合并**（2026-09-20）：名字是路由/归属的唯一身份，同名两条会
+        # 让界面并列两个同名 agent（实测会话 20260918-165925-fe2e72 的 A/B）。
+        # 回填按**位置**发 id、落地按**名字**就地更新——同一棵树两条路径认到不同
+        # id 的产物就长这样，故在回填之后立刻收口。
+        dup_notes = registry_module.merge_same_name_entries(task.registry)
+        if dup_notes:
+            task.record("maintenance", "registry：同名条目合并——"
+                        + "；".join(dup_notes[:6]))
+            task.save()
         changed, report = migrate_module.migrate_rounds(task.rounds)
         if changed:
             seqs = "、".join(f"R{seq}" for seq, _b, _a in report[:12])

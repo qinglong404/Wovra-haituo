@@ -2823,28 +2823,34 @@ function renderCtxbar(){
   const forkedOn=!!(VIEWSIZES&&VIEWSIZES.forked);
   /* 投影要真装配一遍各视图（服务端已按 task.json 缓存；首次 2–3s），期间别显示
      "无数据"——那会被读成"还是没有"。 */
-  const loading=!forkedOn&&!VIEWSIZES&&entries.length>1;
+  const loading=!VIEWSIZES&&entries.length>1;
   bar.innerHTML=rows.map(({e,pv})=>{
     const col=agentColor(e.id||e.name);
-    const cur=e.ctx_cur||0, obsWin=e.window||0;     // 实测观测（上次装配）
-    const proj=forkedOn?0:(pv?(pv.tokens||0):0);    // 重组后视图（机械投影；fork 后不存在）
+    const cur=e.ctx_cur||0, obsWin=e.window||0;     // 实测观测（上次真跑）
+    /* **主数一律取"现算的体量"**（2026-09-20 用户："显示延迟……不要将除了文本替换
+       以外的内容，放在新轮生效"）：fork 之后各家各一份，服务端每次都现装一遍
+       （`_fork_baseline`，材料一变数就变）——实测观测退成"· 实测 N（上次装配）"。
+       原先 fork 态直接拿 `ctx_cur` 当主数，整理把段落档折到 8K 了界面还写 113K。 */
+    const proj=pv?(pv.tokens||0):0;                 // 现算体量（共享/按域/fork 同一字段）
     const win=obsWin||winDefault;                   // 有观测用观测，没有用模型窗口
-    const main=proj||cur, share=win?main/win*100:0; // 主数 = 重组后；无投影才退实测
+    const main=proj||cur, share=win?main/win*100:0; // 主数 = 现算；拿不到才退实测
     const pct=share>=10?share.toFixed(1):share.toFixed(2);
     const barHtml=win?`<span class="ctx-bar"><i style="width:${Math.min(100,share).toFixed(1)}%;background:${share>85?'var(--red)':share>65?'var(--gold)':'var(--teal)'}"></i></span>`:'';
-    /* fork 态：主数就是**这一次真跑过的观测**；没跑过的说"未激活（零成本待命）"，
-       不用说"无数据"——那不是数据缺失，是它本来就还没干活。 */
-    const num=forkedOn
-      ?(cur>0?`${fmtN(cur)}/${fmtN(win)}（${pct}%）`:'未激活（零成本待命）')
-      :(proj?`≈${fmtN(proj)}${win?`/${fmtN(win)}（${pct}%）`:''}`
-        :(obsWin?`${fmtN(cur)}/${fmtN(win)}（${pct}%）`
-          :(loading?'重组后投影计算中…':'无数据')));
-    const obs=(!forkedOn&&proj&&obsWin)
+    /* 未激活的（`forked_at` 还是 0）：数有（它与大家共用同一份共享历史），
+       如实说是"未激活 · 共用共享历史"，不说"无数据"。 */
+    const notForked=forkedOn&&!Number(e.forked_at||0);
+    const num=proj
+      ?`≈${fmtN(proj)}${win?`/${fmtN(win)}（${pct}%）`:''}${notForked?' · 未激活（共用共享历史）':''}`
+      :(obsWin?`${fmtN(cur)}/${fmtN(win)}（${pct}%）`
+        :(notForked?'未激活（零成本待命）'
+          :(loading?'投影计算中…':'无数据')));
+    const obs=(proj&&obsWin&&cur!==proj)
       ?`<span class="mono" style="color:var(--tx3);font-size:10px"> · 实测 ${fmtN(cur)}</span>`:'';
     const tip=[`${e.name||''}（${e.id||''}）`,
-      forkedOn?`各自上下文（fork 后）${fmtN(cur)} tok${win?` / ${fmtN(win)}（${pct}%）`:''}`:
-      `重组后 ${proj?`≈${fmtN(proj)}`:fmtN(0)} tok${win?` / ${fmtN(win)}（${pct}%）`:''}`];
-    if(obsWin)tip.push(`实测 ${fmtN(cur)} tok（上次装配）`);
+      forkedOn?`各自上下文（fork 后，现算）${proj?`≈${fmtN(proj)}`:'—'} tok${win?` / ${fmtN(win)}（${pct}%）`:''}`
+      :`重组后 ${proj?`≈${fmtN(proj)}`:fmtN(0)} tok${win?` / ${fmtN(win)}（${pct}%）`:''}`];
+    if(obsWin)tip.push(`实测 ${fmtN(cur)} tok（它上次真跑时装配的体量）`);
+    if(notForked)tip.push('尚未激活：零成本待命，与所有 agent 共用同一份共享历史');
     if(pv&&!forkedOn)tip.push(`${pv.count||0} 条消息 · ${fmtN(pv.total_chars||0)} 字符`
       +(pv.alt_tokens?` · 全量装配 ≈${fmtN(pv.alt_tokens)} tok`:''));
     if(VIEWSIZES&&VIEWSIZES.basis)tip.push(`估算口径 ${VIEWSIZES.basis}`);
@@ -4015,14 +4021,17 @@ function renderProject(c){
         const tk=(pv&&pv.tokens)||((VIEWSIZES.agents||[])[0]||{}).tokens||a.ctx_cur||0;
         return tk?` · 共享上下文 ${fmtN(tk)} tok`:' · 共享上下文';
       }
-      /* fork 之后（V4 §3.8）：各家**自己一份**——`pv.tokens` 就是它最近一次装配
-         的实测体量。这不是"重组后视图"（V4 没有重组）：措辞必须跟着走，否则一个
-         已经在干活的 agent（forked_at 有值）看着像还没分到活（用户："现在不是A
-         在工作了吗？"）。未激活的照实说"零成本待命、共用公共上下文"。 */
+      /* fork 之后（V4 §3.8）：各家**自己一份**——`pv.tokens` 是服务端**现装一遍**
+         算出来的体量（材料一变就变，2026-09-20 用户："显示延迟……不要将除了文本替换
+         以外的内容，放在新轮生效"），`a.ctx_cur` 只是它上次真跑时的观测。
+         这不是"重组后视图"（V4 没有重组）：措辞必须跟着走，否则一个已经在干活的
+         agent（forked_at 有值）看着像还没分到活。未激活的照实说"零成本待命"。 */
       if(VIEWSIZES&&VIEWSIZES.forked){
         const tk=(pv&&pv.tokens)||a.ctx_cur||0;
         const w=a.window||0;
-        return tk?` · 各自上下文 ${fmtN(tk)}${w?`/${fmtN(w)}（${(tk/w*100).toFixed(1)}%）`:''} tok`
+        const stale=(pv&&pv.tokens&&a.ctx_cur&&a.ctx_cur!==pv.tokens)
+          ?` · 实测 ${fmtN(a.ctx_cur)}（上次跑）`:'';
+        return tk?` · 各自上下文 ≈${fmtN(tk)}${w?`/${fmtN(w)}（${(tk/w*100).toFixed(1)}%）`:''} tok${stale}`
                  :' · 未激活（共用公共上下文）';
       }
       if(pv){const tk=pv.tokens||0;

@@ -216,7 +216,8 @@ def test_domains_never_apart_chain_does_not_remove_twice(monkeypatch, tmp_path):
     `ValueError: list.remove(x): x not in list`，整批分裂失败（history 里只有一句
     "V4 分裂失败（R1–R4）：ValueError…"）。书签必须记在**被并掉**那方的索引上。
     """
-    rounds = [_round_writing(7, "a.py", "b.py", "c.py")]
+    rounds = [_round_writing(7, "a.py", "b.py", "c.py"),
+              _round_writing(8, "a.py", "b.py", "c.py")]
     agent, _task = _agent(monkeypatch, tmp_path, rounds)
     domains = [
         {"name": "甲", "files": ["a.py"]},                       # 小（被并两次的那方）
@@ -314,14 +315,59 @@ def test_domains_never_apart_are_merged(monkeypatch, tmp_path):
 
 
 def test_domains_with_identical_active_rounds_merge(monkeypatch, tmp_path):
-    """活跃轮**完全相同**的两个域是一摊活（谁都没单独出现过）。"""
-    rounds = [_round_writing(7, "a/one.py", "b/two.py")]
-    agent, _task = _agent(monkeypatch, tmp_path, rounds)
+    """活跃轮**完全相同**的两个域是一摊活——但**要 ≥2 轮共现**才算证据。
+
+    口径改动（2026-09-20 用户报障后）：原先"只有一轮证据时也算"。一轮共现里，
+    凡是那轮碰过的域两两都"从未分开"——那不是证据，是一个样本。实测会话
+    `20260918-165925-fe2e72` 的两次分裂各按这条吞掉一条工作线（batch R1-R4 时
+    「视觉眼睛」与「工作日志」活跃集合都是 {R3}；batch 只剩 R6 时更多域都是 {R6}），
+    最后拼出「视觉眼睛与看图预算＋项目说明与工作日志＋webui 前端页面」三段名，
+    注册表留下同名空壳（界面写"B 未激活（零成本待命）"）。
+    """
+    # ① 一轮共现 → 不并（一个样本）
+    one = [_round_writing(7, "a/one.py", "b/two.py")]
+    agent, _task = _agent(monkeypatch, tmp_path, one)
+    domains = [{"name": "甲", "files": ["a/one.py"]},
+               {"name": "乙", "files": ["b/two.py"]}]
+    assert agent._merge_never_apart_domains(domains, one)
+    assert len(domains) == 2, "一轮共现不算'从未分开'"
+    assert any("一个样本" in n for n in
+               agent._merge_never_apart_domains(domains, one)), "要留痕说明为什么没并"
+
+    # ② 两轮共现、谁都没单独出现过 → 并（这才是"从未分开"）
+    two = [_round_writing(7, "a/one.py", "b/two.py"),
+           _round_writing(8, "a/one.py", "b/two.py")]
+    agent2, _task2 = _agent(monkeypatch, tmp_path, two)
+    domains2 = [{"name": "甲", "files": ["a/one.py"]},
+                {"name": "乙", "files": ["b/two.py"]}]
+    assert agent2._merge_never_apart_domains(domains2, two)
+    assert len(domains2) == 1
+
+
+def test_two_existing_agents_are_never_fused_by_the_mechanical_merge(monkeypatch, tmp_path):
+    """**既有 agent 不许被"从未分开"吞掉**（2026-09-20 实测：名字即身份）。
+
+    会话 `20260918-165925-fe2e72`：两次分裂各把两条既有工作线拼成一个名字，
+    注册表里留下同名空壳（界面写"B 未激活（零成本待命）"）。判据只该给**新提出来的
+    节点**瘦身，不该重划老身份。
+    """
+    rounds = [_round_writing(7, "a/one.py", "b/two.py"),
+              _round_writing(8, "a/one.py", "b/two.py")]
+    agent, task = _agent(monkeypatch, tmp_path, rounds)
+    for entry in task.registry:                      # 两个都已是注册表里的 agent
+        if entry.get("id") != "Main":
+            entry["name"] = "甲"
+    task.registry.append({"id": "A", "name": "甲", "files": ["a/one.py"],
+                          "history_files": []})
+    task.registry.append({"id": "B", "name": "乙", "files": ["b/two.py"],
+                          "history_files": []})
     domains = [{"name": "甲", "files": ["a/one.py"]},
                {"name": "乙", "files": ["b/two.py"]}]
 
-    assert agent._merge_never_apart_domains(domains, rounds)
-    assert len(domains) == 1
+    notes = agent._merge_never_apart_domains(domains, rounds)
+
+    assert len(domains) == 2, "既有 agent 被机械并掉了"
+    assert any("既有 agent" in n for n in notes)
 
 
 def test_single_shared_round_with_exclusive_rounds_does_not_merge(monkeypatch, tmp_path):
@@ -721,14 +767,30 @@ def test_unactivated_agent_shares_the_public_context(monkeypatch, tmp_path):
 
 
 def test_forked_agent_sees_own_rounds_raw_and_others_as_paragraphs(monkeypatch, tmp_path):
-    """fork 过：**自己的轮全量**、**别人的轮只进那一段话**（含用户原话逐字）。"""
+    """fork 过：**自己还没整理的轮全量**、其余的轮只进那一段话（含用户原话逐字）。
+
+    口径（2026-09-20 修）：**折过的轮对谁都算折过**——R2 是 A 自己干的，但它已被
+    整理成一段话（`folded`），那就按段落进（否则整理白做：实测会话
+    20260918-165925-fe2e72 的 R6 已折成段落、共享历史 9.7K，A 的 fork 基线却把 R6 的
+    92 个事件原文装回去 = 113.6K，用户："理完 A 还是 113.6K"）。判据与共享那份同一把
+    尺子（`r["folded"]`）：**有段落但没折档**的仍按原文进（那是它正在干的工作记忆）。
+    """
     agent, task, rounds = _fork_fixture(monkeypatch, tmp_path)
     next(e for e in task.registry if e["id"] == "A")["forked_at"] = 2
+    rounds[1]["folded"] = True          # R2：A 自己干的、**已折档** → 该按段落进
+    # R3：A 自己干的、还没折档的轮 → 该按原文进
+    rounds.append(_round_writing(3, "a/z.py"))
+    rounds[2]["active_view"] = "A"
+    rounds[2]["note_state"] = "done"
+    rounds[2]["note"] = {"seq": 3, "sentence": "A 建了 a/z.py", "failures": [],
+                         "executor": "A", "ledger_append": {}}
 
     base = agent._fork_baseline("A", rounds)
     text = "\n".join(str(m.get("content")) for m in base)
 
-    assert "已写入 a/y.py" in text                          # 自己的轮：**全量原文**
+    assert "已写入 a/z.py" in text                          # 自己在动、没折档的轮：全量原文
+    assert "A 建了 a/y.py" in text                          # 自己干的**已折档**轮：那一段话
+    assert "已写入 a/y.py" not in text                      # 折过的轮不再按原文复活
     assert "主 agent 建了 a/x.py" in text                   # 别人的轮：**那一段话**
     assert "已写入 a/x.py" not in text                      # 别人的轮不是全量原文（只进段落）
     assert "👤 干活" in text                                # 用户原话逐字仍在

@@ -2796,8 +2796,14 @@ class _MaintenanceMixin:
 
         判据（机械、保守）：两个顶层节点各自的活跃轮集合（按它们名下的文件在哪些轮
         被**改过**算，只读不算）**互相包含且都非空**——也就是说，从没有哪一轮只动了其中一个。
-        "从没单独出现过"的两摊活不是两条工作线，是一条。只有一轮证据时也算（这正是
-        本次实测的形状：附件的两个文件只出现在 R7，而 R7 里它们一起出现）。
+        "从没单独出现过"的两摊活不是两条工作线，是一条。
+
+        两条护栏（都是实测吃出来的，见函数体里的注释）：
+
+        * **共现 ≥2 轮**才算证据——一轮共现只是"它们一起出现过"，一个样本分不出
+          "一条活"与"这轮正好都碰了"；
+        * **两个都是既有 agent 就不并**——名字即身份，老身份只能由人（或它们自己）
+          重划，机械判据不许因为"这一批只跑过一轮"把一条工作线吞掉。
         返回留痕。
         """
         tops = [d for d in domains
@@ -2818,6 +2824,18 @@ class _MaintenanceMixin:
             files = {str(f) for f in (node.get("files") or [])}
             active.append({seq for seq, paths in touched.items() if files & paths})
         notes: list[str] = []
+        # **既有 agent 不许被这样并掉**（2026-09-20 用户报障后立）：这条"从未分开"的判据
+        # 是给**新提出来的一批节点**做瘦身用的（防"同一摊活被拆成两三个域"），可它按
+        # **本批轮的活跃集合**判定——一批只含 1 轮时，那一轮碰到过的两个**老 agent**
+        # 看起来也"从未分开"，于是两条既有的工作线被拼成一个名字（实测会话
+        # 20260918-165925-fe2e72：11:06「项目说明与工作日志」并进「视觉眼睛与看图预算」，
+        # 09:49 连「webui 前端页面」一起并成三段名，注册表留下一同名空壳，界面成了
+        # "B 未激活（零成本待命）"）。名字即身份：老身份只能由人（或它们自己）重划，
+        # 不能因为"这一批只跑过一轮"被机械吞掉。
+        existing_names = {
+            str(e.get("name")) for e in (self.task.registry or [])
+            if isinstance(e, dict) and str(e.get("name") or "")
+        } if self.task is not None else set()
         merged_into: set[int] = set()
         for i, a in enumerate(tops):
             if i in merged_into:
@@ -2829,15 +2847,37 @@ class _MaintenanceMixin:
                 ra, rb = active[i], active[j]
                 if not ra or not rb:
                     continue
+                if (str(a.get("name") or "") in existing_names
+                        and str(b.get("name") or "") in existing_names):
+                    notes.append(
+                        f"同轮从未分开的域**不并**：「{a.get('name')}」与「{b.get('name')}」"
+                        "都是既有 agent（名字即身份，机械判据不重划老身份）"
+                    )
+                    continue
                 # 判据（2026-09-17 用户口径："除非这个节点的活性文件，可以不查阅其它节点的
                 # 活性文件完成大部分工作"）：**自足度低就并**——
                 # ① 两者的活跃轮完全相同（谁都没单独出现过）；或
                 # ② 共现 ≥2 轮且共现占比 ≥60%（"大部分活都得跟对方一起干"）。
                 # 下限不能松：试过更松的"子集即并"，一个只在单轮出现的域会被**任何**同轮域
                 # 包含，5 个域当场并成 2 个。
+                #
+                # **共现要 ≥2 轮才算数**（2026-09-20 改）：一轮共现只是**一个样本**——
+                # "它们一起出现过"和"它们没分开过"在这一轮里是同义的（凡是这轮碰过的
+                # 域，两两都"从未分开"）。实测会话 20260918-165925-fe2e72 就是这样被
+                # 反复吞并的：batch R1-R4 时「视觉眼睛」与「工作日志」活跃集合都是 {R3}
+                # （各只碰过一次），batch 只剩 R6 时更多域都是 {R6}——两次分裂各吞掉一条
+                # 工作线，最后拼出三段名。样本不足就**不并**，留痕写清为什么。
                 shared = ra & rb
                 ratio = len(shared) / max(1, min(len(ra), len(rb)))
-                if ra != rb and not (len(shared) >= 2 and ratio >= 0.6):
+                if len(shared) < 2:
+                    if ra == rb:
+                        notes.append(
+                            f"同轮从未分开的域**不并**：「{a.get('name')}」与"
+                            f"「{b.get('name')}」只有 {'、'.join('R%d' % s for s in sorted(shared))}"
+                            " 一轮共现（一个样本不算证据）"
+                        )
+                    continue
+                if ra != rb and ratio < 0.6:
                     continue
                 gone_name = ""
                 # 留哪个名字：**文件多的那个**（它更像这条活的主名，如「附件」含 3 个

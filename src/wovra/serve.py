@@ -1249,27 +1249,70 @@ def _shared_views_payload(agent, task) -> dict:
 
     **fork 之后另说**（2026-09-17）：一旦有 agent 被激活过（`forked_at > 0`），
     各家上下文就**不再是同一份**（公共快照 ＋ 自己的职责，之后自己干的轮全量、
-    别人干的轮只进一段话）——这时给**逐 agent** 的行，数字取注册表里的按视图观察。
+    别人干的轮只进一段话）——这时给**逐 agent** 的行。
+
+    **数字要现算，不能拿上次实测充数**（2026-09-20 用户："显示延迟……不要将除了
+    文本替换以外的内容，放在新轮生效"）：原先 fork 支路直接把注册表里的 `ctx_cur`
+    （**它上次真跑时**的观测）当体量报出去——整理/分裂改完、材料早变了，界面还显示
+    老数（实测会话 20260918-165925-fe2e72：A 的段落档已折到 7.8K，界面仍写 113.6K）。
+    口径与共享支路一致：**装配一遍现算**（同一把 `_estimate_messages` 尺子），
+    并把 `ctx_cur` 另存为 `measured` 供前端标"· 实测（上次装配）"。
     """
     forked = [e for e in (task.registry or [])
               if isinstance(e, dict) and int(e.get("forked_at") or 0) > 0]
     if forked:
+        # **观测字段先存后还**：下面要真装配（`_fork_baseline` → `_estimate_messages`
+        # 会经 `_touch_view_context` **就地写** `ctx_cur/ctx_peak/window`）——写进去的
+        # 是"假如它现在跑一轮"的**假想值**，不是它真跑过的观测。不还原，这一支路就会
+        # 把自己的假想当实测报出去（2026-09-21 实测：真实观测 Main=11,640，界面显示
+        # 75,699）。故这里自己兜住，不依赖调用方（`pending_views` 的还原发生在本函数
+        # **之前**，管不到本函数内部的装配）。
+        observed = {
+            str(e.get("id") or ""): {k: e.get(k) for k in ("ctx_cur", "ctx_peak", "window")}
+            for e in (task.registry or []) if isinstance(e, dict)
+        }
         rows = []
-        for e in (task.registry or []):
-            if not isinstance(e, dict):
-                continue
-            rows.append({
-                "id": str(e.get("id") or ""), "name": str(e.get("name") or ""),
-                "is_main": str(e.get("id") or "") == "Main", "shared": False,
-                "count": 0, "total_chars": 0,
-                "tokens": int(e.get("ctx_cur") or 0),
-                "forked_at": int(e.get("forked_at") or 0),
-            })
+        try:
+            for e in (task.registry or []):
+                if not isinstance(e, dict):
+                    continue
+                view = str(e.get("name") or e.get("id") or "")
+                try:
+                    msgs_src = agent._fork_baseline(view, task.rounds or [])
+                except Exception:  # noqa: BLE001——诊断端点不因单个 agent 的材料出错而整体失败
+                    msgs_src = None
+                if msgs_src is None:      # 未激活：与所有 agent 共用同一份共享历史
+                    try:
+                        msgs_src = agent._assemble_messages(deliver=False)
+                    except Exception:  # noqa: BLE001
+                        msgs_src = []
+                total = sum(len(_content_text(m.get("content"))) for m in msgs_src)
+                try:
+                    tok = int(agent._estimate_messages(msgs_src))
+                except Exception:  # noqa: BLE001
+                    tok = total // 3
+                rows.append({
+                    "id": str(e.get("id") or ""), "name": str(e.get("name") or ""),
+                    "is_main": str(e.get("id") or "") == "Main", "shared": False,
+                    "count": len(msgs_src), "total_chars": total,
+                    "tokens": tok,
+                    "measured": int((observed.get(str(e.get("id") or "")) or {})
+                                    .get("ctx_cur") or 0),
+                    "forked_at": int(e.get("forked_at") or 0),
+                })
+        finally:
+            for e in (task.registry or []):
+                if not isinstance(e, dict):
+                    continue
+                snap = observed.get(str(e.get("id") or ""))
+                if snap:
+                    e.update(snap)        # 观测一个字节都不许被预览改
         return {
             "agents": rows, "shared": False, "forked": True,
             "window": int(agent._agent_window()),
             "note": "各 agent 已有自己的上下文（首次激活＝fork：公共上下文快照 ＋ 自己的职责，"
-                    "之后自己干的轮全量、别人干的轮只进一段话）；数字是各自最近一次装配的体量",
+                    "之后自己干的轮全量、别人干的轮只进一段话）；"
+                    "`tokens` 是**现在**装一遍算出来的体量，`measured` 是它上次真跑时的观测",
         }
     msgs_src = agent._assemble_messages(deliver=False)   # 只读诊断：不取件
     msgs, total, trunc = [], 0, 0
@@ -1366,7 +1409,7 @@ def view_sizes(task_id: str) -> dict | None:
     forked = bool(got.get("forked"))
     out = {"agents": [{k: a.get(k) for k in
                        ("id", "name", "is_main", "count", "total_chars",
-                        "tokens", "alt_count", "alt_chars",
+                        "tokens", "measured", "alt_count", "alt_chars",
                         "alt_tokens")}
                       for a in got.get("agents") or []],
            "window": window, "basis": basis,

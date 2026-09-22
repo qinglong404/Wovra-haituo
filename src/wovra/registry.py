@@ -567,6 +567,77 @@ def backfill(
     return merge_into(registry, latest_domains(rounds))
 
 
+def merge_same_name_entries(registry: list[dict] | None) -> list[str]:
+    """**同名即同一身份**：注册表里同名的条目合成一条（原地改，返回留痕）。
+
+    为什么必须有（2026-09-20 用户报障）：`名字`是路由、执行者索引、权限归属共用的
+    **唯一身份**（"名字即身份"），同名两条 = 面板上并列两个同名 agent（实测会话
+    20260918-165925-fe2e72：A/B 同名，一条揣 15 个文件、一条是空壳，界面写
+    "B 未激活（零成本待命）"）。重复怎么来的：产物落地按**名字**就地更新
+    （`_land_domains_incremental`），而**加载期回填按位置发 id**（`top_id(i)`）——
+    同一棵树在两条路径上认到不同的 id，两条就都留下了。
+
+    合并规则：保留**有文件/有历史**的那条（都空则留先出现的），另一条的
+    `files`/`history_files`/`file_notes`/`constraints` 并进来；**别人已经据着的文件
+    不并进来**（合并绝不制造 F2 重叠——一个文件一个域），并进留痕。
+    """
+    entries = [e for e in (registry or [])
+               if isinstance(e, dict) and str(e.get("name") or "")]
+    if len(entries) < 2:
+        return []
+    by_name: dict[str, list[dict]] = {}
+    for e in entries:
+        by_name.setdefault(str(e["name"]), []).append(e)
+    notes: list[str] = []
+    for name, group in by_name.items():
+        if len(group) < 2:
+            continue
+        keep = max(group, key=lambda e: (len(entry_files(e))
+                                         + len(entry_history(e))))
+        rest = [e for e in group if e is not keep]
+        # "别人的文件"= 同名这一组**之外**的条目据着的（同组的本就是同一条线，
+        # 文件并过来是收尾不是抢）。合并**绝不制造 F2 重叠**。
+        taken = {f for e in registry or []
+                 if isinstance(e, dict) and e is not keep and e not in rest
+                 for f in entry_files(e) + entry_history(e)}
+        for gone in rest:
+            moved, dropped = [], []
+            keep.setdefault("files", [])
+            for f in entry_files(gone):
+                if f in taken:
+                    dropped.append(f)
+                elif f not in keep["files"]:
+                    moved.append(f)
+            for f in moved:
+                keep["files"].append(f)
+            hist = keep.setdefault("history_files", [])
+            for f in entry_history(gone):
+                if f not in hist and f not in keep["files"]:
+                    hist.append(f)
+            notes_map = dict(keep.get("file_notes") or {})
+            for k, v in (gone.get("file_notes") or {}).items():
+                if k not in notes_map:
+                    notes_map[k] = v
+            if notes_map:
+                keep["file_notes"] = notes_map
+            cons = list(keep.get("constraints") or [])
+            for c in (gone.get("constraints") or []):
+                if c not in cons:
+                    cons.append(c)
+            if cons:
+                keep["constraints"] = cons
+            if not str(keep.get("description") or "").strip():
+                keep["description"] = str(gone.get("description") or "")
+            if registry is not None:
+                registry.remove(gone)
+            notes.append(
+                f"同名合并：{gone.get('id')}（{name}）并入 {keep.get('id')}"
+                f"（+{len(moved)} 个文件"
+                + (f"，{len(dropped)} 个已属他人不动" if dropped else "") + "）"
+            )
+    return notes
+
+
 def settle_ownership(registry: list[dict] | None, entries: list[dict]) -> list[str]:
     """**归属结算**：产物认领的文件，从其他条目的清单里减掉（原地改，返回明细）。
 
