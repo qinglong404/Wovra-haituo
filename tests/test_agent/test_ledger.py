@@ -77,12 +77,12 @@ def test_stage_actions_accept_legacy_aliases(monkeypatch, tmp_path):
     assert "阶段" in agent.todo(action="verify_milestone", evidence="测试全绿")
 
 
-def test_submit_organization_guard_is_noop_in_work_dialog():
+def test_submit_domains_guard_is_noop_in_work_dialog():
     """工作对话误调用提交工具：只返回说明文本，无副作用。"""
     task = Task.create(goal="x")
     agent = Agent(llm=_StubLLM(), tools=[], task=task)
 
-    out = agent.submit_organization(rounds=[{"seq": 1}], state_patch={"is_done": True})
+    out = agent.submit_round_notes(notes=[{"seq": 1, "sentence": "x"}])
     out2 = agent.submit_domains(domains=[], split_assessment={"splittable": True})
 
     assert "忽略" in out and "忽略" in out2

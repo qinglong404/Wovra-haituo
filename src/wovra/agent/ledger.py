@@ -1,5 +1,5 @@
 """Agent 账本类工具：todo（阶段/工作项）、notify/consult（跨 agent 通信）、
-route_to（回合内转交）、submit_organization / submit_domains
+route_to（回合内转交）、submit_round_notes / submit_domains
 （维护管线的提交守卫）。
 """
 from datetime import datetime
@@ -27,21 +27,6 @@ class _LedgerMixin:
         """[守卫] 每轮一段话的提交工具；方法体只在工作对话误调用时跑到。"""
         return (
             "submit_round_notes 仅由水位处的结算调用消费（结算阶段捕获其调用参数，"
-            "不经过工具执行）。当前处于工作对话，本次调用被忽略，无副作用。"
-        )
-
-    def submit_organization(
-        self, rounds: Optional[list] = None, state_patch: Optional[dict] = None
-    ) -> str:
-        """[守卫] 整理产出的提交工具。
-
-        整理那一路已删（2026-09-22）；此工具保留给**工作对话误调用**时
-        返回说明文本，不产生任何副作用。原整理阶段曾捕获其 tool_call 参数直接解析，不经
-        工具执行；这里的方法体只在**工作对话误调用**时跑到——返回说明
-        文本，不产生任何副作用。
-        """
-        return (
-            "submit_organization 仅由后台整理流程消费（整理阶段捕获其调用参数，"
             "不经过工具执行）。当前处于工作对话，本次调用被忽略，无副作用。"
         )
 

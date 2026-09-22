@@ -134,12 +134,12 @@ def test_maint_tools_default_is_full_array(monkeypatch):
     schemas = [
         {"type": "function", "function": {"name": "read_file"}},
         {"type": "function", "function": {"name": "write_file"}},
-        {"type": "function", "function": {"name": "submit_organization"}},
+        {"type": "function", "function": {"name": "submit_domains"}},
     ]
     monkeypatch.delenv("WOVRA_MAINT_NARROW_TOOLS", raising=False)
-    tools = maint_tools(schemas, "submit_organization")
+    tools = maint_tools(schemas, "submit_domains")
     assert [t["function"]["name"] for t in tools] == [
-        "read_file", "write_file", "submit_organization"
+        "read_file", "write_file", "submit_domains"
     ]
     # 是副本而非原列表（调用方改动不污染 _schemas）
     assert tools is not schemas
@@ -171,11 +171,11 @@ def test_foreign_tool_calls_recorded(monkeypatch, tmp_path):
 
     ordered = [
         {"name": "write_file", "arguments": "{}"},
-        {"name": "submit_organization", "arguments": "{}"},
+        {"name": "submit_domains", "arguments": "{}"},
     ]
-    assert Agent._foreign_tool_calls(ordered, "submit_organization") == [
+    assert Agent._foreign_tool_calls(ordered, "submit_domains") == [
         "write_file"
     ]
     assert Agent._foreign_tool_calls(
-        [{"name": "submit_organization"}], "submit_organization"
+        [{"name": "submit_domains"}], "submit_domains"
     ) == []

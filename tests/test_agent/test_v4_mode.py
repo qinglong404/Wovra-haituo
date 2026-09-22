@@ -345,6 +345,25 @@ def test_split_instruction_forbids_duplicate_names():
     assert "别写成两个同名节点" in text
 
 
+def test_split_prompt_carries_format_discipline_before_instruction():
+    """格式纪律（2026-09-11"护栏前移"）要接在**现行**分域调用里，且在指令之前。
+
+    实测根因：长中文叙述里混进未转义 ASCII 双引号会截断提交参数。旧整理路
+    有这道"防"（`_ORG_FORMAT_DISCIPLINE`），随对照组删除一并没了——现在只由
+    失败后的带诊断重发（治）兜底，这里把它接回提交之前（防）。
+    """
+    from wovra.agent.maintenance import _split_live_prompt
+
+    text = _split_live_prompt(["1. src/a.py"], ["- src/a.py｜轮 1"])
+    assert "[格式纪律]" in text and "不要使用英文双引号" in text
+    # 纪律紧挨着指令体（材料 → 纪律 → 指令），提交那句仍收尾
+    assert text.index("[格式纪律]") < text.rindex("[分域结构指令]")
+    assert text.index("[格式纪律]") < text.index("完成后调用 submit_domains")
+    # 结算路不夹带它（各调用只带自己的纪律）
+    from wovra.agent.prompts import _ROUND_NOTE_INSTRUCTION
+    assert "[格式纪律]" not in _ROUND_NOTE_INSTRUCTION
+
+
 # ---- 过分域的机械兜底（2026-09-17：用户"A-F 有些过分分域了"）----
 
 
@@ -608,6 +627,8 @@ def test_identity_tools_only_advertised_after_split(monkeypatch, tmp_path):
     pre = names(agent)
     assert not pre & set(Agent._IDENTITY_TOOLS)
     assert "submit_round_notes" in pre and "expand_history" in pre   # 常数/提交类常驻
+    # 旧整理路的出口随对照组删除（2026-09-22）：常驻数组里不该再有它
+    assert "submit_organization" not in pre and "submit_domains" in pre
 
     task.registry.append({"id": "A", "name": "附件", "files": ["a.py"]})
     post = names(agent)

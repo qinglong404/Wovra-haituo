@@ -53,7 +53,6 @@ from .prompts import (
     _LIST_AGENTS_SCHEMA,
     _NOTIFY_SCHEMA,
     _ORG_DOMAINS_SCHEMA,
-    _ORG_SUBMIT_SCHEMA,
     _RESPONSIBILITY_SCHEMA,
     _ROUND_NOTE_SCHEMA,
     _ROUTE_TO_SCHEMA,
@@ -348,10 +347,9 @@ class _CoreMixin:
             # 每轮一段话的出口（V4 §3.2）：常驻注册，tools 数组恒定；
             # 工作期误调用由方法体守卫拒绝（见 ledger.submit_round_notes）
             self.register(self.submit_round_notes, schema=_ROUND_NOTE_SCHEMA)
-            # 整理提交工具常驻：所有请求的 tools 数组恒定（工作对话与整理
+            # 分域提交工具常驻：所有请求的 tools 数组恒定（工作对话与分域
             # 调用同序列化），前缀缓存才不会在 tools 区分叉。工作期误调用
-            # 由方法体守卫拒绝（见 submit_organization / submit_domains）。
-            self.register(self.submit_organization, schema=_ORG_SUBMIT_SCHEMA)
+            # 由方法体守卫拒绝（见 ledger.submit_domains）。
             self.register(self.submit_domains, schema=_ORG_DOMAINS_SCHEMA)
             # 阶段/工作项计划账本（工作工具，深度恒 1，见 todo-milestone-tool.md）
             self.register(self.todo, schema=_TODO_SCHEMA)
@@ -419,8 +417,8 @@ class _CoreMixin:
     def register(self, fn: Callable, schema: Optional[dict] = None) -> None:
         """把一个 Python 函数注册为模型可调用的工具。
 
-        schema 缺省由函数签名自动生成；传入则整体覆盖（submit_organization
-        的嵌套产出契约用手工 schema，_schema_of 只会生成扁平结构）。
+        schema 缺省由函数签名自动生成；传入则整体覆盖（提交类工具的嵌套产出
+        契约用手工 schema，_schema_of 只会生成扁平结构）。
         """
         if fn.__name__ in self.tools:
             raise ValueError(f"工具重复注册: {fn.__name__}")

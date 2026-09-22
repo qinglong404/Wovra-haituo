@@ -23,6 +23,7 @@ from .support import (
     maint_tools,
 )
 from .prompts import (
+    _FORMAT_DISCIPLINE,
     _ROUND_NOTE_INSTRUCTION,
     _SPLIT_LIVE_INSTRUCTIONS,
 )
@@ -74,8 +75,9 @@ def _split_live_prompt(live_lines: list[str], co_lines: list[str],
                  + "、".join(files[:12]) + ("…" if len(files) > 12 else "")
                  + f"\n只动「{name}」这一支（分出来的用 `{name}-1`/`{name}-2`），"
                  "其它域的名字与范围原样沿用。\n")
-    return text + "\n" + _SPLIT_LIVE_INSTRUCTIONS
-
+    # 格式纪律摆在指令**之前**（提交那句收尾）：模型最后读到的是"调 submit_domains
+    # 提交"，而畸形 JSON 的预防紧挨着它——与旧整理路同序。
+    return text + "\n" + _FORMAT_DISCIPLINE + _SPLIT_LIVE_INSTRUCTIONS
 
 
 def _scan_value_end(text: str, start: int) -> int:
@@ -1563,7 +1565,7 @@ class _MaintenanceMixin:
                             "id": tc.get("id") or f"org_{i}",
                             "type": "function",
                             "function": {
-                                "name": tc.get("name") or "submit_organization",
+                                "name": tc.get("name") or _SPLIT_SUBMIT_TOOL,
                                 "arguments": tc.get("arguments") or "{}",
                             },
                         }
@@ -3386,41 +3388,6 @@ class _MaintenanceMixin:
             for tc in (ordered or [])
             if tc.get("name") and tc.get("name") != submit_name
         ]
-
-    @staticmethod
-    def _org_failure_evidence(content: str, ordered: list) -> str:
-        """整理失败现场（零 LLM）：把"为什么没产物"写清楚，进 history。
-
-        为什么必须有它（worklog-20260911.md §11）：19:43 那次失败只留下
-        `org=False` 一行，产物与原因都没留——事后只能靠重跑一次（213K
-        token 的输入）才查出来是 JSON 第 5069 字符处未转义引号。分域阶段
-        早有同类留痕（"分域无产物：失败现场留痕"），整理路漏了。
-        """
-        for tc in ordered or []:
-            if tc.get("name") != "submit_organization":
-                continue
-            args = tc.get("arguments") or ""
-            try:
-                json.loads(args, strict=False)
-            except json.JSONDecodeError as error:
-                pos = getattr(error, "pos", 0) or 0
-                window = args[max(0, pos - 80):pos + 80].replace("\n", "\\n")
-                return (
-                    f"submit_organization 参数 {len(args):,} 字符，JSON 解析失败"
-                    f"（位置 {pos:,}：{error.msg}）；现场 …{window}…"
-                )
-            state = _MaintenanceMixin._loads_lenient(args)[0]
-            items = (state or {}).get("rounds") if isinstance(state, dict) else None
-            if isinstance(items, list):
-                return (
-                    f"submit_organization 参数 {len(args):,} 字符、JSON 合法，"
-                    f"但 rounds 有 {len(items)} 项却无法与批次轮匹配（seq 缺失/畸形）"
-                )
-            return (
-                f"submit_organization 参数 {len(args):,} 字符，JSON 合法但 "
-                f"rounds 字段缺失或非数组（值是 {type(items).__name__}）"
-            )
-        return f"无 submit_organization 调用；正文 {len(content or ''):,} 字符"
 
     @staticmethod
     def _parse_state_json(text: str) -> Optional[dict]:

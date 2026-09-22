@@ -7,187 +7,19 @@ schema 的唯一归属（prompts.py）。
 """
 
 
-_ORG_SUBMIT_SCHEMA: dict = {
-    "type": "function",
-    "function": {
-        "name": "submit_organization",
-        "description": (
-            "提交批量整理产物。仅限后台整理阶段调用（作为整理结果的唯一"
-            "出口）；工作对话中调用无效，只返回说明文本。"
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "rounds": {
-                    "type": "array",
-                    "description": "与待整理轮一一对应，每个元素对应一轮",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "seq": {
-                                "type": "integer",
-                                "description": "整数轮次号（如 9），必须与待整理轮一一对应",
-                            },
-                            "normalized_user_input": {
-                                "type": "string",
-                                "description": (
-                                    "该轮用户意图的澄清表述——不是压缩，"
-                                    "是把用户想要什么说得更清楚"
-                                ),
-                            },
-                            "key_constraints": {
-                                "type": "string",
-                                "description": (
-                                    "该轮用户立下的红线/硬性约束（禁止什么、"
-                                    "必须怎样、明确否决的方向），没有则给空字符串"
-                                ),
-                            },
-                            "block_summaries": {
-                                "type": "array",
-                                "description": (
-                                    "逐块信息量自适应描述。id 逐字取自分块地图，"
-                                    "每个块一条、一个不落、与地图同序；每条篇幅"
-                                    "与该块承载的实际信息量成正比"
-                                ),
-                                "items": {
-                                    "type": "object",
-                                    "properties": {
-                                        "id": {
-                                            "type": "string",
-                                            "description": "块ID，如 R9-B14",
-                                        },
-                                        "summary": {
-                                            "type": "string",
-                                            "description": (
-                                                "篇幅随块的信息量伸缩：信息量大的块"
-                                                "（多文件改动/长推理链/关键决策）写"
-                                                "完整细节——做了什么、针对哪些文件"
-                                                "（路径写全）、为什么做、结果与结论、"
-                                                "失败原因与后续修复；信息量小的块"
-                                                "（寒暄/一句话问答/零状态轮）两三行"
-                                                "甚至一句即可，禁止为低信息量块强行"
-                                                "堆字数。关键数字（行数/字节数/条数/"
-                                                "次数）与关键命令的目的必须保留；含"
-                                                "最终回答的块，把对用户的承诺/交付"
-                                                "口径完整写进去；禁止空洞词（调整/"
-                                                "修改/处理）单独成描述"
-                                            ),
-                                        },
-                                    },
-                                    "required": ["id", "summary"],
-                                },
-                            },
-                            "refined_index": {
-                                "type": "array",
-                                "description": (
-                                    "仅无分块结构的轮使用（替代 block_summaries）："
-                                    "一行式事件摘要，id 取自该轮事件流已有的"
-                                    "事件 ID，无实质内容的事件（如寒暄）可省略；"
-                                    "索引行比截断行更短更准（保留结论：什么可行、"
-                                    "什么实测不行、卡在哪）"
-                                ),
-                                "items": {
-                                    "type": "object",
-                                    "properties": {
-                                        "id": {
-                                            "type": "string",
-                                            "description": "事件ID，如 R3-E02",
-                                        },
-                                        "line": {
-                                            "type": "string",
-                                            "description": "一行摘要",
-                                        },
-                                    },
-                                    "required": ["id", "line"],
-                                },
-                            },
-                        },
-                        "required": [
-                            "seq", "normalized_user_input", "key_constraints",
-                            "block_summaries",
-                        ],
-                    },
-                },
-                "state_patch": {
-                    "type": "object",
-                    "description": (
-                        "这些轮次合并后的任务状态增量补丁。多轮之间重复交代的"
-                        "决策与背景只记一次，已完成的事项不要重复累积。质量锚点"
-                        "（zcode-borrowings.md）：整理后的视图必须能回答——用户"
-                        "原话要求了什么、立了哪些约束、已做了哪些决策、当前状态"
-                        "如何、下一步是什么"
-                    ),
-                    "properties": {
-                        "completed": {
-                            "type": "array", "items": {"type": "string"},
-                        },
-                        "decisions": {
-                            "type": "array", "items": {"type": "string"},
-                        },
-                        "known_issues": {
-                            "type": "array", "items": {"type": "string"},
-                        },
-                        "open_questions": {
-                            "type": "array", "items": {"type": "string"},
-                        },
-                        "escalations": {
-                            "type": "array",
-                            "items": {"type": "string"},
-                            "description": (
-                                "决策升级：实测与预期不符、影响方向、需要上级或"
-                                "人拍板的事项（写明预期、现实、选项），"
-                                "不要擅自改方向"
-                            ),
-                        },
-                        "experiments": {
-                            "type": "array",
-                            "items": {"type": "string"},
-                            "description": (
-                                "待办实验：机器无法自行验证、需要人当传感器的事项"
-                                "（写明做什么、看什么、什么算对）"
-                            ),
-                        },
-                        "closed": {
-                            "type": "array",
-                            "description": (
-                                "结案清单：把**已经解决**的旧条目从账本里移除"
-                                "（2026-09-11 用户拍板）。判据——escalations 已"
-                                "被人拍板、experiments 已验证完毕、已知问题已"
-                                "解决，都属结案：留在账本里会被下一轮的自己当"
-                                "成待办重问一遍。每条给 field（字段名，限 "
-                                "constraints/decisions/completed/known_issues/"
-                                "open_questions/escalations/experiments）与 "
-                                "match（**该条里的一小段原文**，20-40 字，"
-                                "须在账本里唯一）。机制要求子串唯一命中才移除，"
-                                "匹配不到或多条一律不动并在 history 记一行——"
-                                "所以片段要抄得够准。注意：decisions 只在"
-                                "**被推翻**时结案（正常决策是历史，留着）。"
-                                "没有可结案的给空数组。"
-                            ),
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "field": {"type": "string"},
-                                    "match": {"type": "string"},
-                                },
-                                "required": ["field", "match"],
-                            },
-                        },
-                        "current_status": {"type": "string"},
-                        "goal": {"type": "string"},
-                        "is_done": {"type": "boolean"},
-                    },
-                },
-            },
-            "required": ["rounds", "state_patch"],
-        },
-    },
-}
-
 # 格式纪律（2026-09-11 机制评审：护栏前移，从"治"变"防"）。
 # 实测根因（worklog §11.2）：长中文叙述里混进未转义 ASCII 双引号会截断
-# JSON 串。此前只在**失败后**的带诊断重发里提示这一点（治）；现在把它
-# 写进常规整理指令（防），成本一行，能减少一次畸形产物与一次重发。
+# JSON 串。此前只在**失败后**的带诊断重发里提示这一点（治）；这道纪律把它
+# 摆在提交之前（防），成本三行，能减少一次畸形产物与一次重发。
+# 拼接点：`_split_live_prompt`（分域提交之前）。
+_FORMAT_DISCIPLINE = (
+    "[格式纪律]\n"
+    "提交参数的文本里**不要使用英文双引号**——需要引用时用中文引号「」或"
+    "“”；英文双引号会截断 JSON 字符串（实测失败根因）。\n"
+    "反斜杠只用于 \\\" \\\\ \\/ \\b \\f \\n \\r \\t \\uXXXX 这些合法转义；"
+    "不要尾随逗号，不要在字符串里放裸换行。\n"
+)
+
 _SPLIT_LIVE_INSTRUCTIONS = (
     "[分域结构指令]\n"
     "以上是本会话的完整上下文。请按**活性文件**把现状梳理成结构树，并给会成为 agent 的节点写职责。\n"
