@@ -3011,6 +3011,131 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
   global.fetch = prevFetch;
 }));
 
+console.log('场景 BG｜fork 标志必须从 /view-sizes 一路存到渲染（2026-09-21 用户"现在不是A在工作了吗？"）');
+// 后端 `/view-sizes` 给三个互斥标志：`shared`＝所有 agent 同一份／`forked`＝首次激活
+// 后各自一份／两者皆假＝旧链路按域重组。`ensureViewSizes` 此前只存了 `shared`，
+// **`forked` 被丢掉** → 有 agent 真的激活（fork）之后，状态栏/结构树/注册表仍按
+// "共享上下文"渲染：A 明明在干活，界面却说他还没分到活。
+// 这条场景走**真拉取路径**（前面那些直接赋值 VIEWSIZES，照不到这个字段丢失）。
+__deferred.push(Promise.all(__deferred.slice()).then(async () => {
+  const prevFetch = global.fetch;
+  const payload = {agents:[
+      {id:'Main', name:'主agent', is_main:true, count:0, total_chars:0, tokens:120000, forked_at:0},
+      {id:'A', name:'附件', is_main:false, count:0, total_chars:0, tokens:42000, forked_at:6}],
+    window:1000000, basis:'tiktoken:cl100k_base', shared:false, forked:true,
+    note:'各 agent 已有自己的上下文'};
+  let asked = 0;
+  global.fetch = (u) => {
+    if (!String(u).includes('/view-sizes')) return Promise.reject(new Error('no net in check'));
+    asked++;
+    return Promise.resolve({ok:true, json:async()=>payload});
+  };
+  CUR = 'ss';
+  META = {id:'ss', registry:[
+    {id:'Main', name:'主agent', status:'active', ctx_cur:120000, ctx_peak:130000,
+     window:1000000, rounds:6, steps:40},
+    {id:'A', name:'附件', status:'active', ctx_cur:42000, ctx_peak:46000,
+     window:1000000, rounds:1, steps:7, forked_at:6}],
+    round_list:[{seq:6, split:{
+      domains:[{name:'附件', files:['webui/x.js']}],
+      live_files:['webui/x.js'], unassigned:[], assessment:{}}}],
+    chat:[], public_files:[]};
+  TREE = { files:[], root:'/x', truncated:false, cur:'ss' };
+  TREESEL = new Set();
+  VIEWSIZES = null;
+  await ensureViewSizes(true);
+  if (!asked) problems.push('BG: 没有真去拉 /view-sizes（场景没覆盖到丢字段那条路）');
+  if (!VIEWSIZES || !VIEWSIZES.forked)
+    problems.push('BG: `forked` 被丢掉了（ensureViewSizes 只存了 shared）——界面会退回"共享上下文"');
+  if (VIEWSIZES && VIEWSIZES.shared) problems.push('BG: fork 会话被存成了 shared');
+
+  const top = (renderCtxbar(), byId('ctxbar').innerHTML);
+  if (top.includes('共享上下文')) problems.push('BG: fork 之后顶部条还写"共享上下文"');
+  if (!top.includes('各自上下文')) problems.push('BG: fork 之后顶部条没写"各自上下文"');
+  if (!top.includes('42K')) problems.push('BG: A 自己的体量没显示（120K/42K 都要在）');
+
+  /* **签名必须并入 `forked_at`**：`META` 在**轮数增长**时会重取（那一刻注册表已经带
+     新戳），而 `ensureViewSizes` 若只看"轮数/条目数/待生效数"就会早退——三个数都没变，
+     于是投影停在 fork 之前那份。这里模拟"只换了 META 里的戳、其他都没变"，
+     `ensureViewSizes()` 必须自己发现并重拉。 */
+  const beforeSig = asked;
+  META.registry.find(e=>e.id==='A').forked_at = 7;   // 戳变了，条目数/轮数/待生效数都没变
+  await ensureViewSizes();
+  if (asked === beforeSig)
+    problems.push('BG: `forked_at` 变了却没重拉——签名漏了它（页面非要整页刷新才好）');
+  META.registry.find(e=>e.id==='A').forked_at = 6;
+
+  // 结构树的标题与 chip 也要跟着切：A 在干活，就不能还挂"同用一份"
+  const viz = ctxViz();
+  if (viz.includes('共享上下文（同用一份）')) problems.push('BG: 结构树还挂"共享上下文（同用一份）"');
+  if (viz.includes('共用同一份共享历史')) problems.push('BG: 结构树标题还写"共用同一份共享历史"');
+  if (!viz.includes('各自上下文')) problems.push('BG: 结构树没切到"各自上下文"');
+  if (viz.includes('重组上下文 · 子 agent 视图')) problems.push('BG: fork 会话的结构树仍写"重组上下文"（V4 没有重组）');
+
+  console.log('   BG forked=' + (VIEWSIZES&&VIEWSIZES.forked) + ' 顶部=各自上下文');
+  global.fetch = prevFetch;
+}));
+
+console.log('场景 BH｜轮内 fork 不刷新也要切过来：/plan 每 tick 现读（2026-09-21 用户"为什么非要重新刷新一下才好？"）');
+// 首次激活（fork）发生在**轮内**（`route_to` 那一刻盖 `forked_at`），而 `META` 只在
+// **轮数增长**时才重取——fork 不涨轮数，页面于是永远停在 fork 之前那份（`shared:true`），
+// 非要整页刷新才切过来。真正的修法不是等下一次整页拉取，而是**每 tick 现读**：
+// `/plan`（跑轮期间本来就在轮询）现在带 `forked`，`applyPlanCtx` 拉到就翻口径。
+// 这条场景模拟"页面一直开着、轮内刚 fork"：**不重取 META、不整页刷新**，
+// 只喂一个 `/plan` 响应，界面必须自己切成"各自上下文"。
+__deferred.push(Promise.all(__deferred.slice()).then(async () => {
+  const mkMeta=(forkedAt)=>({id:'sh', registry:[
+      {id:'Main', name:'主agent', status:'active', ctx_cur:120000, ctx_peak:130000,
+       window:1000000, rounds:6, steps:40},
+      {id:'A', name:'附件', status:'active', ctx_cur:forkedAt?42000:0,
+       ctx_peak:forkedAt?42000:0, window:1000000, rounds:1, steps:3, forked_at:forkedAt}],
+    round_list:[{seq:6, split:{domains:[{name:'附件', files:['webui/x.js']}],
+      live_files:['webui/x.js'], unassigned:[], assessment:{}}}],
+    chat:[], public_files:[]});
+  const mkShared=()=>({sig:'sh|1|2|0', window:1000000, basis:'tiktoken/1',
+    shared:true, forked:false,
+    agents:[{id:'Main',name:'主agent',is_main:true,count:0,total_chars:0,tokens:120000,forked_at:0},
+            {id:'A',name:'附件',is_main:false,count:0,total_chars:0,tokens:0,forked_at:0}]});
+  CUR = 'sh'; TREE = {files:[],root:'/x',truncated:false,cur:'sh'}; TREESEL = new Set();
+
+  // ① 顶部条：轮内 fork 一 tick 就切
+  META = mkMeta(0); VIEWSIZES = mkShared(); renderCtxbar();
+  if (!byId('ctxbar').innerHTML.includes('共享上下文'))
+    problems.push('BH: 前置不成立——fork 前不是共享态');
+  const changed = applyPlanCtx({ctx:[
+      {id:'Main', name:'主agent', ctx_cur:120000, ctx_peak:130000, window:1000000},
+      {id:'A', name:'附件', ctx_cur:42000, ctx_peak:42000, window:1000000}],
+    forked:true});
+  if (!changed) problems.push('BH: /plan 报 fork 了，applyPlanCtx 却说"没变化"（界面不会重画）');
+  if (!(VIEWSIZES && VIEWSIZES.forked)) problems.push('BH: applyPlanCtx 没把 forked 记进 VIEWSIZES');
+  if (VIEWSIZES && VIEWSIZES.shared) problems.push('BH: fork 之后 VIEWSIZES.shared 还是 true（renderCtxbar 先判 shared，会走错）');
+  const top = byId('ctxbar').innerHTML;
+  if (top.includes('共享上下文')) problems.push('BH: 轮内 fork 后顶部条仍写"共享上下文"（非要刷新才好）');
+  if (!top.includes('各自上下文')) problems.push('BH: 轮内 fork 后顶部条没切到"各自上下文"');
+  if (!top.includes('42K')) problems.push('BH: A 自己的体量没上屏');
+  // 幂等：同一份 /plan 再来一次不该报"有变化"（每 tick 白刷 DOM）
+  if (applyPlanCtx({ctx:[{id:'A', name:'附件', ctx_cur:42000, ctx_peak:42000, window:1000000}],
+                    forked:true}))
+    problems.push('BH: fork 态重复喂同一份还报"有变化"（每 tick 白刷）');
+
+  // ② 项目页：正停在项目页时轮内 fork——它只在**切页签**时重画，
+  //    fork 不切页签，所以那一刻要顺手重画（否则要切走再切回来才看得见）。
+  META = mkMeta(0); VIEWSIZES = mkShared(); TAB = 'project';
+  renderProject(byId('content'));
+  if (!String(byId('content').innerHTML||'').includes('共享上下文（同用一份）'))
+    problems.push('BH: 前置不成立——项目页 fork 前没挂"共享上下文（同用一份）"');
+  applyPlanCtx({ctx:[{id:'A', name:'附件', ctx_cur:43000, ctx_peak:43000, window:1000000}],
+                forked:true});
+  const proj = String(byId('content').innerHTML || '');
+  if (proj.includes('共享上下文（同用一份）'))
+    problems.push('BH: 项目页还挂着"共享上下文（同用一份）"（要切页签才刷新）');
+  if (!proj.includes('各自上下文'))
+    problems.push('BH: 项目页没切到"各自上下文"');
+  TAB = 'conv';
+
+  console.log('   BH 轮内 fork → /plan 一 tick 就切（顶部条 + 项目页，无整页刷新）');
+}));
+
 Promise.all(__deferred).then(()=>{
   if (problems.length) {
     console.log('渲染核对：失败 ' + problems.length + ' 项');
@@ -3018,7 +3143,7 @@ Promise.all(__deferred).then(()=>{
     process.exitCode = 1;
     return;
   }
-  console.log('渲染核对：通过（60 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 工具卡不许被自己吞掉 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量全查）');
+  console.log('渲染核对：通过（62 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 工具卡不许被自己吞掉 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量全查）');
 });
 """
 

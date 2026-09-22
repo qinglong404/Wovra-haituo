@@ -1713,6 +1713,29 @@ def test_http_plan_and_meta_carry_maint(server):
     assert "maint" in meta
 
 
+def test_plan_carries_forked_every_tick(server, tmp_path):
+    """`/plan` 要带 `forked`（2026-09-21 用户："为什么非要重新刷新一下才好？"）。
+
+    首次激活（fork）发生在**轮内**（`route_to` 那一刻盖 `forked_at`），而前端只在
+    **轮数增长**时重取 `session_meta`——fork 不涨轮数，页面于是永远停在 fork 之前
+    那份投影（`shared:true`），非整页刷新不切。`/plan` 本来就每 tick 现读注册表，
+    把"有没有 agent 被激活"一并现读，前端一 tick 就翻口径。
+    """
+    # 夹具只有 Main（无戳）→ False
+    _, body = _get(server + "/api/sessions/s1/plan")
+    assert body["forked"] is False
+
+    # 给某条盖上 fork 戳（轮数/条目数都不变）→ 同一个端点必须报 True
+    tf = tmp_path / "tasks" / "s1" / "task.json"
+    data = json.loads(tf.read_text(encoding="utf-8"))
+    data["registry"].append({"id": "A2", "name": "附件", "status": "active",
+                             "files": [], "forked_at": 6})
+    data["rounds"] = [{"seq": 1, "end_state": "completed", "events": []}]
+    tf.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    _, body = _get(server + "/api/sessions/s1/plan")
+    assert body["forked"] is True, "轮内 fork 之后 /plan 必须现读出来（否则要整页刷新）"
+
+
 def test_maint_state_treats_unfinished_start_as_stale_not_running():
     """**未收尾的启动 ≠ 正在跑**（2026-09-15 做 README 截图时实测到的）。
 

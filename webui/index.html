@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Wovra · 现场</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/vendor/github-dark.min.css">
+<link rel="stylesheet" href="/vendor/github-dark.min.css" id="hljs-theme">
 <script src="/vendor/marked.min.js"></script>
 <script src="/vendor/purify.min.js"></script>
 <script src="/vendor/highlight.min.js"></script>
@@ -14,6 +14,34 @@
   --line:#212939; --line2:#2c3547;
   --tx:#e8ebf2; --tx2:#9aa3b8; --tx3:#5f6880;
   --acc:#7c9cff; --acc-dim:#3d4f8f; --teal:#3ddc97; --gold:#ffb454; --red:#ff6b7a;
+  /* 语义色（深色默认值；浅色覆盖见 [data-theme="light"]）——硬编码色一律走变量 */
+  --sel:#31437a; --glow-acc:#7c9cff66; --cb-tx:#0b0e14; --topbar-grad:#0d1119;
+  --chip-ok-bd:#1f4a3a; --chip-warn-bd:#4a3a1f; --chip-bad-bd:#4a1f26; --chip-acc-bd:#26345c;
+  --b-done-bg:#123527; --b-pend-bg:#3a2c12; --b-fail-bg:#3a1219; --b-gen-bg:#1c2540; --b-tool-bg:#33240f;
+  --avatar-tx:#0a0d13;
+  --ubub-bg1:#1d2745; --ubub-bg2:#19223a; --ubub-bd:#2d3c66;
+  --stop-bd:#6b3440; --stop-tx:#ff98a6; --stop-hover:#3a2027;
+  --send-g1:#33488f; --send-g2:#273a75; --send-tx:#dfe7ff;
+  --ms-grad:#161d2c;
+  --atten-grad:#241318; --atten-bd:#5c2530;
+  --hit-c-g1:#1d5c45; --hit-c-g2:#17503c; --hit-c-tx:#c8ffe9;
+  --hit-m-g1:#5c1d28; --hit-m-g2:#4a1720; --hit-m-tx:#ffd9de;
+  --pend-g1:#1a2030; --pend-g2:#141a28;
+  --maint-g1:#1b2430; --maint-g2:#151c26; --maint-bd:#2f4d6b; --maint-tag:#7fb6e8;
+  --open-g1:#2a2417; --open-g2:#1c1912; --open-bd:#6b552a; --open-btn:#241f14; --open-btn-h:#332b1a;
+  --fail-g1:#2a1719; --fail-g2:#1c1213; --fail-bd:#6b2a33; --fail-btn:#241414; --fail-btn-h:#331a1c;
+  --toast-bg:#1c2740; --flash-bg:#2a3a63;
+  --rowline:#161a22; --read-tx:#7f8ea8;
+  --pbtn-ok-bg:#12291f; --pbtn-ok-h:#1a3b2c; --pbtn-ok-bd:#2a6b52;
+  --pbtn-bad-bg:#2a1620; --pbtn-bad-h:#3a1c26; --pbtn-bad-bd:#6b2a34;
+  --pbtn-al-bg:#16203a; --pbtn-al-h:#1d2b4d; --pbtn-al-bd:#33488f;
+  --dirty-bg:#141a2b; --dot-teal:#3ddc9766;
+  --mask:#000a; --mask2:#0007; --shadow:#000c; --shadow2:#0009;
+  --youdot1:#5a6fd6; --youdot2:#3d4f8f;
+  --org-raw:#3a4356; --purpose-work:#5b8def; --purpose-split:#b07cff;
+  --live-bg:#3ddc9733; --ro-bg:#7c9cff22; --dead-bg:#ff6b7a22;
+  --pal-0:#7c9cff; --pal-1:#3ddc97; --pal-2:#ffb454; --pal-3:#ff6b7a; --pal-4:#c792ea;
+  --pal-5:#89ddff; --pal-6:#f07178; --pal-7:#c3e88d; --pal-8:#82aaff; --pal-9:#e8c268;
   --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
   --sans:"Segoe UI",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
   --r:10px;
@@ -522,7 +550,7 @@ details.hist .ev{padding:10px 14px 12px;font-size:12px;color:var(--tx2);line-hei
 </head>
 <body>
 <aside id="side">
-  <div class="brand"><div class="dot"></div><b>WOVRA</b><span>现场</span><span class="newbtn" onclick="openConfig()" title="运行参数配置（密钥/模型/水位…）">⚙</span><span class="newbtn" onclick="toggleBatch()" title="批量删除会话">🗑</span><span class="newbtn" onclick="newSession()" title="新建会话">＋</span></div>
+  <div class="brand"><div class="dot"></div><b>WOVRA</b><span>现场</span><span class="newbtn" id="theme-btn" onclick="toggleTheme()" title="切换浅色/深色（记忆到本地）">◐</span><span class="newbtn" onclick="openConfig()" title="运行参数配置（密钥/模型/水位…）">⚙</span><span class="newbtn" onclick="toggleBatch()" title="批量删除会话">🗑</span><span class="newbtn" onclick="newSession()" title="新建会话">＋</span></div>
   <input id="search" placeholder="搜索会话目标…">
   <div id="list"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>
   <div class="side-foot">task.json 单一事实源 · 会话数据只读 · 写通道：对话轮 / ⚙ 配置<br>
@@ -1672,6 +1700,19 @@ function applyPlanCtx(d){
       if(Number(e[k]||0)!==v){e[k]=v;changed=true}
     }
   }
+  /* **fork 那一刻当场切口径**（2026-09-21 修，用户："为什么非要重新刷新一下才好？"）：
+     首次激活在**轮内**发生，而 `META` 只在**轮数增长**时才重取（见下面的轮询门）——
+     fork 不涨轮数，于是页面一直按"共享上下文"渲染，非要整页刷新才切过来。
+     `/plan` 本来就每 tick 现读注册表，现在一并给出 `forked`：这里拉到就翻，
+     `VIEWSIZES` 还不存在（首屏投影没回来）时只记下，等它回来再判。 */
+  if(d&&typeof d.forked==='boolean'&&VIEWSIZES&&!!VIEWSIZES.forked!==d.forked){
+    VIEWSIZES.forked=d.forked;
+    if(d.forked)VIEWSIZES.shared=false;
+    changed=true;
+    /* 项目页也有同一串口径文案（结构树 chip / 标题 / 逐条注册表），而它只在**切页签**
+       时重画——fork 不切页签，所以这里顺手重画一次，别让用户非得切走再切回来。 */
+    if(TAB==='project'&&typeof renderProject==='function')renderProject($('#content'));
+  }
   if(changed)renderCtxbar();
   return changed;
 }
@@ -2645,7 +2686,14 @@ async function ensureViewSizes(force){
   /* **登记了就要显示分到多少**：老条件只在"产物未生效"时才拉，于是已生效的
      会话只剩注册表观测——没跑过的 agent 就成了"没有数"。可那个数分完就有。 */
   if(reg.length<2&&!pend.length){VIEWSIZES=null;return}
-  const sig=CUR+'|'+(META.round_list||[]).length+'|'+reg.length+'|'+pend.length;
+  /* **签名必须含 fork 戳**（2026-09-21 修，用户："为什么非要重新刷新一下才好？"）：
+     首次激活（fork）发生在**轮内**（`route_to` 那一刻盖 `forked_at`）——轮的条数没变、
+     注册表条目数没变、待生效产物数没变，故旧签名 `CUR|轮数|条目数|待生效数` 一模一样
+     → 这里早退、不重拉，`VIEWSIZES` 一直停在 fork **之前**那份（`shared:true`）。
+     于是 A 明明已经在干活，界面还写"共享上下文"，只有整页刷新（`select()` 把
+     `VIEWSIZES=null`）才重拉一次。把每个条目的 `forked_at` 并进签名：**它变、签名就变**。 */
+  const sig=CUR+'|'+(META.round_list||[]).length+'|'+reg.length+'|'+pend.length
+    +'|'+reg.map(e=>`${e.id}:${e.forked_at||0}`).join(',');
   if(!force&&VIEWSIZES&&VIEWSIZES.sig===sig)return;
   if(VIEWSIZES_BUSY)return;              // 在途就等它，别叠加
   VIEWSIZES_BUSY=true;
@@ -2653,8 +2701,13 @@ async function ensureViewSizes(force){
   try{
     const d=await api(`/api/sessions/${want}/view-sizes`);
     if(CUR!==want)return;                // 期间切走了：结果已过期，丢掉
+    /* **`forked` 必须一起存**（2026-09-21 修）：后端给出的三个标志是一组
+       （`shared`＝所有 agent 同一份／`forked`＝首次激活后各自一份／两者皆假＝旧链路
+       按域重组）。此前只存了 `shared`，`forked` 被丢掉 → `VIEWSIZES.forked` 恒假 →
+       有 agent 真的 fork 过之后，状态栏、结构树、注册表仍按"共享上下文"渲染
+       （用户："现在不是A在工作了吗？"——A 确实在干，是显示没跟上）。 */
     VIEWSIZES={sig,agents:d.agents||[],window:d.window||0,basis:d.basis||'',
-               shared:!!d.shared};
+               shared:!!d.shared,forked:!!d.forked};
   }catch(e){VIEWSIZES=null}
   finally{VIEWSIZES_BUSY=false}
 }
@@ -3733,7 +3786,7 @@ function ctxViz(){
         `<span class="lg"><i style="background:${c}"></i>${ORG_NAME[k]}</span>`).join('')}</div>
       <div class="viz-lab" style="margin-top:14px">分裂结构树 <span style="color:var(--tx3);font-weight:400">（模型产出：活性文件 + 保底块归宿；是否分裂由代码按这棵树决定）</span></div>
       <div>${splitHtml}</div>
-      <div class="viz-lab" style="margin-top:14px">${(VIEWSIZES&&VIEWSIZES.shared)?'各 agent 职责与文件 <span style="color:var(--tx3);font-weight:400">（V4 取消重组：上下文只有一份共享历史，按 agent 分的只有职责与文件归属）</span>':'重组上下文 · 子 agent 视图 <span style="color:var(--tx3);font-weight:400">（各 agent 装配视图体量 / 模型窗口；分裂后每个域一条）</span>'}</div>
+      <div class="viz-lab" style="margin-top:14px">${(VIEWSIZES&&VIEWSIZES.shared)?'各 agent 职责与文件 <span style="color:var(--tx3);font-weight:400">（V4 取消重组：上下文只有一份共享历史，按 agent 分的只有职责与文件归属）</span>':((VIEWSIZES&&VIEWSIZES.forked)?'各 agent 上下文与职责 <span style="color:var(--tx3);font-weight:400">（V4：首次激活即 fork，各家自己一份——公共快照 ＋ 自己的职责）</span>':'重组上下文 · 子 agent 视图 <span style="color:var(--tx3);font-weight:400">（各 agent 装配视图体量 / 模型窗口；分裂后每个域一条）</span>')}</div>
       <div>${bars||'<div class="empty" style="padding:8px 0">无注册表</div>'}</div>
       <div class="viz-lab" style="margin-top:14px">调用开销构成 <span style="color:var(--tx3);font-weight:400">（整轮对话 vs 维护开销：整理/压缩/分裂）</span></div>
       <div>${usage}</div>
@@ -3798,6 +3851,16 @@ function renderProject(c){
         // 所以每一条都显示这一份的体量，而不是各自的 0
         const tk=(pv&&pv.tokens)||((VIEWSIZES.agents||[])[0]||{}).tokens||a.ctx_cur||0;
         return tk?` · 共享上下文 ${fmtN(tk)} tok`:' · 共享上下文';
+      }
+      /* fork 之后（V4 §3.8）：各家**自己一份**——`pv.tokens` 就是它最近一次装配
+         的实测体量。这不是"重组后视图"（V4 没有重组）：措辞必须跟着走，否则一个
+         已经在干活的 agent（forked_at 有值）看着像还没分到活（用户："现在不是A
+         在工作了吗？"）。未激活的照实说"零成本待命、共用公共上下文"。 */
+      if(VIEWSIZES&&VIEWSIZES.forked){
+        const tk=(pv&&pv.tokens)||a.ctx_cur||0;
+        const w=a.window||0;
+        return tk?` · 各自上下文 ${fmtN(tk)}${w?`/${fmtN(w)}（${(tk/w*100).toFixed(1)}%）`:''} tok`
+                 :' · 未激活（共用公共上下文）';
       }
       if(pv){const tk=pv.tokens||0;
         return ` · 重组后 ≈${fmtN(tk)} tok${pv.alt_tokens?`（全量装配 ≈${fmtN(pv.alt_tokens)}）`:''}`

@@ -2052,7 +2052,16 @@ class _Handler(BaseHTTPRequestHandler):
                 # `ctx_cur` 是**每次装配**（一轮内每步都装一次）的体量，随步落盘——
                 # 这里每 tick 现读，前端拉到就重画，不必等轮闭合。口径与
                 # `session_meta` 的 registry 同源（同一份 task.json 的同一个字段）。
+                #
+                # **`forked` 也每 tick 现读**（2026-09-21 修，用户："为什么非要重新
+                # 刷新一下才好？"）：首次激活（fork）发生在**轮内**（`route_to` 那一刻
+                # 盖 `forked_at`），而 `META` 只在**轮数增长**时才重取——fork 不涨轮数，
+                # 于是页面一直按旧口径写"共享上下文"，非要整页刷新才切。顶部条本来就
+                # 每 tick 在按步更新，把"有没有 agent 被激活"一并现读，这里一 tick 就切。
                 "ctx": _live_ctx(data.get("registry")),
+                "forked": any(bool(int((e or {}).get("forked_at") or 0))
+                              for e in (data.get("registry") or [])
+                              if isinstance(e, dict)),
                 # 维护进度（整理/分裂在后台跑，轮闭合作业就没了——界面靠它
                 # 显示"整理中…/分裂中…（已 Ns）"，见 `maint_state`）
                 "maint": maint_state(data),
