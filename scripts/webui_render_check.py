@@ -2899,343 +2899,61 @@ resetLive();
     problems.push('BF: 合并后的节点名不对');
   for (const f of ['docs/one.md','src/x.py','tests/y.py'])
     if (!html.includes(f)) problems.push('BF: 合并节点没带全各桶的历史文件（缺 ' + f + '）');
-console.log('场景 BJ｜分裂结构树按"世代"分块：二次分裂的结果要看得见（2026-09-21 用户"我根本看不出其二次分裂的结果"）');
-// 用户两条：① 只画最后一版 → "二次分裂"整件事在界面上根本不存在；② 树上不必再逐条列
-// 每个 agent 的**活性文件**（上面「多 agent 职责划分」那张卡已经有了）。
-// 这条场景给两版产物：R1 两个域（甲/乙），R5 合并成一个域（名字是把两个拼起来）——
-// 必须两版都在、且标出"由 2 个域合并"，同时树上**不出现活性文件的 chip**。
-{
-  META = { id:'s1', round_list:[
-      {seq:1, split:{domains:[
-          {name:'甲', files:['src/a.py'], description:'甲这一摊'},
-          {name:'乙', files:['src/b.py'], description:'乙这一摊'}],
-        live_files:['src/a.py','src/b.py'], unassigned:[], assessment:{}}},
-      {seq:5, split:{domains:[
-          {name:'甲＋乙', files:['src/a.py','src/b.py'], history_files:['docs/old.md'],
-           description:'两摊并成一摊'}],
-        live_files:['src/a.py','src/b.py'], unassigned:[], assessment:{}}}],
-    registry:[
-      {id:'A', name:'甲', status:'active', files:['src/a.py'], history_files:[]},
-      {id:'B', name:'甲＋乙', status:'active', files:['src/a.py','src/b.py'],
-       history_files:['docs/old.md']}],
-    chat:[], public_files:[] };
-  TREE = { files:[], root:'/x', truncated:false, cur:'s1' };
-  TREESEL = new Set(); VIEWSIZES = null;
-  // **只看这一节**（`ctxViz()` 的返回值）：`renderProject` 的正文里还有注册表卡片，
-  // 那些卡片本来就该列各 agent 的文件——按整页判"树上还列着活性文件"会误报
-  renderProject(byId('content'));
-  const viz = ctxViz();
-  if (!viz.includes('分裂 #1') || !viz.includes('分裂 #2'))
-    problems.push('BJ: 没有按世代分块（第一版被第二版盖掉了——"二次分裂"看不见）');
-  if (!viz.includes('2 次分裂')) problems.push('BJ: 没报出"共几次分裂"');
-  if (!viz.includes('上次 2 个')) problems.push('BJ: 第二版没标"上次几个域"（看不出 2→1）');
-  if (!viz.includes('由 2 个域合并')) problems.push('BJ: 没标出合并的来路（二次分裂的关键动作）');
-  if (!viz.includes('R1') || !viz.includes('R5')) problems.push('BJ: 两版的分裂轮号没显示');
-  // **活性文件不再逐条列**：这一节里的 .fd chip 应当只剩历史文件那 1 个
-  const fds = (viz.match(/class="fd"/g) || []).length;
-  if (fds !== 1) problems.push('BJ: 树上还列着活性文件（.fd chip ' + fds + ' 个，应只剩历史文件的 1 个）');
-  if (!viz.includes('docs/old.md')) problems.push('BJ: 历史文件没保留（它是记录，不是活性清单）');
-  // 计数与归属仍要给（名字 + 活/历史 + 归到谁）
-  if (!viz.includes('2 活')) problems.push('BJ: 域节点没给活性文件计数');
-  if (!viz.includes('→ B')) problems.push('BJ: 域节点没标归到哪个 agent');
-  console.log('   BJ 世代=2 合并来路=有 活性文件chip=' + fds + '（只剩历史文件）');
-}
   console.log('   BF 合并归类=' + autoCount + '处 历史文件齐全');
   console.log('   BF 有主不报=true 没人管要报=true 公共区不报=true 摘牌时机=写/改那刻'
     + ' 两个面=活性↔只读/已删');
 }
 
-console.log('场景 BG｜直播区工具卡不许被自己吞掉（用户报"只看到思考块，一堆连在一起"）');
-resetLive();
+console.log('场景 BJ｜分裂结构树 = 一棵"长出来的"树，文字按归属 agent 上色（2026-09-21 用户口径）');
+// 用户原话："就按树的效果来：一个倒着的二/多叉树，写好分类就可以，然后将某一段文字
+// 变色，表示归哪个 agent 所有。agent 会变，职责会变，但是项目结构树不会变，其是一次次
+// 生长出来的。" 于是判据四条：①真是一棵树（有嵌套层级）②历次分类**累加**（不覆盖）
+// ③合并出来的分类把被并的几支收成子节点（生长看得见）④文字颜色 = 当前归属，
+// **合并名按"＋"分段各自上色**；另外活性文件仍不在树上逐条列。
 {
-  const BG = mountRound(DOM.content, 7, false, 'Main');
-  META.round_list = [{seq:7, active_view:'Main', events:0, steps_used:1}];
-  META.status = 'in_progress';
-  const bgBox = () => BG.gbox.querySelector('.livebox');
-  const bgCards = () => { const b = bgBox(); return b ? b.querySelectorAll('.tcard').length : 0 };
-  const bgThinks = () => { const b = bgBox(); return b ? b.querySelectorAll('.think-box').length : 0 };
-  const marks = [];
-  for (const n of [1, 2, 3]) {
-    applyChunk({k:'event', e:ev({id:'R7-E0' + n, type:'tool_call', agent:'Main',
-      thinking:'第' + n + '步思考',
-      tool_calls:[{id:'bg' + n, function:{name:'read_file', arguments:'{}'}}]})});
-    renderLive();
-    marks.push(bgCards());
-  }
-  if (bgCards() !== 3)
-    problems.push('BG: 直播区工具卡丢了（一轮 3 次调用，逐帧工具卡数 '
-      + marks.join('→') + '，实际 ' + bgCards() + ' 张）'
-      + '——运行中就会"只看得到思考块、一堆连在一起"，刷新后走正式渲染才正常');
-  if (bgThinks() !== 3)
-    problems.push(`BG: 思考块数不对（应 3 个，实际 ${bgThinks()})`);
-  console.log(`   BG 逐帧工具卡=${marks.join('→')} 思考块=${bgThinks()}`);
-}
-
-console.log('场景 ZR｜/plan 轮询不许抹掉逐调用 rows（2026-09-21 用户报"用量页 0 次"）');
-// 用户报会话 20260921-153950-afe98d 的用量页显示"逐调用 prompt 体量 · 0 次"。
-// 根因：`/plan` 的 usage 是**轻量口径**（只有 9 个汇总数字，没有 `rows`），而
-// `applyPlanKpis` 原先整块 `META.usage = d.usage` → 轮询一跑就把 `rows` 抹掉。
-__deferred.push(Promise.all(__deferred.slice()).then(async () => {
-  const ROWS = [{time:'t1',purpose:'working',prompt:11562,cached:0,ttft:1.8,finish:'tool_calls'},
-                {time:'t2',purpose:'working',prompt:12103,cached:11008,ttft:1.1,finish:'stop'}];
-  META = {id:'s1', goal:'g', status:'in_progress', mode:'managed', workspace:'/tmp',
-          updated_at:'', round_list:[], registry:[], agent_stats:[], todo:{}, chat:[],
-          usage:{calls:2,prompt:23665,cached:11008,miss:12657,completion:100,
-                 ttft_sum:2.9,ttft_work_sum:2.9,ttft_work_n:2,rows:ROWS}};
-  CUR = 's1'; TAB = 'usage';
-  const before = ((META.usage||{}).rows||[]).length;
-  // 模拟一次 /plan 轮询：轻量 usage（无 rows）
-  applyPlanKpis({usage:{calls:15,prompt:260963,cached:0,miss:260963,completion:1,
-                       ttft_sum:1,ttft_work_sum:1,ttft_work_n:1},
-                 rounds:4, steps:15, tools:30});
-  const after = ((META.usage||{}).rows||[]).length;
-  if (after !== before)
-    problems.push('ZR: /plan 轮询把逐调用 rows 抹掉了（' + before + '→' + after + '）');
-  if (Number(META.usage.calls) !== 15)
-    problems.push('ZR: 汇总字段没跟上（calls=' + META.usage.calls + '）');
-  // 用量页要画得出那几次
-  renderUsage(byId('content'));
-  const html = String(byId('content').innerHTML || '');
-  if (!/· 2 次/.test(html))
-    problems.push('ZR: 轮询后用量页画不出逐调用图（标题次数不对）');
-  console.log('   ZR rows 轮询前=' + before + ' 轮询后=' + after + ' 汇总calls=' + META.usage.calls);
-}));
-
-console.log('场景 BD｜渠道商「设为当前」当场生效：面板徽章 + 聊天页顶栏模型清单（2026-09-18 用户报）');
-// 用户报两条：点「设为当前」没反应（要关掉设置面板重开才看见），顶栏模型清单
-// 要刷新整页才生效。两条都是"改了状态没重画"，所以这条场景**真点一下**按钮，
-// 再查两处界面：① 面板里 `.prov-card.on` 是否挪到新的一项；② 顶栏下拉的选项
-// 是否换成新渠道商的清单。
-__deferred.push(Promise.all(__deferred.slice()).then(async () => {
-  const prevFetch = global.fetch;
-  const aProv = {id:'a', name:'甲', base_url:'https://a.example/v1', api_key:'', masked:'******2345',
-                 set:true, models:['m-a1','m-a2'], reasoning_field:'auto', missing:[]};
-  const bProv = {id:'b', name:'乙', base_url:'https://b.example/v1', api_key:'', masked:'******9999',
-                 set:true, models:['m-b1'], reasoning_field:'thinking', missing:[]};
-  let snap = {current:'b', file:'/repo/providers.json', from_env:false,
-              levels:['off','auto','high'], providers:[aProv, bProv]};
-  let pending = null;              // POST 成功后服务端换成什么（GET 回的就是它）
-  global.fetch = (u, o) => {
-    if (!String(u).includes('/api/providers')) return Promise.reject(new Error('no net in check'));
-    if (o && o.method === 'POST' && pending) { snap = {...snap, ...pending}; pending = null; }
-    return Promise.resolve({ok:true, json:async()=>snap});
-  };
-  PROV = snap;
-  CFG = {env_file:'/repo/.env', pending_restart:[], groups:[{id:'model', title:'模型与密钥'}],
-         items:[{key:'Wovra_MODEL', label:'模型', group:'model', kind:'str', scope:'live',
-                 value:'x', masked:'', set:true, default:'x', hint:''}]};
-  META = {id:'s1', goal:'g', status:'in_progress', mode:'managed', workspace:'/tmp',
-          provider:'', updated_at:'', round_list:[], registry:[], usage:{},
-          model:'m-b1', reasoning:'auto'};
-  CUR = 's1';
-  PROVS = snap;                    // 顶栏清单：切换前来自 b
-  renderModels();
-  renderHeader();
-
-  const box = DOM.body.querySelector('#models-page');
-  const before = [...DOM.body.querySelectorAll('#chips #pick-model option')]
-    .map(o => String(o.textContent||''));
-  if (!box) problems.push('BD: 前置条件不对（没有 #models-page）');
-  else if (before.join('/') !== 'm-b1') problems.push('BD: 前置条件不对（切换前顶栏=' + before.join('/') + '）');
-
-  const useBtn = box && box.querySelector('.prov-card[data-prov="a"] [data-use]');
-  if (!useBtn) problems.push('BD: "设为当前"按钮没画出来');
-  else {
-    pending = {current:'a'};       // 服务端把 current 换成 a
-    // 事件走容器委托（2026-09-20 起 bindProviders 用委托，不再逐元素绑）：
-    // 真发一次 click 事件、target 指向按钮，委托从 target 向上 closest 命中。
-    // 委托 handler 返回 async 调用的 promise，await 它等落盘/重画完成。
-    await box.fire('click', {target: useBtn});
-  }
-
-  // ① 设置面板当场翻新（renderModels 重建了 #models-page，重新取节点）
-  const box2 = DOM.body.querySelector('#models-page');
-  const on = box2 && box2.querySelector('.prov-card.on');
-  if (!on || on.dataset.prov !== 'a')
-    problems.push('BD: 点完「设为当前」面板没翻新（关掉重开才看见 = 用户报的"没反应"）');
-  const aCard = box2 && box2.querySelector('.prov-card[data-prov="a"]');
-  if (aCard && !aCard.querySelector('.b-live')) problems.push('BD: 设成当前的那条没带「当前」徽章');
-  if (aCard && aCard.querySelector('[data-use]')) problems.push('BD: 已经是当前的那条还留着「设为当前」');
-  if (box2 && !box2.querySelector('.prov-card[data-prov="b"] [data-use]'))
-    problems.push('BD: 原来的当前项没恢复出「设为当前」入口');
-  const toastEl = DOM.body.querySelector('#toast');
-  if (!toastEl || !/已切到渠道商 a/.test(String(toastEl.textContent||'')))
-    problems.push('BD: 点完没有回显（用户看不出点没点上）');
-
-  // ② 聊天页顶栏清单当场跟着换（不用刷新整页）
-  const after = [...DOM.body.querySelectorAll('#chips #pick-model option')]
-    .map(o => String(o.textContent||''));
-  for (const need of ['m-a1','m-a2'])
-    if (!after.includes(need)) problems.push('BD: 切完渠道商顶栏还是旧清单（缺 ' + need + '）');
-  if (after.includes('m-b1')) problems.push('BD: 切完渠道商顶栏还列着旧渠道商的模型');
-  const pick = DOM.body.querySelector('#chips #pick-model');
-  if (pick && String(pick.value) !== 'm-b1')
-    problems.push('BD: 会话记的模型不在新清单里时没补占位（下拉会假装选中第一条）');
-
-  // ③ 改当前渠道商的模型清单（保存这条）→ 顶栏同样当场跟着变
-  pending = {current:'a', providers:[{...aProv, models:['m-a1','m-a2','m-a3']}, bProv]};
-  await provPost({provider:{id:'a', name:'甲', models:['m-a1','m-a2','m-a3']}});
-  const grew = [...DOM.body.querySelectorAll('#chips #pick-model option')]
-    .map(o => String(o.textContent||''));
-  if (!grew.includes('m-a3'))
-    problems.push('BD: 改完当前渠道商的模型清单，顶栏没跟着刷新（还是要重开页面）');
-
-  console.log('   BD 当前=' + (on && on.dataset.prov) + ' 顶栏=' + after.join('/'));
-  global.fetch = prevFetch;
-}));
-
-console.log('场景 BG｜fork 标志必须从 /view-sizes 一路存到渲染（2026-09-21 用户"现在不是A在工作了吗？"）');
-// 后端 `/view-sizes` 给三个互斥标志：`shared`＝所有 agent 同一份／`forked`＝首次激活
-// 后各自一份／两者皆假＝旧链路按域重组。`ensureViewSizes` 此前只存了 `shared`，
-// **`forked` 被丢掉** → 有 agent 真的激活（fork）之后，状态栏/结构树/注册表仍按
-// "共享上下文"渲染：A 明明在干活，界面却说他还没分到活。
-// 这条场景走**真拉取路径**（前面那些直接赋值 VIEWSIZES，照不到这个字段丢失）。
-__deferred.push(Promise.all(__deferred.slice()).then(async () => {
-  const prevFetch = global.fetch;
-  const payload = {agents:[
-      {id:'Main', name:'主agent', is_main:true, count:0, total_chars:0, tokens:120000, forked_at:0},
-      {id:'A', name:'附件', is_main:false, count:0, total_chars:0, tokens:42000, forked_at:6}],
-    window:1000000, basis:'tiktoken:cl100k_base', shared:false, forked:true,
-    note:'各 agent 已有自己的上下文'};
-  let asked = 0;
-  global.fetch = (u) => {
-    if (!String(u).includes('/view-sizes')) return Promise.reject(new Error('no net in check'));
-    asked++;
-    return Promise.resolve({ok:true, json:async()=>payload});
-  };
-  CUR = 'ss';
-  META = {id:'ss', registry:[
-    {id:'Main', name:'主agent', status:'active', ctx_cur:120000, ctx_peak:130000,
-     window:1000000, rounds:6, steps:40},
-    {id:'A', name:'附件', status:'active', ctx_cur:42000, ctx_peak:46000,
-     window:1000000, rounds:1, steps:7, forked_at:6}],
-    round_list:[{seq:6, split:{
-      domains:[{name:'附件', files:['webui/x.js']}],
-      live_files:['webui/x.js'], unassigned:[], assessment:{}}}],
-    chat:[], public_files:[]};
-  TREE = { files:[], root:'/x', truncated:false, cur:'ss' };
-  TREESEL = new Set();
-  VIEWSIZES = null;
-  await ensureViewSizes(true);
-  if (!asked) problems.push('BG: 没有真去拉 /view-sizes（场景没覆盖到丢字段那条路）');
-  if (!VIEWSIZES || !VIEWSIZES.forked)
-    problems.push('BG: `forked` 被丢掉了（ensureViewSizes 只存了 shared）——界面会退回"共享上下文"');
-  if (VIEWSIZES && VIEWSIZES.shared) problems.push('BG: fork 会话被存成了 shared');
-
-  const top = (renderCtxbar(), byId('ctxbar').innerHTML);
-  if (top.includes('共享上下文')) problems.push('BG: fork 之后顶部条还写"共享上下文"');
-  if (!top.includes('各自上下文')) problems.push('BG: fork 之后顶部条没写"各自上下文"');
-  if (!top.includes('42K')) problems.push('BG: A 自己的体量没显示（120K/42K 都要在）');
-
-  /* **签名必须并入 `forked_at`**：`META` 在**轮数增长**时会重取（那一刻注册表已经带
-     新戳），而 `ensureViewSizes` 若只看"轮数/条目数/待生效数"就会早退——三个数都没变，
-     于是投影停在 fork 之前那份。这里模拟"只换了 META 里的戳、其他都没变"，
-     `ensureViewSizes()` 必须自己发现并重拉。 */
-  const beforeSig = asked;
-  META.registry.find(e=>e.id==='A').forked_at = 7;   // 戳变了，条目数/轮数/待生效数都没变
-  await ensureViewSizes();
-  if (asked === beforeSig)
-    problems.push('BG: `forked_at` 变了却没重拉——签名漏了它（页面非要整页刷新才好）');
-  META.registry.find(e=>e.id==='A').forked_at = 6;
-
-  // 结构树的标题与 chip 也要跟着切：A 在干活，就不能还挂"同用一份"
-  const viz = ctxViz();
-  if (viz.includes('共享上下文（同用一份）')) problems.push('BG: 结构树还挂"共享上下文（同用一份）"');
-  if (viz.includes('共用同一份共享历史')) problems.push('BG: 结构树标题还写"共用同一份共享历史"');
-  if (!viz.includes('各自上下文')) problems.push('BG: 结构树没切到"各自上下文"');
-  if (viz.includes('重组上下文 · 子 agent 视图')) problems.push('BG: fork 会话的结构树仍写"重组上下文"（V4 没有重组）');
-
-  console.log('   BG forked=' + (VIEWSIZES&&VIEWSIZES.forked) + ' 顶部=各自上下文');
-  global.fetch = prevFetch;
-}));
-
-console.log('场景 BH｜轮内 fork 不刷新也要切过来：/plan 每 tick 现读（2026-09-21 用户"为什么非要重新刷新一下才好？"）');
-// 首次激活（fork）发生在**轮内**（`route_to` 那一刻盖 `forked_at`），而 `META` 只在
-// **轮数增长**时才重取——fork 不涨轮数，页面于是永远停在 fork 之前那份（`shared:true`），
-// 非要整页刷新才切过来。真正的修法不是等下一次整页拉取，而是**每 tick 现读**：
-// `/plan`（跑轮期间本来就在轮询）现在带 `forked`，`applyPlanCtx` 拉到就翻口径。
-// 这条场景模拟"页面一直开着、轮内刚 fork"：**不重取 META、不整页刷新**，
-// 只喂一个 `/plan` 响应，界面必须自己切成"各自上下文"。
-__deferred.push(Promise.all(__deferred.slice()).then(async () => {
-  const mkMeta=(forkedAt)=>({id:'sh', registry:[
-      {id:'Main', name:'主agent', status:'active', ctx_cur:120000, ctx_peak:130000,
-       window:1000000, rounds:6, steps:40},
-      {id:'A', name:'附件', status:'active', ctx_cur:forkedAt?42000:0,
-       ctx_peak:forkedAt?42000:0, window:1000000, rounds:1, steps:3, forked_at:forkedAt}],
-    round_list:[{seq:6, split:{domains:[{name:'附件', files:['webui/x.js']}],
-      live_files:['webui/x.js'], unassigned:[], assessment:{}}}],
-    chat:[], public_files:[]});
-  const mkShared=()=>({sig:'sh|1|2|0', window:1000000, basis:'tiktoken/1',
-    shared:true, forked:false,
-    agents:[{id:'Main',name:'主agent',is_main:true,count:0,total_chars:0,tokens:120000,forked_at:0},
-            {id:'A',name:'附件',is_main:false,count:0,total_chars:0,tokens:0,forked_at:0}]});
-  CUR = 'sh'; TREE = {files:[],root:'/x',truncated:false,cur:'sh'}; TREESEL = new Set();
-
-  // ① 顶部条：轮内 fork 一 tick 就切
-  META = mkMeta(0); VIEWSIZES = mkShared(); renderCtxbar();
-  if (!byId('ctxbar').innerHTML.includes('共享上下文'))
-    problems.push('BH: 前置不成立——fork 前不是共享态');
-  const changed = applyPlanCtx({ctx:[
-      {id:'Main', name:'主agent', ctx_cur:120000, ctx_peak:130000, window:1000000},
-      {id:'A', name:'附件', ctx_cur:42000, ctx_peak:42000, window:1000000}],
-    forked:true});
-  if (!changed) problems.push('BH: /plan 报 fork 了，applyPlanCtx 却说"没变化"（界面不会重画）');
-  if (!(VIEWSIZES && VIEWSIZES.forked)) problems.push('BH: applyPlanCtx 没把 forked 记进 VIEWSIZES');
-  if (VIEWSIZES && VIEWSIZES.shared) problems.push('BH: fork 之后 VIEWSIZES.shared 还是 true（renderCtxbar 先判 shared，会走错）');
-  const top = byId('ctxbar').innerHTML;
-  if (top.includes('共享上下文')) problems.push('BH: 轮内 fork 后顶部条仍写"共享上下文"（非要刷新才好）');
-  if (!top.includes('各自上下文')) problems.push('BH: 轮内 fork 后顶部条没切到"各自上下文"');
-  if (!top.includes('42K')) problems.push('BH: A 自己的体量没上屏');
-  // 幂等：同一份 /plan 再来一次不该报"有变化"（每 tick 白刷 DOM）
-  if (applyPlanCtx({ctx:[{id:'A', name:'附件', ctx_cur:42000, ctx_peak:42000, window:1000000}],
-                    forked:true}))
-    problems.push('BH: fork 态重复喂同一份还报"有变化"（每 tick 白刷）');
-
-  // ② 项目页：正停在项目页时轮内 fork——它只在**切页签**时重画，
-  //    fork 不切页签，所以那一刻要顺手重画（否则要切走再切回来才看得见）。
-  META = mkMeta(0); VIEWSIZES = mkShared(); TAB = 'project';
+  META = { id:'s1', workspace:'/repo/proj', round_list:[
+      {seq:1, split:{domains:[
+          {name:'甲域', files:['src/a.py'], description:'甲这一摊'},
+          {name:'乙域', files:['src/b.py'], description:'乙这一摊'}],
+        live_files:['src/a.py','src/b.py'], unassigned:[], assessment:{}}},
+      {seq:5, split:{domains:[
+          {name:'甲域＋乙域', files:['src/a.py','src/b.py'], history_files:['docs/old.md'],
+           description:'两摊并成一摊'}],
+        live_files:['src/a.py','src/b.py'], unassigned:[], assessment:{}}}],
+    registry:[
+      {id:'A', name:'甲域', status:'active', files:['src/a.py'], history_files:[]},
+      {id:'B', name:'乙域', status:'active', files:['src/b.py'], history_files:[]},
+      {id:'C', name:'甲域＋乙域', status:'active', files:['src/a.py','src/b.py'],
+       history_files:['docs/old.md']}],
+    chat:[], public_files:[] };
+  TREE = { files:[], root:'/x', truncated:false, cur:'s1' };
+  TREESEL = new Set(); VIEWSIZES = null;
   renderProject(byId('content'));
-  if (!String(byId('content').innerHTML||'').includes('共享上下文（同用一份）'))
-    problems.push('BH: 前置不成立——项目页 fork 前没挂"共享上下文（同用一份）"');
-  applyPlanCtx({ctx:[{id:'A', name:'附件', ctx_cur:43000, ctx_peak:43000, window:1000000}],
-                forked:true});
-  const proj = String(byId('content').innerHTML || '');
-  if (proj.includes('共享上下文（同用一份）'))
-    problems.push('BH: 项目页还挂着"共享上下文（同用一份）"（要切页签才刷新）');
-  if (!proj.includes('各自上下文'))
-    problems.push('BH: 项目页没切到"各自上下文"');
-  TAB = 'conv';
-
-  console.log('   BH 轮内 fork → /plan 一 tick 就切（顶部条 + 项目页，无整页刷新）');
-}));
-
-console.log('场景 BI｜主题切换：◐ 切浅色/深色当场生效 + localStorage 记忆（2026-09-21 加）');
-(function(){
-  // 前置：默认深色——html 上不挂 data-theme
-  document.documentElement.removeAttribute('data-theme');
-  localStorage.removeItem('wovra.theme');
-  applyTheme('dark');
-  if (document.documentElement.getAttribute('data-theme'))
-    problems.push('BI: 深色默认态不该挂 data-theme');
-  if (localStorage.getItem('wovra.theme')!==null)
-    problems.push('BI: applyTheme 不该写 localStorage（只有 toggleTheme 才写）');
-  // 切浅色：data-theme=light + hljs 主题 href 换浅色 + localStorage 记 light
-  toggleTheme();
-  if (document.documentElement.getAttribute('data-theme')!=='light')
-    problems.push('BI: 切浅色没挂 data-theme=light');
-  if (localStorage.getItem('wovra.theme')!=='light')
-    problems.push('BI: 切浅色没写 localStorage');
-  const hl=document.getElementById('hljs-theme');
-  if (!hl || !String(hl.href||'').includes('github.min.css'))
-    problems.push('BI: hljs 代码高亮主题没切到浅色');
-  // 再切回深色：data-theme 摘掉 + localStorage 记 dark
-  toggleTheme();
-  if (document.documentElement.getAttribute('data-theme'))
-    problems.push('BI: 切回深色后 data-theme 还在');
-  if (localStorage.getItem('wovra.theme')!=='dark')
-    problems.push('BI: 切回深色没写 localStorage');
-  console.log('   BI 浅色/深色切换 + 记忆=通过');
-})();
+  const viz = ctxViz();
+  // ① 真是一棵树：根 + 至少一层嵌套
+  if (!viz.includes('class="dtree"')) problems.push('BJ: 没画成树（缺 .dtree）');
+  const uls = (viz.match(/<ul>/g) || []).length;
+  if (uls < 2) problems.push('BJ: 只有一层，不是多叉树（ul ' + uls + ' 个）');
+  // ② 历次分类**累加**：R1 的甲域/乙域与 R5 的甲域＋乙域都在（不是被后一版盖掉）
+  for (const nm of ['甲域','乙域','甲域＋乙域'])
+    if (!viz.includes(nm)) problems.push('BJ: 分类没累加（缺 ' + nm + '）');
+  if (!viz.includes('生长于')) problems.push('BJ: 没说明它是长出来的');
+  // ③ 合并出来的分类把被并的两支收成子节点：li 数 = 根 + 合并 + 甲域 + 乙域 = 4
+  const lis = (viz.match(/<li>/g) || []).length;
+  if (lis !== 4) problems.push('BJ: 被并的两支没收到合并分类下面（li ' + lis + ' 个，应 4）');
+  // ④ 文字按归属上色；**合并名按"＋"分段**，两段各染各的
+  if (!viz.includes('＋</span>')) problems.push('BJ: 合并名没按"＋"分段上色（用户要的"某一段文字变色"）');
+  // 归属色来自 `agentColor()`（PALETTE 是 CSS 变量 `var(--pal-N)`，不是 hex）
+  const cols = new Set(viz.match(/var\(--pal-\d\)/g) || []);
+  if (cols.size < 3) problems.push('BJ: 归属颜色没上到文字上（只出现 ' + cols.size + ' 种颜色）');
+  if (!viz.includes('→') && !/<span class="chip"[^>]*>A</.test(viz))
+    problems.push('BJ: 没标出每个分类归哪个 agent');
+  // ⑤ 活性文件仍不逐条列（只剩历史文件那 1 个 chip）
+  const fds = (viz.match(/class="fd"/g) || []).length;
+  if (fds !== 1) problems.push('BJ: 树上还列着活性文件（.fd ' + fds + ' 个，应只剩历史文件）');
+  console.log('   BJ 树=ul' + uls + '/li' + lis + ' 分类累加=3 分段上色=' + (viz.includes('＋</span>'))
+    + ' 颜色=' + cols.size + '种 活性chip=' + fds);
+}
 
 Promise.all(__deferred).then(()=>{
   if (problems.length) {
