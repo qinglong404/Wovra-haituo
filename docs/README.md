@@ -19,8 +19,7 @@
 
 | 文档 | 一句话 |
 |---|---|
-| [architecture-status.md](architecture-status.md) | **代码级现状审查**：现行机制清单、淘汰/死代码清单、待办（本文档体系的地图） |
-| [dead-code-review.md](dead-code-review.md) | **死代码 + 修改建议**：A 可安全删 / B 需连带测试 / C 建议保留 / D 小修，含三步删除顺序（待审） |
+| [architecture-status.md](architecture-status.md) | **代码级现状审查**：现行机制清单、仍残留清单、待办（本文档体系的地图） |
 | [worklog-20260911.md](worklog-20260911.md) | 工程日志：每批改动的动机/证据/回滚方式，随工作**追加**不重写 |
 | [context-management-v4-intent.md](context-management-v4-intent.md) | **V4 上下文模型（已实现，现行）**：取消重组，共享叙事 + 文件归属；原本是"草稿待拍板"，现已全线落地 |
 | [organization-split-explained.md](organization-split-explained.md) | V4 整理与分域流程的通俗版（每轮一段话 + 分域画树） |
@@ -35,6 +34,7 @@
 
 | 文档 | 一句话 | 被什么取代 |
 |---|---|---|
+| [dead-code-review.md](dead-code-review.md) | 死代码三步清理清单（**已执行完毕**，2026-09-22）：留作方法记录——审查口径、误判点、以及"只做静态审查会漏掉仪器已坏"的教训 | 已执行，勿照它再删一遍 |
 | [context-management-v3.md](context-management-v3.md) | V3 机制基线（org→split 串行、按域视图装配、文件地图） | V4（`context-management-v4-intent.md`） |
 | [context-management-explained.md](context-management-explained.md) | V2 通俗讲解版 | V3 → V4 |
 | [context-runtime-v2.md](context-runtime-v2.md) | V2 设计定稿 | V3 → V4 |

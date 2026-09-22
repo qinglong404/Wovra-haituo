@@ -270,6 +270,7 @@ src/wovra/
     documents.py    附件原生解析：docx/xlsx/pptx/pdf/csv（纯 stdlib，零新依赖）
     shell.py        run_command、进程树强杀
     background.py   后台任务注册表与生命周期（含"退出码 0 但输出像报错"标注）
+    abort.py        协作式中断（卡住的工具调用也能中途停掉本轮）
     web.py          web_search（多供应商 + 本地兜底）/ web_fetch
                     （含 SSRF 防护、正文提取、结果缓存）
     eyes.py         眼睛：screenshot / view_image / page_text（含图片尺寸上限与"未注入"说明）
@@ -292,13 +293,18 @@ src/wovra/
   task.py         持久任务树（Task、TaskState）
   lifecycle.py    文件生命周期账本
   llm.py          模型客户端（所有模型调用的唯一出口）
+  providers.py    渠道商清单（providers.json：端点/密钥/模型/能力）
+  settings.py     运行参数登记表 + 落盘与生效（配置面板的数据源）
+  envfile.py      .env 的按行读写（改值不改注释，原子落盘）
   tokens.py       token 估算
   ui.py           终端渲染
   truncate.py     事件索引
   pathmatch.py    路径的鲁棒匹配（模型抄的路径形态归一）
+  attachments.py  粘贴/上传的附件（落盘 + 按"读文件级"注入）
+  observed.py     观察快照 + "你读过的文件已改动"通知
   registry.py     职责注册表（域树 → agent 条目；ID 体系 v2）
   routing.py      路由规则、身份卡、职责表（谁管什么）
-  views.py        域视图材料（V4 下为历史遗留，见 architecture-status.md）
+  views.py        域树/归属/执行者索引/域视图材料（材料层那一半 `build_views`/`human_report` 现在只给 `wovra views` 与体检仪器用；运行时不再按域重组）
   economics.py    分域经济判据（该不该裂、在哪层裂）
   split_lifecycle.py  分域生命周期（pending/ready/rejected/skipped…）
   serve.py        Web 服务（HTTP API + 静态前端）
@@ -382,7 +388,7 @@ WOVRA_TASKS_ROOT=/tmp/demo wovra serve   # 用另一份数据目录起演示实�
 | `wovra list` · `wovra report <id>` · `wovra maint <id>` | 列会话 · 人视图报告 · 维护账 |
 | `wovra serve [--port N]` | 起 Web UI |
 | `wovra delete <id>` | 删除会话（其本地数据一并删除） |
-| `wovra views <id>` | 旧按域视图导出（V4 已不按域重组——留给排查历史数据用） |
+| `wovra views ["<域>"] [id]` | 域视图材料导出：不给域就列各域摘要（块数/命中轮/归属），给域就打印该域材料。V4 运行时已不按域重组，这是排查历史数据用的 |
 
 会话内的**本地命令**（`/` 或 `\` 前缀，零模型成本）：`/c`·`\c` **续跑**最近一个开放轮
 （不注入新消息）、`/report` 报告、`/todo` 计划、`/maint` 维护账、`/bg` 后台任务、`/help`。

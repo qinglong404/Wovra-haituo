@@ -295,6 +295,7 @@ src/wovra/
     documents.py    native parsing of docx/xlsx/pptx/pdf/csv (stdlib only, no new deps)
     shell.py        run_command, process-tree kill
     background.py   background task registry and lifecycle (flags "exit 0 but looks like an error")
+    abort.py        cooperative cancellation (a blocked tool call can still be stopped mid-round)
     web.py          web_search (multi-vendor, local fallback) / web_fetch (SSRF guard,
                     readability extraction, cache)
     eyes.py         eyes: screenshot / view_image / page_text (image caps, "not injected" notice)
@@ -318,13 +319,21 @@ src/wovra/
   task.py         persistent task tree (Task, TaskState)
   lifecycle.py    file lifecycle ledger
   llm.py          LLM client (single funnel for all model calls)
+  providers.py    provider profiles: base URLs, models, model capabilities (window/vision/thinking)
+  settings.py     the settings registry (env keys, types, defaults, human labels — one table)
+  envfile.py      `.env` read/write for the settings page (atomic, keeps comments)
   tokens.py       token estimation
   ui.py           terminal rendering
   truncate.py     event indexing
   pathmatch.py    robust path matching (model-typed path forms normalized)
+  attachments.py  pasted/uploaded attachments (landed on disk, injected at read-file level)
+  observed.py     observation snapshots + "file changed since you read it" notices
   registry.py     responsibility registry (domain tree → agent entries; id scheme v2)
   routing.py      routing rules, identity card, responsibility table
-  views.py        per-domain view material (legacy under V4 — see architecture-status.md)
+  views.py        domain-tree material: path matching, ownership, file/round ledgers,
+                  executor index, per-domain view material (the assembly-shaped half —
+                  build_views/human_report — is used only by `wovra views` and the health
+                  instrument now; the runtime no longer reassembles per domain)
   economics.py    split economics (whether/where to split)
   split_lifecycle.py  split lifecycle (pending/ready/rejected/skipped/…)
   serve.py        web service (HTTP API + static frontend)
@@ -396,7 +405,7 @@ hits reconciled line by line:
 | `wovra list` · `wovra report <id>` · `wovra maint <id>` | list sessions · human-view report · maintenance ledger |
 | `wovra serve [--port N]` | start the Web UI |
 | `wovra delete <id>` | delete a session (and its local data) |
-| `wovra views <id>` | legacy per-domain view dump (V4 no longer reassembles per domain — kept for debugging history) |
+| `wovra views ["<domain>"] [id]` | per-domain view material dump: with no domain it lists every domain (block counts, hit rounds, ownership); with one it prints that domain's material. The runtime no longer reassembles per domain under V4 — this is for inspecting history |
 
 Inside a session, **local commands** (`/` or `\` prefix, zero model cost): `/c`·`\c` **resume**
 the most recent open round (no new message injected), `/report`, `/todo`, `/maint`, `/bg`, `/help`.
