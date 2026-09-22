@@ -3044,8 +3044,26 @@ console.log('场景 BK｜真数据（20260918-165925-fe2e72）：两个分域的
     problems.push('BK: 未激活的 B/C 被说成"零成本待命"——它们有共享历史那一份体量，该如实报数');
   }
   if (!bar.includes('未激活（共用共享历史）')) problems.push('BK: 未激活的 B/C 没说明"共用共享历史"');
+  // **Main 不算"未激活"**（2026-09-22 用户："怎么可能 main 还需要激活？"）：它按设计永不 fork，
+  // 它那份就是共享历史本身——状态栏与项目卡都不许给它挂"未激活"。
+  {
+    const mainCell = (bar.match(/<div class="ctx-cell"[\s\S]*?<\/div>/g) || [])
+      .find(x => x.includes('>Main<'));
+    if (!mainCell) problems.push('BK: 状态栏没有 Main 那一格');
+    else if (/未激活/.test(mainCell)) problems.push('BK: Main 被标成了"未激活"（它不 fork，不需要激活）');
+  }
   // 结构树：三个域必须都在，且同级（A/B/C 顶层）
   renderProject(byId('content'));
+  {
+    // 项目页的 Main 卡片（渲染完再查，别拿上一场的 DOM）
+    const pageMain = byId('content').innerHTML;
+    const mainCard = (pageMain.match(/<div class="agent">[\s\S]*?<\/div><\/div>/g) || [])
+      .find(x => x.includes('>Main<') || x.includes('主agent'));
+    if (mainCard && /未激活/.test(mainCard))
+      problems.push('BK: 项目页 Main 卡片写着"未激活"');
+    if (mainCard && !/共享上下文/.test(mainCard))
+      problems.push('BK: 项目页 Main 卡片没说明它是共享上下文');
+  }
   const cv = splitTreeHtml();
   const boxes = (cv.match(/class="dbox/g) || []).length;
   if (boxes !== 4) problems.push('BK: 结构树方框数不对（' + boxes + '，应 4 = Main + 三个域）');

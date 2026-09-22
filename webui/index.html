@@ -2835,8 +2835,11 @@ function renderCtxbar(){
     const pct=share>=10?share.toFixed(1):share.toFixed(2);
     const barHtml=win?`<span class="ctx-bar"><i style="width:${Math.min(100,share).toFixed(1)}%;background:${share>85?'var(--red)':share>65?'var(--gold)':'var(--teal)'}"></i></span>`:'';
     /* 未激活的（`forked_at` 还是 0）：数有（它与大家共用同一份共享历史），
-       如实说是"未激活 · 共用共享历史"，不说"无数据"。 */
-    const notForked=forkedOn&&!Number(e.forked_at||0);
+       如实说是"未激活 · 共用共享历史"，不说"无数据"。
+       **Main 不算"未激活"**（2026-09-22 用户："怎么可能 main 还需要激活？"）：它按设计
+       **永不 fork**，它那份就是共享历史本身——给它挂"未激活"是错话。 */
+    const isMain=String(e.id||'')==='Main'||String(e.name||'')==='主agent';
+    const notForked=forkedOn&&!isMain&&!Number(e.forked_at||0);
     const num=proj
       ?`≈${fmtN(proj)}${win?`/${fmtN(win)}（${pct}%）`:''}${notForked?' · 未激活（共用共享历史）':''}`
       :(obsWin?`${fmtN(cur)}/${fmtN(win)}（${pct}%）`
@@ -2845,8 +2848,9 @@ function renderCtxbar(){
     const obs=(proj&&obsWin&&cur!==proj)
       ?`<span class="mono" style="color:var(--tx3);font-size:10px"> · 实测 ${fmtN(cur)}</span>`:'';
     const tip=[`${e.name||''}（${e.id||''}）`,
-      forkedOn?`各自上下文（fork 后，现算）${proj?`≈${fmtN(proj)}`:'—'} tok${win?` / ${fmtN(win)}（${pct}%）`:''}`
-      :`重组后 ${proj?`≈${fmtN(proj)}`:fmtN(0)} tok${win?` / ${fmtN(win)}（${pct}%）`:''}`];
+      isMain&&forkedOn?`共享上下文（Main 不 fork，它就是大家共用的那一份）${proj?`≈${fmtN(proj)}`:'—'} tok${win?` / ${fmtN(win)}（${pct}%）`:''}`
+      :(forkedOn?`各自上下文（fork 后，现算）${proj?`≈${fmtN(proj)}`:'—'} tok${win?` / ${fmtN(win)}（${pct}%）`:''}`
+      :`重组后 ${proj?`≈${fmtN(proj)}`:fmtN(0)} tok${win?` / ${fmtN(win)}（${pct}%）`:''}`)];
     if(obsWin)tip.push(`实测 ${fmtN(cur)} tok（它上次真跑时装配的体量）`);
     if(notForked)tip.push('尚未激活：零成本待命，与所有 agent 共用同一份共享历史');
     if(pv&&!forkedOn)tip.push(`${pv.count||0} 条消息 · ${fmtN(pv.total_chars||0)} 字符`
@@ -4030,6 +4034,11 @@ function renderProject(c){
         const w=a.window||0;
         const stale=(pv&&pv.tokens&&a.ctx_cur&&a.ctx_cur!==pv.tokens)
           ?` · 实测 ${fmtN(a.ctx_cur)}（上次跑）`:'';
+        // **Main 不 fork**（2026-09-22 用户："怎么可能 main 还需要激活？"）：它那份
+        // 就是共享历史本身，既不是"各自一份"，也不该被标"未激活"。
+        const mine=String(a.id||'')==='Main'||String(a.name||'')==='主agent';
+        if(mine)
+          return ` · 共享上下文 ≈${fmtN(tk)}${w?`/${fmtN(w)}（${(tk/w*100).toFixed(1)}%）`:''} tok${stale}`;
         return tk?` · 各自上下文 ≈${fmtN(tk)}${w?`/${fmtN(w)}（${(tk/w*100).toFixed(1)}%）`:''} tok${stale}`
                  :' · 未激活（共用公共上下文）';
       }
