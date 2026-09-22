@@ -98,8 +98,7 @@ V4 的核心写机制是 **note**（`agent/note.py`，结算入口 `_settle_roun
 折过的轮对**谁都**进段落（共享那份和 fork 基线同一把尺子）。
 
 回落（⑦，`_maybe_fall_back_to_public`，`maintenance.py:2819`）：子 agent `ctx_cur ≥ 水位` →
-把它的 `forked_at` 推到下一轮（它刚干完的那一轮也一起被压掉），重建为"当前公共上下文 + 自己的职责"；
-公共线 ≥40% 水位时先折一次
+把它的 `forked_at` 推到当前轮，重建为"当前公共上下文 + 自己的职责"；公共线 ≥40% 水位时先折一次
 早期内容给它留余量。2026-09-21 修过接线（`just_closed`：此前 `closed[-1]` 是未定义变量，
 `NameError` 被 `except: pass` 吞掉，回落机制一直是死的）。
 
