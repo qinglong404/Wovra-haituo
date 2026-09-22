@@ -203,6 +203,7 @@ function mkEl(tag){
     addEventListener(t,f){ (this._h=this._h||{})[t]=f; }, removeEventListener(){},
     fire(t,ev){ const f=this._h&&this._h[t]; if(f) return f(ev||{}); },
     setAttribute(n,v){ (this._attrs=this._attrs||{})[n]=String(v) },
+    removeAttribute(n){ const a=this._attrs||{}; delete a[n]; },
     getAttribute(n){ const a=this._attrs||{};
       return Object.prototype.hasOwnProperty.call(a,n)?a[n]:null },
     scrollIntoView(){}, focus(){}, click(){}, replaceChildren(){ this.children=[]; },
@@ -345,7 +346,14 @@ global.document = {
   documentElement:mkEl('html'), hidden:false,
 };
 global.location = { hash:'', search:'', pathname:'/' };
-global.localStorage = { getItem:()=>null, setItem(){}, removeItem(){} };
+// localStorage 桩要**真存**（2026-09-21）：主题切换靠 `wovra.theme` 记忆，
+// 恒 null 会让"存了浅色"的断言永远落空（侧栏宽的读取也顺带变真）。
+const LS_STORE = {};
+global.localStorage = {
+  getItem(k){ return Object.prototype.hasOwnProperty.call(LS_STORE,k)?LS_STORE[k]:null },
+  setItem(k,v){ LS_STORE[k]=String(v) },
+  removeItem(k){ delete LS_STORE[k] },
+};
 global.navigator = { clipboard:null };
 // 定时器桩：**返回非 0 id 并记账**——`watchMaintenance()` 靠 `if(MAINT_WATCH)`
 // 判"已经在看了"，桩返回 0 会让它每次都重新武装，掩盖幂等性（踩过）。
@@ -3160,6 +3168,34 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
   console.log('   BH 轮内 fork → /plan 一 tick 就切（顶部条 + 项目页，无整页刷新）');
 }));
 
+console.log('场景 BI｜主题切换：◐ 切浅色/深色当场生效 + localStorage 记忆（2026-09-21 加）');
+(function(){
+  // 前置：默认深色——html 上不挂 data-theme
+  document.documentElement.removeAttribute('data-theme');
+  localStorage.removeItem('wovra.theme');
+  applyTheme('dark');
+  if (document.documentElement.getAttribute('data-theme'))
+    problems.push('BI: 深色默认态不该挂 data-theme');
+  if (localStorage.getItem('wovra.theme')!==null)
+    problems.push('BI: applyTheme 不该写 localStorage（只有 toggleTheme 才写）');
+  // 切浅色：data-theme=light + hljs 主题 href 换浅色 + localStorage 记 light
+  toggleTheme();
+  if (document.documentElement.getAttribute('data-theme')!=='light')
+    problems.push('BI: 切浅色没挂 data-theme=light');
+  if (localStorage.getItem('wovra.theme')!=='light')
+    problems.push('BI: 切浅色没写 localStorage');
+  const hl=document.getElementById('hljs-theme');
+  if (!hl || !String(hl.href||'').includes('github.min.css'))
+    problems.push('BI: hljs 代码高亮主题没切到浅色');
+  // 再切回深色：data-theme 摘掉 + localStorage 记 dark
+  toggleTheme();
+  if (document.documentElement.getAttribute('data-theme'))
+    problems.push('BI: 切回深色后 data-theme 还在');
+  if (localStorage.getItem('wovra.theme')!=='dark')
+    problems.push('BI: 切回深色没写 localStorage');
+  console.log('   BI 浅色/深色切换 + 记忆=通过');
+})();
+
 Promise.all(__deferred).then(()=>{
   if (problems.length) {
     console.log('渲染核对：失败 ' + problems.length + ' 项');
@@ -3167,7 +3203,7 @@ Promise.all(__deferred).then(()=>{
     process.exitCode = 1;
     return;
   }
-  console.log('渲染核对：通过（63 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 工具卡不许被自己吞掉 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量全查）');
+  console.log('渲染核对：通过（64 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 工具卡不许被自己吞掉 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量/主题切换全查）');
 });
 """
 

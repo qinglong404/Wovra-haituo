@@ -518,7 +518,7 @@ details.hist .ev{padding:10px 14px 12px;font-size:12px;color:var(--tx2);line-hei
 .cfg-input{flex:1;min-width:0;background:var(--bg2);border:1px solid var(--line2);border-radius:8px;color:var(--tx);padding:7px 10px;font-family:var(--mono);font-size:12px;outline:none}
 .cfg-input:focus{border-color:var(--acc-dim)}
 .cfg-input.bad{border-color:var(--pbtn-bad-bd)}
-.cfg-input.dirty{border-color:var(--acc-dim);background:#141a2b}
+.cfg-input.dirty{border-color:var(--acc-dim);background:var(--dirty-bg)}
 .cfg-badge{font-size:10px;padding:2px 8px;border-radius:5px;font-family:var(--mono);flex-shrink:0}
 .b-live{background:var(--b-done-bg);color:var(--teal)}
 .b-restart{background:var(--b-tool-bg);color:var(--gold)}
@@ -582,6 +582,10 @@ details.hist .ev{padding:10px 14px 12px;font-size:12px;color:var(--tx2);line-hei
 .models-toolbar select{background:var(--bg1);border:1px solid var(--line2);border-radius:7px;color:var(--tx);padding:5px 10px;font-family:var(--mono);font-size:11.5px;outline:none;min-width:180px}
 .models-toolbar select:focus{border-color:var(--acc-dim)}
 </style>
+<script>
+/* 主题必须在样式生效前定下来（默认深色；存了浅色就首帧直接浅色，避免闪一下） */
+(function(){var t=localStorage.getItem('wovra.theme');if(t==='light')document.documentElement.setAttribute('data-theme','light')})();
+</script>
 </head>
 <body>
 <aside id="side">
@@ -610,7 +614,7 @@ details.hist .ev{padding:10px 14px 12px;font-size:12px;color:var(--tx2);line-hei
   <div id="attachbar"></div>
   <div id="composer">
     <textarea id="compose" placeholder="输入消息（Enter 发送 · Shift+Enter 换行 · /c 续跑 · 大段粘贴与图片自动转为附件）"></textarea>
-    <button id="stop" onclick="stopTurn()" style="display:none;background:#5a2a33">⏹ 终止本轮</button>
+    <button id="stop" onclick="stopTurn()" style="display:none;background:var(--stop-bg)">⏹ 终止本轮</button>
     <button id="send" onclick="send()">发送</button>
   </div>
 </main>
@@ -711,7 +715,7 @@ function buildReg(){
   if(!REG['Main'])REG['Main']={id:'Main',name:'主agent',status:'active'};
   if(!REG['A'])REG['A']=REG['Main'];
 }
-const PALETTE=['#7c9cff','#3ddc97','#ffb454','#ff6b7a','#c792ea','#89ddff','#f07178','#c3e88d','#82aaff','#e8c268'];
+const PALETTE=['var(--pal-0)','var(--pal-1)','var(--pal-2)','var(--pal-3)','var(--pal-4)','var(--pal-5)','var(--pal-6)','var(--pal-7)','var(--pal-8)','var(--pal-9)'];
 function agentColor(id){let h=0;for(const ch of String(id))h=(h*31+ch.charCodeAt(0))>>>0;return PALETTE[h%PALETTE.length]}
 function avatarText(id){
   if(id==='Main'||id==='A')return'主';
@@ -1967,10 +1971,10 @@ function liveGbox(seq,aid){
     let s=null;
     try{s=senderForAgent(LIVE.agent||aid,meta)}catch(e){}
     if(!s||s.unassigned)s=mainSenderFallback();   // 活轮不用"无落点"那个标签
-    prov.innerHTML=`<div class="avatar" style="background:linear-gradient(135deg,${s.color},${s.color}99)">${esc(avatarText(s.id))}</div>`
+    prov.innerHTML=`<div class="avatar" style="background:linear-gradient(135deg,${s.color},color-mix(in srgb,${s.color} 60%,transparent))">${esc(avatarText(s.id))}</div>`
       +`<div class="ccol"><div class="cname" style="color:${s.color}">${esc(s.name)}`
       +`<span style="color:var(--tx3);font-weight:400"> · 进行中</span></div>`
-      +`<div class="gbox" data-agent="${esc(aid)}" style="border-color:${s.color}55"></div></div>`;
+      +`<div class="gbox" data-agent="${esc(aid)}" style="border-color:color-mix(in srgb,${s.color} 33%,transparent)"></div></div>`;
     LIVE.provs[aid]=prov;
   }
   const c=$('#content');
@@ -2463,7 +2467,7 @@ function drawConv(c,toBottom){
     if(!cur||cur.sender.id!==sender.id||cur.sender.name!==sender.name){flush();cur={sender,items:[]}}
     cur.items.push(item);
   };
-  const YOU={id:'__you',name:'你',color:'#7c9cff'};
+  const YOU={id:'__you',name:'你',color:'var(--pal-0)'};
 
   if(remain)push({kind:'more',remain});
   for(const seq of rl){
@@ -2581,13 +2585,13 @@ function drawConv(c,toBottom){
       (row.tm?`<span class="stime">${esc(row.tm)}</span>`:'')+`</div>`;continue}
     const s=row.sender;
     if(s.id==='__you'){
-      html+=row.items.map(it=>`<div class="crow user"><div class="avatar" style="background:linear-gradient(135deg,#5a6fd6,#3d4f8f)">你</div>
+      html+=row.items.map(it=>`<div class="crow user"><div class="avatar" style="background:linear-gradient(135deg,var(--youdot1),var(--youdot2))">你</div>
         <div class="ccol"><div class="bub">${esc(it.text)}</div>${mtm(it.tm)}</div></div>`).join('');
       continue;
     }
-    html+=`<div class="crow agent" data-seq="${row.seq||''}"><div class="avatar" style="background:linear-gradient(135deg,${s.color},${s.color}99)">${esc(avatarText(s.id))}</div>
+    html+=`<div class="crow agent" data-seq="${row.seq||''}"><div class="avatar" style="background:linear-gradient(135deg,${s.color},color-mix(in srgb,${s.color} 60%,transparent))">${esc(avatarText(s.id))}</div>
       <div class="ccol"><div class="cname" style="color:${s.color}">${esc(s.name)}<span style="color:var(--tx3);font-weight:400"> · ${esc(s.id)}</span>${agentStatChip(s.key)}</div>
-      <div class="gbox" data-agent="${esc(s.id||'')}" style="border-color:${s.color}55">`+
+      <div class="gbox" data-agent="${esc(s.id||'')}" style="border-color:color-mix(in srgb,${s.color} 33%,transparent)">`+
       row.items.map(it=>itemHtml(it,calls)).join('')+`</div></div></div>`;
   }
   // 重建会瞬间把滚动高度掐到很小，浏览器把 scrollTop 钳到顶部——这是
@@ -3095,7 +3099,7 @@ async function send(){
   if(!resume){
     const att=markers.length?`<div class="sysline">📎 附件 ${markers.length} 个（已落盘，内容直接送入本轮）</div>`:'';
     c.insertAdjacentHTML('beforeend',
-      `<div class="crow user" id="pend-u"><div class="avatar" style="background:linear-gradient(135deg,#5a6fd6,#3d4f8f)">你</div>
+      `<div class="crow user" id="pend-u"><div class="avatar" style="background:linear-gradient(135deg,var(--youdot1),var(--youdot2))">你</div>
        <div class="ccol"><div class="cname">你</div><div class="bub">${esc(t)}</div></div></div>${att}
        <div class="sysline" id="pend-run">⏳ 轮执行中…（完成后此屏自动更新）</div>`);
   }
@@ -3629,9 +3633,9 @@ function toggleDesc(el){
   el.textContent=open?'收起职责':'展开职责';
 }
 function stateBadge(s){
-  if(s==='live')return '<span class="fbadge" style="background:#3ddc9733;color:#3ddc97" title="LIVE：这份内容现在还在（被写过、没被删/重构）">LIVE</span>';
-  if(s==='read_only'||s==='readonly')return '<span class="fbadge" style="background:#7c9cff22;color:#7c9cff" title="只读过：算历史，不是分裂单元">只读</span>';
-  if(s==='dead')return '<span class="fbadge" style="background:#ff6b7a22;color:#ff6b7a" title="已被删除/被取代：算历史">已删</span>';
+  if(s==='live')return '<span class="fbadge" style="background:var(--live-bg);color:var(--pal-1)" title="LIVE：这份内容现在还在（被写过、没被删/重构）">LIVE</span>';
+  if(s==='read_only'||s==='readonly')return '<span class="fbadge" style="background:var(--ro-bg);color:var(--pal-0)" title="只读过：算历史，不是分裂单元">只读</span>';
+  if(s==='dead')return '<span class="fbadge" style="background:var(--dead-bg);color:var(--pal-3)" title="已被删除/被取代：算历史">已删</span>';
   return '';
 }
 function fileRowHtml(f,status){
@@ -3682,10 +3686,10 @@ function treeHtml(node,status,filtering,depth){
   html+=files.map(f=>fileRowHtml(f,status)).join('');
   return html;
 }
-const ORG_COLOR={done:'#3ddc97',pending:'#ffb454',failed:'#ff6b7a',raw:'#3a4356','':'#3a4356'};
+const ORG_COLOR={done:'var(--pal-1)',pending:'var(--pal-2)',failed:'var(--pal-3)',raw:'var(--org-raw)','':'var(--org-raw)'};
 const ORG_NAME={done:'已整理',pending:'整理中',failed:'整理失败',raw:'未整理','':'未整理'};
-const PURPOSE_COLOR={working:'#5b8def',organization:'#ffb454',compaction:'#3ddc97',
-  split:'#b07cff',consult:'#7c9cff',empty_stream:'#ff6b7a'};
+const PURPOSE_COLOR={working:'var(--purpose-work)',organization:'var(--pal-2)',compaction:'var(--pal-1)',
+  split:'var(--purpose-split)',consult:'var(--pal-0)',empty_stream:'var(--pal-3)'};
 function fileChips(d){
   // 域的文件标签：新口径优先（files = LIVE，history_files = 历史层），
   // 两者都空时才退回旧口径 file_domains（路径前缀，历史数据）——§66.3 的待办
@@ -3705,7 +3709,7 @@ function ctxViz(){
     const land=r.active_view?`落点 ${esc(REG[r.active_view]?.name||r.active_view)}`:'无落点（机制生效前）';
     const urs=r.usage?.by_agent?Object.keys(r.usage.by_agent):[];
     const byTip=urs.length?' · 分账 '+urs.map(k=>`${esc(REG[k]?.name||k)} ${fmtN(r.usage.by_agent[k].prompt||0)}`).join(' + '):'';
-    return `<span class="orgsq" style="background:${ORG_COLOR[st]||'#3a4356'}"
+    return `<span class="orgsq" style="background:${ORG_COLOR[st]||'var(--org-raw)'}"
       title="R${r.seq} · ${ORG_NAME[st]||st}${r.org_generation>1?' · 第'+r.org_generation+'代':''} · ${land} · 步${r.steps_used||0} · ${r.events}事件${byTip}"></span>`;
   }).join('');
   const counts={};rl.forEach(r=>{const k=r.org_state||'raw';counts[k]=(counts[k]||0)+1});
@@ -3726,7 +3730,7 @@ function ctxViz(){
   const keys=[...new Set([...order.filter(k=>by[k]),...Object.keys(by)])];
   const total=keys.reduce((a,k)=>a+(by[k].prompt||0),0)||1;
   const usage=keys.map(k=>{
-    const e=by[k],col=PURPOSE_COLOR[k]||'#7f8ea8',pct=(e.prompt/total*100);
+    const e=by[k],col=PURPOSE_COLOR[k]||'var(--read-tx)',pct=(e.prompt/total*100);
     const lab={working:'对话',organization:'整理',compaction:'压缩',split:'分裂',
       consult:'咨询',empty_stream:'空响应重试'}[k]||k;
     return `<div class="viz-view"><span class="mono" style="color:${col};flex-shrink:0;width:76px">${esc(lab)}</span>
@@ -3884,7 +3888,7 @@ function renderProject(c){
   const agents=reg.map(a=>{
     const col=agentColor(a.id);
     return `<div class="agent"><div class="top">
-      <span class="st" style="background:${col};box-shadow:0 0 8px ${col}66" title="${esc(a.status)}"></span>
+      <span class="st" style="background:${col};box-shadow:0 0 8px color-mix(in srgb,${col} 40%,transparent)" title="${esc(a.status)}"></span>
       <span class="id">${esc(a.id)}</span><span class="nm">${esc(a.name)}</span>
       ${(a.inbox||[]).length?`<span class="badge b-pend" style="margin-left:auto">✉ ${a.inbox.length}</span>`:''}
       <span class="mono" style="margin-left:auto;color:var(--tx3);font-size:10.5px">名下${a.rounds||0}轮${seqRangeOf(a)} · 步${fmtN(a.steps||0)}${(function(){const pv=(VIEWSIZES&&VIEWSIZES.agents||[]).find(x=>(x.id||'')===(a.id||'')||(x.name||'')===(a.name||''));
@@ -4006,7 +4010,7 @@ function renderRegistry(c){
   if(!reg.length){c.innerHTML='<div class="empty">无注册表（未发生分裂）</div>';return}
   c.innerHTML='<h3 class="sec">Agent 注册表 · '+reg.length+'（'+(VIEWSIZES&&VIEWSIZES.shared?'V4：所有 agent 共用同一份共享历史，注册表只管职责与文件归属':(VIEWSIZES&&VIEWSIZES.forked?'V4：已 fork 的 agent 各有自己的上下文（未激活的仍是零成本待命），注册表管职责与文件归属':'查看上下文 = 路由到它时模型所见，用于检查分裂/重组'))+'）</h3><div class="reg-grid">'+
     reg.map(a=>`<div class="agent"><div class="top">
-      <span class="st" style="background:${agentColor(a.id)};box-shadow:0 0 8px ${agentColor(a.id)}66" title="${esc(a.status)}"></span>
+      <span class="st" style="background:${agentColor(a.id)};box-shadow:0 0 8px color-mix(in srgb,${agentColor(a.id)} 40%,transparent)" title="${esc(a.status)}"></span>
       <span class="id">${esc(a.id)}</span><span class="nm">${esc(a.name)}</span>
       ${(a.inbox||[]).length?`<span class="badge b-pend" style="margin-left:auto">✉ ${a.inbox.length}</span>`:''}</div>
       <div class="desc">${esc(a.description)}</div>
@@ -4142,7 +4146,7 @@ function renderUsage(c){
   const bars=rows.map((r,i)=>{
     const p=r.prompt||0, h=Math.max(2,Math.log10(p+1)/Math.log10(max+1)*(H-24));
     const ratio=p?(r.cached||0)/p:0;
-    const col=ratio>0.9?'#3ddc97':ratio>0.5?'#ffb454':'#ff6b7a';
+    const col=ratio>0.9?'var(--pal-1)':ratio>0.5?'var(--pal-2)':'var(--pal-3)';
     return `<rect x="${(i*W/rows.length).toFixed(1)}" y="${(H-16-h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${col}" opacity=".85"><title>${esc(r.time||'')} · ${esc(r.purpose)} prompt=${fmtN(p)} 命中=${fmtP(ratio,1)} ttft=${r.ttft??'—'}s finish=${esc(r.finish||'')}</title></rect>`;
   }).join('');
   const astats=META.agent_stats||[];
@@ -4730,6 +4734,28 @@ document.addEventListener('keydown',e=>{
   }
   if(e.key==='Enter'&&$('#ws-modal').classList.contains('open'))createSession();
 });
+
+/* ---------- 主题切换（2026-09-21）：默认深色；◐ 切浅色/深色，localStorage 记忆 ---------- */
+const THEME_KEY='wovra.theme';
+function applyTheme(t){
+  const root=document.documentElement;
+  if(t==='light')root.setAttribute('data-theme','light');
+  else root.removeAttribute('data-theme');
+  const hl=document.getElementById('hljs-theme');
+  if(hl)hl.href=t==='light'?'/vendor/github.min.css':'/vendor/github-dark.min.css';
+}
+function toggleTheme(){
+  const t=document.documentElement.getAttribute('data-theme')==='light'?'dark':'light';
+  try{localStorage.setItem(THEME_KEY,t)}catch(e){}
+  applyTheme(t);
+}
+(function(){
+  let t=null;
+  try{const v=localStorage.getItem(THEME_KEY);if(v==='light'||v==='dark')t=v}catch(e){}
+  // 本地没存过 → 页面已静态声明（预览页/服务端渲染）就沿用，否则默认深色
+  if(!t)t=document.documentElement.getAttribute('data-theme')==='light'?'light':'dark';
+  applyTheme(t);
+})();
 
 /* ---------- 启动 ---------- */
 loadSessions();

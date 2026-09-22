@@ -101,6 +101,8 @@ BOOT = {
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--view", choices=sorted(BOOT), default="config")
+    ap.add_argument("--theme", choices=["dark", "light"], default="dark",
+                    help="生成的预览页用哪个主题（light 会在 <html> 上挂 data-theme）")
     args = ap.parse_args()
 
     if str(ROOT / "src") not in sys.path:
@@ -114,10 +116,13 @@ def main() -> int:
     if marker not in html:
         print("找不到主脚本入口，预览未生成", file=sys.stderr)
         return 1
-    out = ROOT / "output" / f"_preview_{args.view}.html"
+    out = ROOT / "output" / f"_preview_{args.view}_{args.theme}.html"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(html.replace(marker, stub + marker, 1), encoding="utf-8")
-    print(f"已生成 {out.relative_to(ROOT)}（view={args.view}，"
+    html = html.replace(marker, stub + marker, 1)
+    if args.theme == "light":
+        html = html.replace('<html lang="zh-CN">', '<html lang="zh-CN" data-theme="light">', 1)
+    out.write_text(html, encoding="utf-8")
+    print(f"已生成 {out.relative_to(ROOT)}（view={args.view} theme={args.theme}，"
           f"{len(data['settings']['items'])} 项参数 / "
           f"{len(PROVIDERS['providers'])} 个渠道商）")
     return 0
