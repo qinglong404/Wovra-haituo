@@ -23,6 +23,7 @@
 | [worklog-20260911.md](worklog-20260911.md) | 工程日志：每批改动的动机/证据/回滚方式，随工作**追加**不重写 |
 | [context-management-v4-intent.md](context-management-v4-intent.md) | **V4 上下文模型（已实现，现行）**：取消重组，共享叙事 + 文件归属；原本是"草稿待拍板"，现已全线落地 |
 | [organization-split-explained.md](organization-split-explained.md) | V4 整理与分域流程的通俗版（每轮一段话 + 分域画树） |
+| [context-runtime-round-walkthrough.md](context-runtime-round-walkthrough.md) | **一轮一轮的推演**（助手读码后的理解，含例子与自查表；供用户核对——口径以用户为准） |
 | [cache-layout-intent.md](cache-layout-intent.md) | 缓存前缀布局：两条硬线（前缀纪律、tools 恒定），仍适用 |
 | [frontend-visualization-plan.md](frontend-visualization-plan.md) | 前端可视化规划与接口契约：webui 已实现（含分裂结构树画布） |
 | [context-differentiation-runtime.md](context-differentiation-runtime.md) | 上下文分化运行时（Level 1 已实现）；**注意**：V4 取消按域重组后，本文的"视图物化"部分已被取代，读前先看 V4 文档 |
