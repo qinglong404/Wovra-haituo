@@ -109,6 +109,41 @@ def test_v4_split_reads_live_files_not_block_map(monkeypatch, tmp_path):
     assert any(str(e.get("name")) == "A" for e in (task.registry or []))   # 产物落注册表
 
 
+def test_open_round_does_not_leak_into_other_views(monkeypatch, tmp_path):
+    """**还在跑的那一轮不进别人的视图**（2026-09-22 用户："为什么 A 在跑，main 对应的
+    上下文也在涨？其只需要等 A 整理好之后增加一次就可以吧"）。
+
+    开放轮是"在飞"的工作：它只该出现在**它自己那一轮**的装配里（正在干的那个 agent 的
+    实时流），不该逐条算进每个 agent 的体量——否则界面上的数字一轮里一直在涨，而它永远
+    用不上（主 agent 只在轮开启时起手；等它真被调用时那一轮已闭合、有段落就按段落进）。
+    """
+    rounds = [_round_writing(1, "a/one.py"), _round_writing(2, "b/two.py")]
+    rounds[0]["end_state"] = "completed"
+    rounds[0]["note_state"] = "done"
+    rounds[0]["note"] = {"seq": 1, "sentence": "写了 a/one.py", "failures": [],
+                         "executor": "Main", "ledger_append": {}}
+    rounds[1]["end_state"] = "open"                 # 还在跑
+    rounds[1]["active_view"] = "甲"
+    # 给这一轮的事件塞个**唯一标记**：文件地图/信封里只有路径，拿路径断言会误判
+    for e in rounds[1]["events"]:
+        for tc in ((e.get("message") or {}).get("tool_calls") or []):
+            tc["function"]["arguments"] = json.dumps(
+                {"path": "b/two.py", "content": "MARKER_OPEN_ROUND"})
+    agent, task = _agent(monkeypatch, tmp_path, rounds)
+    task.registry.append({"id": "A", "name": "甲", "files": ["b/two.py"],
+                          "forked_at": 2})
+    agent.current_round = None
+
+    # 整条消息序列化（**含 tool_calls**）：标记写在工具调用参数里，只看 content 会漏
+    shared = json.dumps(agent._assemble_messages(deliver=False), ensure_ascii=False)
+    assert "写了 a/one.py" in shared, "已闭合轮的段落照旧进"
+    assert "MARKER_OPEN_ROUND" not in shared, "别人还在跑的轮不该进共享装配（数字会一直涨）"
+
+    mine = agent._fork_baseline("甲", rounds)
+    own = json.dumps(mine or [], ensure_ascii=False)
+    assert "MARKER_OPEN_ROUND" in own, "自己那一轮（即便是开放轮）必须照旧全量——那是它正在干的工作集"
+
+
 def test_split_is_refused_by_code_when_nobody_is_full(monkeypatch, tmp_path):
     """**分不分由代码判**：一条线都没到水位 → 记"不分"、标 skipped、**不调模型**。
 

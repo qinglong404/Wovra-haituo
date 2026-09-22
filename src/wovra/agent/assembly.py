@@ -214,6 +214,17 @@ class _AssemblyMixin:
         router_only = (not full_material and v4_enabled()
                        and str(view_name or "") == views_module.MAIN_AGENT_ID)
         for r in past:
+            # **还在跑的那一轮不进任何视图的历史**（2026-09-22 用户："为什么 A 在跑，main
+            # 对应的上下文也在涨？其只需要等 A 整理好之后增加一次就可以吧"）：开放轮是
+            # "在飞"的工作，只该出现在**它自己那一轮的装配**里（经 `_current_round_messages()`，
+            # 即正在干的那个 agent 的实时流）。`past` 里带着它，就等于把别人正在写的东西
+            # 逐条算进每个 agent 的体量——界面上的数字一轮里一直在涨（实测会话
+            # 20260918-165925-fe2e72：Main 实际 12,914 tok，显示却按 34,177 报，而且每步都变），
+            # 而它**永远用不上**：主 agent 只在轮开启时起手（新输入若赶上开放轮，是并进那一轮，
+            # 不会再走一次路由）；等它真被调用时，那一轮已经闭合、有段落就按段落进。
+            # 判据只认 `end_state == "open"`（老数据缺这个字段的轮照旧当历史，不误伤）。
+            if str(r.get("end_state") or "") == "open":
+                continue
             evs = r.get("events") or []
             if (str(r.get("note_state") or "") == "done"
                     and (r.get("folded") or router_only)):
@@ -683,6 +694,9 @@ class _AssemblyMixin:
             # 压成段落（2026-09-20 一并订正）。
             own = (seq >= forked_at
                    and str(r.get("active_view") or "") == str(view_name))
+            if not own and str(r.get("end_state") or "") == "open":
+                # 别人**还在跑**的那一轮：同上，不进它的基线（等它闭合了再按段落进）
+                continue
             if own and not r.get("folded"):
                 # fork 之后、自己干的、**还没整理**的轮：全量
                 for e in r.get("events") or []:
