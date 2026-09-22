@@ -7,7 +7,7 @@ import os
 import re
 import threading
 import time
-from typing import Optional
+from typing import Iterable, Optional
 from .. import blocks as blocks_module
 from .. import pathmatch as pathmatch_module
 from .. import economics as economics_module
@@ -62,11 +62,14 @@ def _drop_domain_by_identity(domains: list, node: dict) -> bool:
 
 
 def _split_live_prompt(live_lines: list[str], co_lines: list[str],
-                       domain_lines: list[str] | None = None) -> str:
+                       domain_lines: list[str] | None = None,
+                       focus: tuple[str, list[str]] | None = None) -> str:
     """V4 分裂调用的指令文本（**生产与排练脚本共用这一份**，口径不会走岔）。
 
     `live_lines` = 活性文件清单（路径 ＋ 首行说明，代码取）；
-    `co_lines` = 同轮共现事实（同一轮里一起被动过的文件——那是一条活）。
+    `co_lines` = 同轮共现事实（同一轮里一起被动过的文件——那是一条活）；
+    `focus` = `(满的那条线, 它的文件)`：代码判"这条线要往下分"时给，只加一段
+    落点说明（**拆不拆由代码定，模型只画树**）。
     """
     text = ("[分裂结构指令]\n以上是本会话的完整上下文。\n\n"
             "[活性文件]\n" + "\n".join(live_lines) + "\n")
@@ -76,6 +79,12 @@ def _split_live_prompt(live_lines: list[str], co_lines: list[str],
     if domain_lines:
         text += ("\n[现有域]（**名字即身份**：这些名字原样沿用，只能新增或再裂一层）\n"
                  + "\n".join(domain_lines) + "\n")
+    if focus and focus[0]:
+        name, files = focus[0], list(focus[1] or [])
+        text += (f"\n[这一批往下分的线]「{name}」已到自身水位，要把它拆成两条以上："
+                 + "、".join(files[:12]) + ("…" if len(files) > 12 else "")
+                 + f"\n只动「{name}」这一支（裂出来的用 `{name}-1`/`{name}-2`），"
+                 "其它域的名字与范围原样沿用。\n")
     return text + "\n" + _SPLIT_LIVE_INSTRUCTIONS
 
 
@@ -808,27 +817,128 @@ class _MaintenanceMixin:
             lines.append(f"{i}. {path}{note}")
         return lines
 
+    def _cooccurrence_clusters(self, files: Iterable[str]) -> list[set[str]]:
+        """按**同轮共现**把文件连成簇（零 LLM）：同一轮里一起被动过的连起来。
+
+        与 `_merge_never_apart_domains` 用的是同一份事实（`_round_edited_files`，
+        只读不算），方向相反：那边判"两摊活其实是一摊"，这里判"一摊活其实是几摊"。
+        """
+        pool = {str(f) for f in files if str(f)}
+        if not pool:
+            return []
+        parent = {f: f for f in pool}
+
+        def find(x: str) -> str:
+            root = x
+            while parent[root] != root:
+                root = parent[root]
+            while parent[x] != root:          # 路径压缩
+                parent[x], x = root, parent[x]
+            return root
+
+        for r in self.rounds:
+            touched = [p for p in self._round_edited_files(r) if p in pool]
+            for other in touched[1:]:
+                ra, rb = find(touched[0]), find(other)
+                if ra != rb:
+                    parent[rb] = ra
+        groups: dict[str, set[str]] = {}
+        for f in pool:
+            groups.setdefault(find(f), set()).add(f)
+        return [groups[k] for k in sorted(groups)]
+
+    def _split_go(self) -> tuple[bool, str, list[str], str]:
+        """**这一批到底拆不拆**——代码说了算（2026-09-20 用户口径）。
+
+        用户原话："假如第一次分裂出来 A B C，而第二次是 A 满了，其就需要判断是否需要将 A
+        的工作量继续往下分。而且现在分裂是由代码决定的，LLM 画的是结构树。不是其说拆不拆的。"
+
+        两条判据都在代码里算，模型只负责画树：
+
+        1. **有谁满了**：某条工作线自己的装配体量 ≥ 水位（`_view_assembly_watermarks`
+           同一把尺子，与折档/回落同源）。一条都没满 → 不拆——还没到要往下分的体量；
+        2. **分得开**：那条线名下的活性文件按**同轮共现**能连成 ≥2 簇——从没在同一轮
+           一起动过的文件是两摊活；同进同出的一簇只是"一摊活被拆细"，不拆。
+
+        还没有域树时（第一次分裂）把**整份材料**当一条线看，判据不变。
+        返回 `(拆不拆, 聚焦的线（没满/没有树时为空）, 那条线的文件, 留痕原因)`。
+        """
+        live = set(self._live_files())
+        domains = registry_module.latest_domains(self.rounds)
+        watermark = int(self._org_watermark or 0)
+        marks: dict = {}
+        if domains:
+            try:
+                marks = self._view_assembly_watermarks(domains, watermark)
+            except Exception:  # noqa: BLE001——体量算不出来就不拆（宁可少拆）
+                marks = {}
+        over = {
+            str(name): mark for name, mark in marks.items()
+            if str(name) != views_module.MAIN_AGENT_ID and bool(mark.get("over"))
+        }
+        if domains and not over:
+            top = max((int(m.get("tokens") or 0) for m in marks.values()), default=0)
+            return (False, "", [], f"没有到水位的域（最大 {top:,} tok / 水位 {watermark:,}）"
+                                   "——还没到要往下分的体量")
+        if over:
+            name = max(over, key=lambda n: int(over[n].get("tokens") or 0))
+            entry = next((e for e in (self.task.registry or [])
+                          if isinstance(e, dict) and str(e.get("name")) == name), None)
+            files = [str(f) for f in ((entry or {}).get("files") or [])]
+        else:
+            # 还没有域树 = 第一次分裂：把**整份材料**当一条线看，判据不变
+            # （"满了"由维护触发门（本轮装配 ≥ 水位）与这里的体量核对共同保证）
+            if int(self.last_context_estimate or 0) < watermark:
+                return (False, "", [],
+                        f"整份材料还没到水位（{int(self.last_context_estimate or 0):,} tok"
+                        f" / 水位 {watermark:,}）——还没到要分的体量")
+            name, files = "", sorted(live)
+        files = [f for f in files if f in live] or ([] if domains else sorted(live))
+        clusters = self._cooccurrence_clusters(files)
+        who = f"「{name}」" if name else "整份材料"
+        if len(clusters) < 2:
+            return (False, name, files,
+                    f"{who}名下的活性文件总是同轮一起动（{len(files)} 个文件连成一簇）"
+                    "——一摊活，分不开")
+        sizes = "、".join(str(len(c)) for c in clusters[:6])
+        return (True, name, files,
+                f"{who}要往下分（{len(files)} 个文件按同轮共现分成 {len(clusters)} 簇：{sizes}）")
+
     def _maybe_split_v4(self) -> None:
         """V4 分裂：只产出结构树（活性文件），批次 = 尚未做过分裂分析的已闭合轮。
 
         同一批材料只试一次（失败也留痕，等文件集变化再试）——不重发、不跨轮。
         产物落 `pending_org["domains"]`，落地复用既有 landing（注册表 ＋ 归属）。
+
+        **拆不拆由代码判**（`_split_go`，2026-09-20 用户口径）：没到水位的线、或文件
+        同进同出分不开的线，直接记"不拆"并把这一批标成 `skipped`（不付 LLM 的钱）；
+        判"要拆"时把**满的那条线**告诉模型，让它只画那一条往下的树。
         """
         if self.task is None:
             return
         batch = [r for r in self.rounds
                  if str(r.get("end_state")) == "completed"
-                 and str(r.get("split_state") or "") not in ("ready",)
+                 and str(r.get("split_state") or "") not in ("ready", "skipped")
                  and int(r["seq"]) not in self._org_inflight]
         if not batch:
             return
         fingerprint = "\n".join(sorted(self._live_files()))
         if not fingerprint or fingerprint == getattr(self, "_v4_split_fingerprint", ""):
             return
+        go, focus, focus_files, why = self._split_go()
+        if not go:
+            for r in batch:
+                r["split_state"] = "skipped"
+                r.pop("split_note", None)
+            self.task.record("maintenance", f"分裂：不拆（{why}）")
+            self._persist_rounds()
+            return
         snapshot = self._maint_snapshot()
         if snapshot is None:
             return
         self._v4_split_fingerprint = fingerprint
+        if focus:
+            self.task.record("maintenance", f"分裂：聚焦 {focus}（{why}）")
         for r in batch:
             r["split_state"] = "running"
             self._org_inflight.add(int(r["seq"]))
@@ -836,7 +946,8 @@ class _MaintenanceMixin:
         ok = False
         reason = ""
         try:
-            ok = self._split_rounds(batch, None, snapshot)
+            ok = self._split_rounds(batch, None, snapshot,
+                                    focus=(focus, focus_files))
         except Exception as error:  # noqa: BLE001——分裂失败不拖垮对话
             reason = f"{type(error).__name__}: {str(error)[:150]}"
             if self.task is not None:
@@ -1854,6 +1965,7 @@ class _MaintenanceMixin:
     def _split_rounds(
         self, rounds: list[dict], exchange: Optional[tuple],
         base_messages: Optional[list[dict]] = None,
+        focus: Optional[tuple[str, list[str]]] = None,
     ) -> bool:
         """分裂分析（串行维护管线的第二阶段，2026-09-10 用户定稿）。
 
@@ -1862,9 +1974,13 @@ class _MaintenanceMixin:
         整理产物（12K+），只付自己的指令 ~1.5K（缓存友好的关键）。
         判据三步（见 _SPLIT_INSTRUCTIONS）：保底块归属（独立思想归主
         agent）→ 按功能语义聚合文件域层级（不按路径）→ 找最浅可分层
-        判分裂。硬数据（活性文件清单 + 上限）由 Runtime 注入，LLM 只做
-        语义判断。开思考（用户拍板：不开思考不调工具且质量低）。
+        判分裂。硬数据（活性文件清单 + 上限）由 Runtime 注入，模型只画树
+        （**拆不拆由 `_split_go` 的代码判据决定**，见该函数）。开思考
+        （用户拍板：不开思考不调工具且质量低）。
         Level 0 只分析不分裂：产物暂存待查。
+
+        `focus` = `(满的那条线, 它的文件)`（`_split_go` 判"要拆"时给）：指令里
+        只加一段"这一批把它往下分"，模型的活仍是"画树"。
         """
         if exchange is not None:
             org_messages, org_content, org_ordered = exchange
@@ -1911,7 +2027,7 @@ class _MaintenanceMixin:
             round_blocks, merged_groups = {}, None   # V4 没有块结构
             instruction = _split_live_prompt(
                 self._live_file_lines(), self._live_cooccurrence_lines(rounds),
-                self._existing_domain_lines(),
+                self._existing_domain_lines(), focus=focus,
             )
         else:
             # 硬数据（Runtime 生成，零 LLM）：活性文件清单 + 数量上限

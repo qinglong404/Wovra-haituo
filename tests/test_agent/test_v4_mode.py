@@ -79,8 +79,12 @@ def test_v4_does_not_run_organization_but_does_split(monkeypatch, tmp_path):
 
 def test_v4_split_reads_live_files_not_block_map(monkeypatch, tmp_path):
     """分裂的输入只有活性文件（路径 + 首行）；没有块地图、没有块归属。"""
-    agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("gaia_bench/run.py"),
-                         org_watermark=0, org_grace_rounds=0)
+    agent, task = _agent(
+        monkeypatch, tmp_path,
+        # 两个文件在**不同轮**动过 → 同轮共现分两簇（代码的『拆不拆』判据要求 ≥2 簇）
+        _rounds_with_file("gaia_bench/run.py")
+        + _rounds_with_file("gaia_bench/report.md", seq=2),
+        org_watermark=0, org_grace_rounds=0)
     seen: dict = {}
 
     def fake_stream(messages, tools=None, purpose="working"):
@@ -99,9 +103,100 @@ def test_v4_split_reads_live_files_not_block_map(monkeypatch, tmp_path):
 
     assert "[活性文件]" in seen["text"]
     assert "gaia_bench/run.py" in seen["text"]          # 活性文件进了输入
+    assert "gaia_bench/report.md" in seen["text"]
     assert "[分块地图]" not in seen["text"]              # 块地图不再进分裂输入
     assert task.rounds[0]["split_state"] == "ready"      # 批次标记
     assert any(str(e.get("name")) == "A" for e in (task.registry or []))   # 产物落注册表
+
+
+def test_split_is_refused_by_code_when_nobody_is_full(monkeypatch, tmp_path):
+    """**拆不拆由代码判**：一条线都没到水位 → 记"不拆"、标 skipped、**不调模型**。
+
+    用户口径（2026-09-20）："假如第一次分裂出来 A B C，而第二次是 A 满了，其就需要判断
+    是否需要将 A 的工作量继续往下分。而且现在分裂是由代码决定的，LLM 画的是结构树。
+    不是其说拆不拆的。"
+    """
+    rounds = [_round_writing(1, "a/one.py"), _round_writing(2, "b/two.py")]
+    rounds[0]["domains"] = [{"name": "甲", "files": ["a/one.py"]},
+                            {"name": "乙", "files": ["b/two.py"]}]
+    agent, task = _agent(monkeypatch, tmp_path, rounds)        # 默认水位 100,000（远高于材料）
+    task.registry.append({"id": "A", "name": "甲", "files": ["a/one.py"]})
+    task.registry.append({"id": "B", "name": "乙", "files": ["b/two.py"]})
+    monkeypatch.setattr(agent, "_stream_call",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            AssertionError("判'不拆'时不该调模型")))
+    monkeypatch.setattr(agent, "_persist_rounds", lambda: None)
+
+    agent._maybe_split_v4()
+
+    assert [str(r.get("split_state")) for r in task.rounds] == ["skipped", "skipped"]
+    notes = "\n".join(str(h.get("detail")) for h in task.history)
+    assert "不拆" in notes and "没有到水位的域" in notes
+
+
+def test_first_split_also_waits_for_the_watermark(monkeypatch, tmp_path):
+    """第一次分裂同样**没到水位就不拆**（代码判据，与后续分裂同一条线）。"""
+    rounds = [_round_writing(1, "a/one.py"), _round_writing(2, "b/two.py")]
+    agent, task = _agent(monkeypatch, tmp_path, rounds)      # 默认水位 100,000
+    monkeypatch.setattr(agent, "_stream_call",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            AssertionError("没到水位不该调模型")))
+    monkeypatch.setattr(agent, "_persist_rounds", lambda: None)
+
+    agent._maybe_split_v4()
+
+    assert [str(r.get("split_state")) for r in task.rounds] == ["skipped", "skipped"]
+    assert "还没到水位" in "\n".join(str(h.get("detail")) for h in task.history)
+
+
+def test_split_is_refused_when_the_line_cannot_be_divided(monkeypatch, tmp_path):
+    """文件**总是同轮一起动** = 一摊活 → 不拆（分不开，拆了也是瞎猜）。"""
+    rounds = [_round_writing(1, "a/one.py", "a/two.py")]        # 同轮 → 连成一簇
+    agent, task = _agent(monkeypatch, tmp_path, rounds, org_watermark=0,
+                         org_grace_rounds=0)
+    monkeypatch.setattr(agent, "_stream_call",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            AssertionError("判'不拆'时不该调模型")))
+    monkeypatch.setattr(agent, "_persist_rounds", lambda: None)
+
+    agent._maybe_split_v4()
+
+    assert task.rounds[0]["split_state"] == "skipped"
+    assert "分不开" in "\n".join(str(h.get("detail")) for h in task.history)
+
+
+def test_split_focuses_the_line_that_is_full(monkeypatch, tmp_path):
+    """判"要拆"时，指令里点明**哪条线**要往下分（模型只画那一条的树）。"""
+    rounds = [_round_writing(1, "a/one.py"), _round_writing(2, "a/two.py"),
+              _round_writing(3, "b/three.py"), _round_writing(4, "b/four.py")]
+    rounds[0]["domains"] = [{"name": "甲", "files": ["a/one.py", "a/two.py"]},
+                            {"name": "乙", "files": ["b/three.py", "b/four.py"]}]
+    agent, task = _agent(monkeypatch, tmp_path, rounds, org_watermark=1,
+                         org_grace_rounds=0)
+    task.registry.append({"id": "A", "name": "甲",
+                          "files": ["a/one.py", "a/two.py"]})
+    task.registry.append({"id": "B", "name": "乙",
+                          "files": ["b/three.py", "b/four.py"]})
+    seen: dict = {}
+
+    def fake_stream(messages, tools=None, purpose="working"):
+        seen["text"] = "\n".join(str(m.get("content")) for m in messages)
+        return "", [{"id": "c1", "name": "submit_domains",
+                     "arguments": json.dumps({
+                         "domains": [{"name": "甲", "parent": "", "path": "a/one.py"},
+                                     {"name": "甲-1", "parent": "甲", "path": "a/two.py"},
+                                     {"name": "乙", "parent": "",
+                          "paths": ["b/three.py", "b/four.py"]}],
+                         "responsibilities": {"甲-1": "另一摊"},
+                     }, ensure_ascii=False)}], None
+
+    monkeypatch.setattr(agent, "_stream_call", fake_stream)
+    monkeypatch.setattr(agent, "_persist_rounds", lambda: None)
+    agent._maybe_split_v4()
+
+    assert "[这一批往下分的线]" in seen["text"], "没告诉模型这一批要往下分哪条线"
+    assert ("甲" in seen["text"]) or ("乙" in seen["text"])
+    assert any("分裂：聚焦" in str(h.get("detail")) for h in task.history)
 
 
 def test_same_name_nodes_merge_into_one_agent(monkeypatch, tmp_path):
@@ -148,7 +243,10 @@ def test_same_name_merge_reaches_registry_as_one_agent(monkeypatch, tmp_path):
 
 def test_split_failure_leaves_reason_on_round(monkeypatch, tmp_path):
     """分裂失败必留痕：原因同时写**轮字段**（抗并发写丢 history）与 history。"""
-    agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("a.py"))
+    agent, task = _agent(monkeypatch, tmp_path,
+                         _rounds_with_file("a.py")
+                         + _rounds_with_file("b.py", seq=2),
+                         org_watermark=0, org_grace_rounds=0)
     monkeypatch.setattr(agent, "_split_rounds", lambda *a, **k: False)
     agent._maybe_split_v4()
 
@@ -160,13 +258,19 @@ def test_split_failure_leaves_reason_on_round(monkeypatch, tmp_path):
 
 def test_split_failure_uses_pending_reason_and_exception(monkeypatch, tmp_path):
     """原因优先取暂存里的（产物不可用），异常路则带上异常原文。"""
-    agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("a.py"))
+    agent, task = _agent(monkeypatch, tmp_path,
+                         _rounds_with_file("a.py")
+                         + _rounds_with_file("b.py", seq=2),
+                         org_watermark=0, org_grace_rounds=0)
     task.rounds[0]["pending_org"] = {"split_assessment": {"reason": "产物被截断"}}
     monkeypatch.setattr(agent, "_split_rounds", lambda *a, **k: False)
     agent._maybe_split_v4()
     assert task.rounds[0]["split_note"] == "产物被截断"
 
-    agent2, task2 = _agent(monkeypatch, tmp_path, _rounds_with_file("a.py", seq=1))
+    agent2, task2 = _agent(monkeypatch, tmp_path,
+                           _rounds_with_file("a.py", seq=1)
+                           + _rounds_with_file("b.py", seq=2),
+                           org_watermark=0, org_grace_rounds=0)
 
     def boom(*_args, **_kwargs):
         raise RuntimeError("端点 400：产物结构非法")
@@ -263,8 +367,9 @@ def test_mechanical_steps_failure_does_not_kill_the_batch(monkeypatch, tmp_path)
     自己的整理步骤葬掉"（实测 §193：四轮全 failed、一个 agent 都没长出来）。
     护栏：跳过 + 留痕，产物继续落地。
     """
-    rounds = [_round_writing(7, "a/one.py", "b/two.py")]
-    agent, task = _agent(monkeypatch, tmp_path, rounds)
+    rounds = [_round_writing(7, "a/one.py"), _round_writing(8, "b/two.py")]
+    agent, task = _agent(monkeypatch, tmp_path, rounds,
+                         org_watermark=0, org_grace_rounds=0)
     product = {"domains": [{"name": "甲", "path": "a/"},
                            {"name": "乙", "path": "b/"}],
                "split_assessment": {}, "unassigned": {}}
@@ -283,7 +388,7 @@ def test_mechanical_steps_failure_does_not_kill_the_batch(monkeypatch, tmp_path)
 
     agent._maybe_split_v4()
 
-    assert [str(r.get("split_state")) for r in task.rounds] == ["ready"], \
+    assert all(str(r.get("split_state")) == "ready" for r in task.rounds), \
         "机械步骤出错不该让整批分裂失败"
     notes = "\n".join(str(h.get("detail")) for h in task.history
                       if h.get("kind") == "maintenance")
