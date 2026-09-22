@@ -34,7 +34,7 @@ def _domains() -> list[dict]:
 
 
 def _task_with_domains(rounds: list[dict]) -> Task:
-    """带分裂产物的任务：R1 挂 domains（latest_domains 取最后一次生效的）。"""
+    """带分域产物的任务：R1 挂 domains（latest_domains 取最后一次生效的）。"""
     task = Task.create(goal="g")
     rounds = [dict(r) for r in rounds]
     rounds[0]["domains"] = _domains()
@@ -90,7 +90,7 @@ def test_per_agent_account_is_derived_not_stored(monkeypatch):
 
     条目上还能站的只有 `ctx_cur`/`ctx_peak`/`window`（"最近一次装配多大 /
     历史峰值 / 窗口"是运行时事实，不是材料的函数）；轮次/步数/转出全由
-    `views.agent_ledger` 现场算——它们带**归属**，而归属会被分裂改写。
+    `views.agent_ledger` 现场算——它们带**归属**，而归属会被分域改写。
     """
     monkeypatch.setenv(routing_module.ACTIVE_VIEW_ENV, "1")
     task = _task_with_domains([_mk_file_round(1, "写工具", ["src/wovra/tools/safety.py"])])
@@ -129,8 +129,8 @@ def test_settle_views_moves_round_landing(monkeypatch):
     归到域之后，那几轮就记在域名下。旧写入式账的毛病不是"归属会变"，而是
     **变了标记却不搬已经写下的账**——派生之后不存在这个裂缝。
 
-    阶段：R1 是产出域树的那一批的首轮（**分裂前**，不归任何 agent），
-    R2 是分裂之后产生的轮（落点可被补判）。
+    阶段：R1 是产出域树的那一批的首轮（**分域前**，不归任何 agent），
+    R2 是分域之后产生的轮（落点可被补判）。
     """
     monkeypatch.setenv(routing_module.ACTIVE_VIEW_ENV, "1")
     task = _task_with_domains([
@@ -142,13 +142,13 @@ def test_settle_views_moves_round_landing(monkeypatch):
     before = views_module.agent_ledger(task.rounds, None, task.registry)
     assert before["工具层"]["seqs"] == []            # 补判前还没有落点
     stages = views_module.stage_spans(task.rounds)
-    assert stages[0]["seqs"] == [1]                  # R1 是分裂前那一段
+    assert stages[0]["seqs"] == [1]                  # R1 是分域前那一段
 
     agent._settle_views()                            # 材料归位（补判）
 
     after = views_module.agent_ledger(task.rounds, None, task.registry)
     assert after["工具层"]["seqs"] == [2]             # 落点搬到域名下
-    assert after["Main"]["seqs"] == []                # 分裂前的 R1 不归它
+    assert after["Main"]["seqs"] == []                # 分域前的 R1 不归它
     # 但**步**不搬也不按阶段分：那两轮的文件是谁写的就是谁写的（各两步归主 agent）
     assert after["Main"]["steps"] == 4
 
@@ -162,10 +162,10 @@ def test_v4_assembly_carries_identity_card_and_duty_table(monkeypatch):
     """**V4 下身份卡与全局职责表必须进装配**（2026-09-18 修，实测断线）。
 
     这三样原先只由 `_assemble_view_messages`（按域视图那条路）注入，而 V4 取消了
-    重组、装配不走那条路——于是分裂落地后主 agent 手里没有"你只做路由、不干活"
+    重组、装配不走那条路——于是分域落地后主 agent 手里没有"你只做路由、不干活"
     的身份卡，也没有可查的职责表，**它只能自己干**。
 
-    实测（会话 20260918-165925-fe2e72）：分裂在 R4 与 R5 之间落地，A/B 都已建，
+    实测（会话 20260918-165925-fe2e72）：分域在 R4 与 R5 之间落地，A/B 都已建，
     用户 R5 只回了「A」一个字母，主 agent 自己跑了 9 步去改 **B 名下的**
     `docs/worklog-20260911.md` 并提交，`route_to` 一次没调。
     """

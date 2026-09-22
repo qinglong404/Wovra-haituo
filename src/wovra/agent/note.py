@@ -271,9 +271,9 @@ def seq_span(seqs: list[int]) -> str:
 
 
 def batch_anchor_lines(batch: list[dict]) -> list[str]:
-    """**分裂前**的攒批锚：一批轮逐轮列出（轮号 ＋ 执行者 ＋ 机械事实）。
+    """**分域前**的攒批锚：一批轮逐轮列出（轮号 ＋ 执行者 ＋ 机械事实）。
 
-    分裂后不再攒批——一轮一整理、一轮多 agent 就每段一条，锚由 `anchor_lines(r, seg)`
+    分域后不再攒批——一轮一整理、一轮多 agent 就每段一条，锚由 `anchor_lines(r, seg)`
     单条给出（见 `maintenance._settle_note_call`）。
     """
     lines = [f"这批 {len(batch)} 轮：{seq_span([int(r.get('seq') or 0) for r in batch])}"]

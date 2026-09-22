@@ -1,11 +1,11 @@
-"""重跑某个会话的**分裂**并替换结果（真跑一次 LLM ＋ 走生产落地）。
+"""重跑某个会话的**分域**并替换结果（真跑一次 LLM ＋ 走生产落地）。
 
 ## 它解决什么
 
-分裂产物不对（过分分裂、同名重复、域树过期）时，光改代码不会让**已经落地的**
+分域产物不对（过分分域、同名重复、域树过期）时，光改代码不会让**已经落地的**
 那份结果变好——注册表里的子 agent 与轮上的域树都还挂着旧产物。本工具把旧产物
 清掉（轮上的 `split_state`/`domains` 与注册表里的子 agent），然后让**生产代码**
-重新跑一次分裂分析并落地，于是"改完机制立刻看到新结果"。
+重新跑一次分域分析并落地，于是"改完机制立刻看到新结果"。
 
 走的是生产那条路（`agent._maybe_split_v4` → `_split_rounds` → 落地），所以输入的
 指令、机械归并（同名合并 / 留痕域降级 / 从未分开的域合并）与线上逐字一致。
@@ -78,8 +78,8 @@ def _set_tree(task, args, *, apply: bool) -> int:
         rounds_n, dropped = _reset_split_state(task, keep_agents=False)
         print(f"清掉旧产物：{rounds_n} 轮标记、注册表子 agent {dropped or '（无）'}")
     # **只动目标那一轮**（2026-09-22 修）：早先这里连带把**其它轮**的域树也清了
-    # （`_reset_split_state` 会 pop 每一轮的 `domains`）——于是"恢复第一次分裂"时
-    # 第二次分裂的树被顺手抹掉，面板上只剩一次分裂（用户："不是两次分裂吗？"）。
+    # （`_reset_split_state` 会 pop 每一轮的 `domains`）——于是"恢复第一次分域"时
+    # 第二次分域的树被顺手抹掉，面板上只剩一次分域（用户："不是两次分域吗？"）。
     # 现在：目标轮的树按给定内容替换，其它轮的树原样保留。
     kept_trees = [int(r.get("seq") or 0) for r in rounds
                   if r is not target and r.get("domains")]
@@ -97,7 +97,7 @@ def _set_tree(task, args, *, apply: bool) -> int:
     added, updated = registry_module.backfill(task.registry, task.rounds)
     print(f"注册表回填：新增 {added or '（无）'}　更新 {updated or '（无）'}")
     agent._settle_views()
-    # 运行时状态按**材料事实**落（该域名下有命中轮 → active）——与分裂落地同一条路
+    # 运行时状态按**材料事实**落（该域名下有命中轮 → active）——与分域落地同一条路
     agent._record_split_lifecycle(domains)
     # fork 盖章（`{"fork": {"域名": 轮号}}`）：清掉子 agent 后重发 id 会丢这个事实，
     # "它在这一轮首次激活"要能复原（状态栏按它区分"各自一份"与"共用共享历史"）
@@ -134,7 +134,7 @@ def _print_tree(task) -> None:
 
 
 def _reset_split_state(task, keep_agents: bool = False) -> tuple[int, list[str]]:
-    """清掉旧分裂产物：轮上的 split_state/domains ＋ 注册表里的子 agent。
+    """清掉旧分域产物：轮上的 split_state/domains ＋ 注册表里的子 agent。
 
     返回 (清掉的轮数, 清掉的 agent id)。
     """
@@ -220,7 +220,7 @@ def _drop_round(task, seq: int, *, apply: bool) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="重跑会话的分裂并替换结果")
+    ap = argparse.ArgumentParser(description="重跑会话的分域并替换结果")
     ap.add_argument("session_id")
     ap.add_argument("--apply", action="store_true",
                     help="落在会话上（默认只在副本上跑，原会话一个字节不碰）")
@@ -270,8 +270,8 @@ def main() -> int:
                          async_organization=False)
     agent.rounds = task.rounds
     if not agent._live_files():
-        raise SystemExit("没有活性文件——分裂无从谈起")
-    print(f"活性文件 {len(agent._live_files())} 个，跑分裂…", flush=True)
+        raise SystemExit("没有活性文件——分域无从谈起")
+    print(f"活性文件 {len(agent._live_files())} 个，跑分域…", flush=True)
 
     before = len(task.history or [])
     agent._maybe_split_v4()

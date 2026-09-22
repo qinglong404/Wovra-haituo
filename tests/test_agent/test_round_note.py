@@ -69,7 +69,7 @@ def _run(agent, count: int) -> None:
 
 
 def _trigger(agent, size: int = _WATERMARK_OFF) -> None:
-    """到水位（闸门放行）→ 攒批结算 ＋ 分裂分析。"""
+    """到水位（闸门放行）→ 攒批结算 ＋ 分域分析。"""
     agent.last_context_estimate = size
     agent._maybe_organize_batch()
 
@@ -139,7 +139,7 @@ def test_batch_is_tail_append_with_per_round_anchor(monkeypatch, tmp_path):
     call = _batches(agent)[-1]
     assert len(call["tools"]) == len(agent._stage_schemas())     # 与工作调用同序列化
     assert any(t["function"]["name"] == "submit_round_notes" for t in call["tools"])
-    # 分裂前不广告身份类工具（没有别的 agent 可用；2026-09-17 用户口径）
+    # 分域前不广告身份类工具（没有别的 agent 可用；2026-09-17 用户口径）
     names = {t["function"]["name"] for t in call["tools"]}
     assert not names & {"route_to", "consult", "join_with", "notify",
                         "list_agents", "update_responsibility"}
@@ -444,11 +444,11 @@ def test_fold_goes_all_the_way_below_watermark_then_waits(monkeypatch, tmp_path)
     assert [int(r["seq"]) for r in task.rounds if r.get("folded")] == folded
 
 
-# ---- 分裂成多 agent 之后：一轮一整理，一轮多 agent 就每段一整理 ----
+# ---- 分域成多 agent 之后：一轮一整理，一轮多 agent 就每段一整理 ----
 
 
 def _sub_agents(agent, *ids):
-    """把注册表改成长出子 agent 的样子（分裂落过地的机械信号）。"""
+    """把注册表改成长出子 agent 的样子（分域落过地的机械信号）。"""
     agent.task.registry = [{"id": "Main", "name": "主agent"}] + [
         {"id": i, "name": i, "status": "active"} for i in ids
     ]
@@ -478,7 +478,7 @@ def _two_executor_round(agent) -> dict:
 
 
 def test_per_round_close_after_split_settles_every_segment(monkeypatch, tmp_path):
-    """分裂后：轮闭合即结算；一轮多 agent → **每段一次**调用，各盖各的执行者。"""
+    """分域后：轮闭合即结算；一轮多 agent → **每段一次**调用，各盖各的执行者。"""
     agent, task = _agent(
         monkeypatch, tmp_path,
         [_batch_chunk([_note(1, "主 agent 把活转给了 A")]),
@@ -508,7 +508,7 @@ def test_per_round_close_after_split_settles_every_segment(monkeypatch, tmp_path
 
 
 def test_split_phase_does_not_wait_for_watermark(monkeypatch, tmp_path):
-    """分裂后不再攒批：水位远在天边也照写在轮闭合处（攒批只管分裂前那一段）。"""
+    """分域后不再攒批：水位远在天边也照写在轮闭合处（攒批只管分域前那一段）。"""
     agent, task = _agent(
         monkeypatch, tmp_path,
         [_plain(), _batch_chunk([_note(1)])],
@@ -545,7 +545,7 @@ def test_partial_segment_failure_keeps_round_unfolded(monkeypatch, tmp_path):
 
 
 def test_backlog_sweep_after_split_batches_whole_rounds(monkeypatch, tmp_path):
-    """分裂后补漏：**整轮一条都没写成的**合成一批补（补账不是运行节奏，攒着写）。"""
+    """分域后补漏：**整轮一条都没写成的**合成一批补（补账不是运行节奏，攒着写）。"""
     agent, task = _agent(
         monkeypatch, tmp_path,
         [_plain(), _batch_chunk([_note(1)]),        # 每轮：工作 + 轮闭合处的一次结算
@@ -555,7 +555,7 @@ def test_backlog_sweep_after_split_batches_whole_rounds(monkeypatch, tmp_path):
         org_watermark=_WATERMARK_OFF, org_grace_rounds=0,
     )
     _sub_agents(agent, "A")
-    _run(agent, 3)                                  # 分裂后的运行：每轮各一次（3 次）
+    _run(agent, 3)                                  # 分域后的运行：每轮各一次（3 次）
     assert len(_batches(agent)) == 3
     for r in task.rounds:                           # 把三段产物抹掉，模拟"上一批没写成"
         r.pop("note_segments", None)
@@ -650,7 +650,7 @@ def test_async_dispatch_does_not_block_the_close(monkeypatch, tmp_path):
     assert _batches(agent) == []                            # 还没发结算调用（不阻塞）
     assert [r.get("note_state") for r in task.rounds] == [None, None]
     # **「启动：」必须写**（2026-09-18 补）：serve.maint_state 靠它算"在跑/跑了多久"，
-    # V4 以前不写 → 前端维护进度条在 V4 下从不亮起（用户："分裂炸了，前端也没有提示"）
+    # V4 以前不写 → 前端维护进度条在 V4 下从不亮起（用户："分域炸了，前端也没有提示"）
     starts = [str(h.get("detail")) for h in task.history
               if h.get("kind") == "maintenance" and "启动：批次" in str(h.get("detail"))]
     assert starts and "R1-R2" in starts[-1]

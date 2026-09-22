@@ -23,7 +23,7 @@ def _isolate_tasks_root(tmp_path, monkeypatch):
 def _legacy_paths_by_default(monkeypatch):
     """测试默认跑**旧链路**（`WOVRA_V4=0`）。
 
-    V4（取消重组 ＋ 整理停用 ＋ 分裂按活性文件）会同时改装配、整理与分裂三条路，
+    V4（取消重组 ＋ 整理停用 ＋ 分域按活性文件）会同时改装配、整理与分域三条路，
     与本套里大量"按旧链路脚本化"的断言互相干扰。V4 行为由
     `tests/test_agent/test_v4_mode.py` 显式打开并覆盖。
     """

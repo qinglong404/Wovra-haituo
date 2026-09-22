@@ -226,8 +226,8 @@ class _CoreMixin:
         # 判据二"解释现状的最小历史"的核心，且大项目首查容易瞬间装满，
         # 不豁免会刚开场就压缩（窗口保底紧急折叠不受豁免，是另一条线）。
         # 冷却 = 两次维护之间的最小轮距，适配大小不同的起点、防高频。
-        # 分裂后水位按 agent 各自计量、有效容量随分裂增长，阈值无需上调
-        # ——保护旋钮主要服务分裂前的单体阶段。
+        # 分域后水位按 agent 各自计量、有效容量随分域增长，阈值无需上调
+        # ——保护旋钮主要服务分域前的单体阶段。
         if org_grace_rounds is not None:
             self._org_grace = org_grace_rounds
         if org_cooldown_rounds is not None:
@@ -408,7 +408,7 @@ class _CoreMixin:
             "mode": self.context_mode,
             # **按调用方分账**（2026-09-12 用户口径：「钱，谁花的，消费时就记录啊」）：
             # 一次调用落一次账，键是那一刻的执行方（视图名/`Main`）。轮的总消费
-            # = 各调用方之和（A 300K + B 400K = 700K）。整理/压缩/分裂的开销
+            # = 各调用方之和（A 300K + B 400K = 700K）。整理/压缩/分域的开销
             # 不在这里——它们走 `_maint_usage`（运行时账），不摊给任何 agent。
             "by_agent": {},
             "purpose": {
@@ -435,7 +435,7 @@ class _CoreMixin:
                        "list_agents", "update_responsibility")
 
     def _has_sub_agents(self) -> bool:
-        """分裂落过地没有：注册表里出现过非 Main 的条目（与 `_note_per_round` 同一信号）。"""
+        """分域落过地没有：注册表里出现过非 Main 的条目（与 `_note_per_round` 同一信号）。"""
         if self.task is None:
             return False
         return any(
@@ -455,10 +455,10 @@ class _CoreMixin:
         return self._compute_stage_schemas()
 
     def _compute_stage_schemas(self) -> list[dict]:
-        """按阶段给 tools 数组：**分裂前不广告身份类工具**（2026-09-17 用户口径）。
+        """按阶段给 tools 数组：**分域前不广告身份类工具**（2026-09-17 用户口径）。
 
-        同一阶段内数组恒定（AGENTS §2 硬线）；分裂落地那一刻整段换一次——那本来就是
-        允许断前缀的断点，不额外付费。分裂前那 6 个工具一个都用不上（没有别的 agent
+        同一阶段内数组恒定（AGENTS §2 硬线）；分域落地那一刻整段换一次——那本来就是
+        允许断前缀的断点，不额外付费。分域前那 6 个工具一个都用不上（没有别的 agent
         可转、可问），广告它们只会让模型去想"我是谁、该转给谁"。
 
         注意：**只影响"广告"**（请求里的 tools 序列化），工具方法仍然注册着，直接调用
@@ -505,7 +505,7 @@ class _CoreMixin:
             # 本轮归谁（Level 1 第三步路由，2026-09-12）：路由只在**轮开启**
             # 这一个切换点做一次，结果随轮持久化（冻结——同一视图连续两轮
             # 除尾部追加外字节不变）；开关关闭或缺省时恒为主 agent，装配
-            # 与今天逐字节相同。若紧接着有分裂产物生效，`_settle_views`
+            # 与今天逐字节相同。若紧接着有分域产物生效，`_settle_views`
             # 会按新职责表补判（渐近归属：先归位、再干活）。
             # 2026-09-12 改版：**恒由主 agent 起手**，规则结果只作为
             # `route_hint` 建议（见 `_route_view`）。
@@ -574,7 +574,7 @@ class _CoreMixin:
     ) -> str:
         """给某一轮定**起手视图**——2026-09-12 用户口径：**每轮恒由主 agent 起手**。
 
-        固定流程（用户原话：「分裂后，每次输入，都是主agent先触发，然后路由
+        固定流程（用户原话：「分域后，每次输入，都是主agent先触发，然后路由
         原话给对应agent，然后子agent进行回复。每轮都是这个流程」）：
 
         ```text
@@ -642,7 +642,7 @@ class _CoreMixin:
         """产物生效之后：先给未归域的轮补判（渐近归属），再判本轮。
 
         顺序不能颠倒（2026-09-12 用户口径）：维护窗口内到达的几轮是用**旧**
-        注册表判的（那时分裂产物还没生效），必须先按同一套逻辑补判归位，
+        注册表判的（那时分域产物还没生效），必须先按同一套逻辑补判归位，
         本轮才能"粘"到补判结果上——否则新一轮会按主 agent 起头，接不上
         那几轮的归属。
         """
@@ -651,9 +651,9 @@ class _CoreMixin:
         return settled
 
     def _settle_views(self) -> int:
-        """渐近归属：分裂产物生效后，给尚未归域的轮补判视图（只归位、不重做活）。
+        """渐近归属：分域产物生效后，给尚未归域的轮补判视图（只归位、不重做活）。
 
-        为什么需要：整理/分裂在后台跑的那段时间里，用户可能又发了几轮输入；
+        为什么需要：整理/分域在后台跑的那段时间里，用户可能又发了几轮输入；
         它们到达时活跃域树还是空的，路由只能判给主 agent。产物一生效就必须
         按同一套路由逻辑补判——把属于某域的上下文归过去（那几轮此后由该域
         视图承载），归完才处理新一轮输入。
@@ -730,8 +730,8 @@ class _CoreMixin:
         ```text
         P1 自己的文件（清单内）：读/写/改/删
         P2 别人的文件：只读
-        P4 分裂之前（注册表里只有主 agent）：主 agent 全权
-        P5 分裂之后：主 agent 权限与子 agent 相同
+        P4 分域之前（注册表里只有主 agent）：主 agent 全权
+        P5 分域之后：主 agent 权限与子 agent 相同
         P6 公共文件（无主活性文件）：全权——谁**第一次写/改**就归谁
         F5 新文件：谁创建谁拥有（放行，创建成功后由 claim 落册）
         ```
@@ -747,7 +747,7 @@ class _CoreMixin:
         subs = [e for e in registry
                 if str(e.get("id") or "") != registry_module.MAIN_AGENT_ID]
         if not subs:
-            return None                       # P4：分裂前主 agent 全权
+            return None                       # P4：分域前主 agent 全权
         rel = self._rel_path(path)
         view = self._active_view()
         mine = self._registry_entry_for(view)
@@ -758,7 +758,7 @@ class _CoreMixin:
             return None                       # P6：公共文件，谁都能先动手
         owner = registry_module.owner_of_file(registry, rel, public)
         if op == "read":
-            # **分裂后主 agent 连读也不干**（2026-09-17 用户口径："主 agent 不可以干任何活，
+            # **分域后主 agent 连读也不干**（2026-09-17 用户口径："主 agent 不可以干任何活，
             # 除了路由，不然会污染上下文"；"有主的活，例如读，让对应 agent 来，也许可以节省
             # 一次读呢"）——主人手里往往已经有那份内容。子 agent 之间读还是只读放行（P2）。
             if str(view or "") == registry_module.MAIN_AGENT_ID and owner is not None:
@@ -852,7 +852,7 @@ class _CoreMixin:
     def _inject_file_map_if_changed(self) -> bool:
         """**变了才注入**文件地图（2026-09-12 用户口径）。
 
-        用户的问法与要求：「是不是得有一个环境，整理、分裂写一个每个文件的一句
+        用户的问法与要求：「是不是得有一个环境，整理、分域写一个每个文件的一句
         话简单描述？然后注入，我希望是通过代码判断其是否变化，如果变化了才注入。」
         ——描述来自整理写的块摘要（不新造机制）；**注入口径**是：
 
@@ -864,10 +864,10 @@ class _CoreMixin:
 
         只在轮开启时注入：轮进行中改装配会打断当前协议序列。
 
-        **门：还没分裂就不注入**（2026-09-13 用户口径）——用户原话："现在还没有
-        触发一次分裂，不需要路由，因此不需要这个东西"。地图的用处是"谁维护哪些
+        **门：还没分域就不注入**（2026-09-13 用户口径）——用户原话："现在还没有
+        触发一次分域，不需要路由，因此不需要这个东西"。地图的用处是"谁维护哪些
         文件"（路由与权限的依据）；注册表里只有主 agent 时没有归属歧义、没有
-        路由可走，注入纯属噪声（还会白占一段前缀）。分裂之后才注入。
+        路由可走，注入纯属噪声（还会白占一段前缀）。分域之后才注入。
         """
         if self.task is None or self.current_round is None:
             return False
@@ -953,7 +953,7 @@ class _CoreMixin:
 
         为什么需要（2026-09-21 用户："咋感觉上面的上下文窗口，怎么又慢了一拍，现在被 A
         也被压缩了，怎么看上下文窗口现在还是 11% 的量"）：`ctx_cur` 原先**只在它自己真装配
-        时**更新——材料在它脚下变了（折档、分裂落地、改名、回落）它却不知道，界面上就一直
+        时**更新——材料在它脚下变了（折档、分域落地、改名、回落）它却不知道，界面上就一直
         挂着旧数。实测会话 20260918-165925-fe2e72：折档 + 改名之后 A 的真实上下文是 7.8K，
         界面还写着 113.6K（11%），**不整页刷新永远不更新**。
 
@@ -1025,7 +1025,7 @@ class _CoreMixin:
 
     # `_account_agent_activity()`（轮闭合时把轮次/步数写进注册表条目）已删除
     # ——2026-09-12 用户拍板：账本**派生、不落盘**。写入式账有两个死结：
-    # ①闭合那一刻的快照会被后来的分裂/渐近归属补判回溯作废（存的是不再存在
+    # ①闭合那一刻的快照会被后来的分域/渐近归属补判回溯作废（存的是不再存在
     # 的归属状态）；②中断轮 `finalize_round` 与续跑闭合 `close_round` 各记一次
     # （实测 Σ14 vs 会话 13 轮）。现在由 `views.agent_ledger` 现场算承载轮/
     # 答复轮/步数，条目上只留 ctx_cur/ctx_peak/window 这些**观测**字段。
@@ -1197,7 +1197,7 @@ class _CoreMixin:
     def _maint_snapshot(self) -> Optional[list[dict]]:
         """维护调用的输入快照；装配协议不完整时返回 None（不取快照）。
 
-        整理/分裂是一次**追加式对话**：整段装配原样 + 尾部追加指令（user
+        整理/分域是一次**追加式对话**：整段装配原样 + 尾部追加指令（user
         角色）。因此装配序列必须协议完整——一旦以"未被回复的
         assistant tool_calls"收尾，追加的 user 消息就是非法序列，严格
         端点直接 400。实测（worklog §16.4）：里程碑闭合撞水位维护时，
@@ -1210,7 +1210,7 @@ class _CoreMixin:
         **快照取全量材料，不取当前视图**（2026-09-12 修复，worklog §44）：
         原实现取 `self._assemble_messages()`，而视图分化后它是"当前 active_view
         那一桶"，域产物一出现维护输入就从 333 条掉到 9 条 → 整理连续失败。
-        整理/分裂面对的是所有未整理轮的全部材料，故走 `_assemble_full_messages()`。
+        整理/分域面对的是所有未整理轮的全部材料，故走 `_assemble_full_messages()`。
         """
         msgs = self._assemble_full_messages()
         pending: set[str] = set()
@@ -1240,11 +1240,11 @@ class _CoreMixin:
     def _rebase_if_stale(self) -> bool:
         """盘上被别人写过就先重读、**并集合并**，再落盘（worklog §86）。
 
-        **为什么需要**（用户 2026-09-13 质疑"整理、分裂不是异步吗？怎么会卡我"）：
+        **为什么需要**（用户 2026-09-13 质疑"整理、分域不是异步吗？怎么会卡我"）：
         serve 是**每轮新建一个 agent**（chat 是整会话一个 agent），所以
         `async_organization=True` 之后，后台维护线程（旧 agent）与下一轮的 agent
         会**同时写同一份 `task.json`**，而两边写的都是**整份文件**——后写的会把
-        先写的盖掉。最坏的一种：维护刚 promote 出来的分裂产物（`pending_org` +
+        先写的盖掉。最坏的一种：维护刚 promote 出来的分域产物（`pending_org` +
         注册表条目）被下一轮的保存静默抹掉，下次再花一遍整理论文的钱。
 
         判据是**一次 stat**（`Task._saved_sig` 与盘上当前签名比）：只有真被
@@ -1344,8 +1344,8 @@ class _CoreMixin:
         达标且轮已闭合才批量整理，轮进行中永不打扰。
 
         **轮闭合是"产物生效点"**（2026-09-12 用户口径：把重组上下文与子 agent
-        放在「分裂之后、下一轮对话之前」）——同步维护（run / serve）在这里已经
-        把整理+分裂跑完，故随即 `_settle_after_maintenance()` 让产物立刻落地：
+        放在「分域之后、下一轮对话之前」）——同步维护（run / serve）在这里已经
+        把整理+分域跑完，故随即 `_settle_after_maintenance()` 让产物立刻落地：
         注册表长出子 agent、历史轮补判归位、每个域的重组上下文可派生。于是
         **下一轮开场只剩对话这一件事**（不再开场建账）。异步维护（chat 后台
         线程）此刻还没有产物，由线程跑完时自己结算（同样是"没有开放轮就立刻
@@ -1367,8 +1367,8 @@ class _CoreMixin:
         self.current_round["blocks"] = blocks_module.segment_round_by_file(
             self.current_round
         )
-        # 每轮一段话：**分裂成多 agent 之后**在轮闭合处结算——一轮一条、一轮多 agent
-        # 就每段一条（§3.2/§6.1）；分裂前不在这里发，由水位处的攒批一次写完整批。
+        # 每轮一段话：**分域成多 agent 之后**在轮闭合处结算——一轮一条、一轮多 agent
+        # 就每段一条（§3.2/§6.1）；分域前不在这里发，由水位处的攒批一次写完整批。
         try:
             self._settle_round_notes_of_round(self.current_round)
         except Exception as error:  # noqa: BLE001——结算绝不能拖垮轮闭合
@@ -1382,6 +1382,12 @@ class _CoreMixin:
             pass
         # 阶段锚点回填（§53）：块切分完成才能说清"这次阶段验收落在哪个块"。
         self._backfill_stage_anchors()
+        # **刚闭合的那一轮要留住**：下面"子 agent 到水位＝回落"按它的 `active_view`
+        # 判"是谁满了"（2026-09-21 修——此前那里写的是 `closed[-1]`，而 `closed` 在本
+        # 函数里**从未定义**：NameError 被 `except Exception: pass` 吞掉，于是回落机制
+        # 一直是死的。实测会话 20260918-165925-fe2e72：A 观测 113,625、水位 100,000，
+        # 该回落却没落，历史里连一条"回落："都没有）。
+        just_closed = self.current_round
         self.current_round = None
         self._persist_rounds()
         if self.context_mode == MODE_MANAGED and self.task is not None:
@@ -1393,7 +1399,7 @@ class _CoreMixin:
             self._advance_fold_line()
             # 子 agent 到水位＝回落（V4 §3.8）：重建为"当前公共上下文 ＋ 自己的职责"
             try:
-                self._maybe_fall_back_to_public(closed[-1] if closed else None)
+                self._maybe_fall_back_to_public(just_closed)
             except Exception:  # noqa: BLE001——回落失败不影响闭合
                 pass
             # **各 agent 的上下文观测量重算一次**（2026-09-21）：上面的整理/生效/折档/回落

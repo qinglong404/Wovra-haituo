@@ -327,7 +327,7 @@ def report(task_id: str) -> None:
             print(f"域 {len(views)}　块 {len(built.get('index') or {})}　"
                   f"归属完整 {verify.get('ok')}　缺归属 {len(verify.get('missing') or [])}　"
                   f"视图体量 {span} tok")
-            # 逐层分裂的机械判据（各视图自身体量 + 是否到自己的水位）
+            # 逐层分域的机械判据（各视图自身体量 + 是否到自己的水位）
             marks = views_module.view_watermarks(
                 task.rounds, task.get_state(), registry=task.registry,
                 watermark=watermark,
@@ -353,7 +353,7 @@ def report(task_id: str) -> None:
                   f"合计 {total_raw:,} → {total_now:,}（省 {saved:,}，{pct:.1%}）")
             # 逐视图明细 + 主 agent 份额（2026-09-12 加）：此前只打区间，主 agent
             # 落在区间哪里看不见，读者会把「区间」读成「份额」——用户追问
-            # 「刚分裂完主 agent 一定最小，现在是咋回事」正是这么来的。
+            # 「刚分域完主 agent 一定最小，现在是咋回事」正是这么来的。
             # 口径提醒：这是**材料层**份额；装配层主 agent 仍走全量（§38.4-2）。
             detail = "｜".join(
                 f"{n} {int(m.get('tokens') or 0):,}"
@@ -367,10 +367,10 @@ def report(task_id: str) -> None:
             main_share = (main_tok / total_now) if total_now else 0.0
             print(f"逐视图（材料口径）：{detail}")
             print(f"主 agent 份额（材料口径）：{main_tok:,} / {total_now:,} = {main_share:.1%}")
-            # 主 agent 桶构成（2026-09-12 加，用户追问「刚分裂完主 agent 一定最小，
+            # 主 agent 桶构成（2026-09-12 加，用户追问「刚分域完主 agent 一定最小，
             # 现在是咋回事」）：桶里装的到底是什么？口径上它应只收「环境准备 +
             # 独立思想（保底块）+ 用户块 + 不属于任何域的文件块」。若"未覆盖
-            # 文件"占大头，说明涨的不是主 agent 的定位，而是**分裂的覆盖不全**。
+            # 文件"占大头，说明涨的不是主 agent 的定位，而是**分域的覆盖不全**。
             main_view = views.get(views_module.MAIN_AGENT_ID) or {}
             _idx = built.get("index") or {}
             _ent = views_module._file_domain_entries(built.get("domains") or [])
@@ -396,7 +396,7 @@ def report(task_id: str) -> None:
             print("主 agent 桶构成：" + "｜".join(
                 f"{k} {v} 块" for k, v in buckets.items() if v
             ))
-            # 覆盖缺口改成单一口径来源（`views.coverage_gap`，与运行时喂给分裂
+            # 覆盖缺口改成单一口径来源（`views.coverage_gap`，与运行时喂给分域
             # 模型的硬数据同一函数）——仪器与机制不再各算一份（worklog §44）。
             gap = views_module.coverage_gap(
                 built.get("domains"), task.rounds,
@@ -441,7 +441,7 @@ def report(task_id: str) -> None:
                     if m.get("over") and n != views_module.MAIN_AGENT_ID]
             print(f"视图水位（阈值 {watermark:,}）："
                   f"{len(marks)} 个视图，到自身水位 {len(over)} 个"
-                  + (f"——{'、'.join(over)}（考虑在内部再裂一层）" if over else ""))
+                  + (f"——{'、'.join(over)}（考虑在内部再分一层）" if over else ""))
             # 经济判据（零 LLM 机械算式，plan §13.3）
             assessed = economics_module.assess_from_watermarks(total, asm_marks)
             for line in economics_module.format_lines(assessed):

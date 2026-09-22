@@ -61,10 +61,10 @@ def cmd_report(args: argparse.Namespace) -> None:
     print(ui.report_view(task, _child_summaries(task.id)))
 
 def cmd_maint(args: argparse.Namespace) -> None:
-    """wovra maint：查看整理（organization）与分裂（split）进度。
+    """wovra maint：查看整理（organization）与分域（split）进度。
 
     task.json 的机械渲染，零模型成本（与 report/list 同类）——整理
-    分布（org_state/代次/水位）、分裂产物（可分裂性/域归属）、维护
+    分布（org_state/代次/水位）、分域产物（可分域性/域归属）、维护
     批次记账（history 里 kind==maintenance 的启动/结束记录）一览。
     省略 task_id 时取最近更新的会话。
     """
@@ -81,7 +81,7 @@ def cmd_maint(args: argparse.Namespace) -> None:
 def cmd_views(args: argparse.Namespace) -> None:
     """wovra views：查看按域分化的上下文视图（机械渲染，零模型成本）。
 
-    这是 Level 1 第二步（装配按域分化）的**检视口**：分裂产物说"哪些文件
+    这是 Level 1 第二步（装配按域分化）的**检视口**：分域产物说"哪些文件
     属哪个职责域"，本命令把每个域**实际会拿到的上下文材料**打出来——
     逐轮筛出的历史（命中轮的用户原文与用户块 + 本域块一行描述）、
     按文件域切片的账本、域卡与身份。非本域的块与轮一律不出现（隔离第一）。
@@ -254,7 +254,7 @@ def main(argv: list[str] | None = None) -> None:
     p_report.add_argument("task_id", help="任务 id 或列表编号")
     p_report.set_defaults(func=cmd_report)
 
-    p_maint = sub.add_parser("maint", help="查看整理与分裂进度（机械渲染，零模型成本）")
+    p_maint = sub.add_parser("maint", help="查看整理与分域进度（机械渲染，零模型成本）")
     p_maint.add_argument("task_id", nargs="?", default="",
                          help="任务 id 或列表编号；省略取最近更新的会话")
     p_maint.set_defaults(func=cmd_maint)

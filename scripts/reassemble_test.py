@@ -1,4 +1,4 @@
-"""分裂产物重组验证：按 domains 把整理视图的块拼装成子 agent 上下文。
+"""分域产物重组验证：按 domains 把整理视图的块拼装成子 agent 上下文。
 
 用法：.venv/bin/python -u scripts/reassemble_test.py
 输出：docs/split-reassembly.md + 终端摘要（各域规模/覆盖/重叠检查）。
@@ -48,7 +48,7 @@ def main() -> None:
             lines.append(f"       📌 {po['key_constraints']}")
         return "\n".join(lines)
 
-    out = ["# 分裂产物重组验证（v4.1-flash · 3 域版）\n"]
+    out = ["# 分域产物重组验证（v4.1-flash · 3 域版）\n"]
     assigned: dict[str, str] = {}  # bid -> domain name
     total_chars = 0
 

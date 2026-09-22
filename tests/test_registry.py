@@ -1,6 +1,6 @@
 """注册表构建测试（Level 1 视图分化第一步）。
 
-领域树 → 注册表条目是机械翻译：语义由分裂分析（LLM）产出，编号与
+领域树 → 注册表条目是机械翻译：语义由分域分析（LLM）产出，编号与
 层级由 Runtime 机械派生（语义归模型、体量归机制）。这些用例钉住
 三件事：路径 ID 的层级生成、幂等、脏数据兜底。
 """
@@ -13,7 +13,7 @@ from wovra import registry as registry_module
 def test_build_entries_generates_path_ids_from_tree():
     """顶层域 → A/B（字母）；子域 → A-1（路径 ID 是职责路径，非管理树）。
 
-    2026-09-12 改版：主 agent 不再占 `A`（它是 `Main`），于是第一次分裂的
+    2026-09-12 改版：主 agent 不再占 `A`（它是 `Main`），于是第一次分域的
     顶层域拿到 A、B、C…——与 `docs/思考内容与AI对话.md` §五（A=大类、
     A-1=子类）一致。
     """
@@ -28,7 +28,7 @@ def test_build_entries_generates_path_ids_from_tree():
     entries = registry_module.build_entries(domains)
 
     ids = [e["id"] for e in entries]
-    assert ids == ["A", "B"]                   # 只登记**分裂层**（顶层 2 个节点）
+    assert ids == ["A", "B"]                   # 只登记**分域层**（顶层 2 个节点）
     top = entries[0]
     assert top["name"] == "工具层"
     assert top["goal"] == "加固"
@@ -41,14 +41,14 @@ def test_build_entries_generates_path_ids_from_tree():
     assert (top["ctx_cur"], top["ctx_peak"], top["window"]) == (0, 0, 0)
     assert not {"rounds", "steps", "handoffs"} & set(top)
 
-    # 子 agent 分裂（两级替换）：顶层单节点 → **下钻**一层，产物平级为 A-1
+    # 子 agent 分域（两级替换）：顶层单节点 → **下钻**一层，产物平级为 A-1
     sub = registry_module.build_entries(domains[:2], parent_id="A")
     assert [e["id"] for e in sub] == ["A-1"]
     assert sub[0]["name"] == "探针"
 
 
 def test_merge_into_retires_the_split_domain():
-    """两级替换：A 分裂后 **A 消失**，产物以 A-1、A-2…平级登记（§63）。"""
+    """两级替换：A 分域后 **A 消失**，产物以 A-1、A-2…平级登记（§63）。"""
     registry = [{"id": registry_module.MAIN_AGENT_ID, "name": "主agent"},
                 {"id": "A", "name": "工具层", "files": ["src/a.py"]}]
     added, _updated = registry_module.merge_into(
@@ -66,8 +66,8 @@ def test_merge_into_retires_the_split_domain():
 def test_split_defects_catches_overlap_but_not_uncovered_or_grouping():
     """入口校验（2026-09-15 简化后）：**只剩重叠**是硬缺陷。
 
-    口径变化（用户："分裂只需要写结构树和每个 agent 的职责，其它都不需要搞了"，
-    以及实测报障"分裂又失败了"）：
+    口径变化（用户："分域只需要写结构树和每个 agent 的职责，其它都不需要搞了"，
+    以及实测报障"分域又失败了"）：
 
     * **重叠**仍是缺陷（F2：一个文件不能两个域都管——谁写谁读的真冲突）；
     * **未覆盖不再拒收**：`_bind_files_by_path` 已把每个活性文件按最深路径机械
@@ -202,7 +202,7 @@ def test_latest_domains_takes_newest_not_union():
 
 
 def test_backfill_materializes_history_once():
-    """加载期回填：历史已生效的分裂产物补进注册表（幂等）。
+    """加载期回填：历史已生效的分域产物补进注册表（幂等）。
 
     机制落地前 promote 过的产物不会再触发 promote——不补则历史会话
     的注册表永远只有主 agent（同 v1→v3 块迁移的"历史数据没被新机制
@@ -221,7 +221,7 @@ def test_backfill_materializes_history_once():
                  "file_domains": [], "status": "active", "inbox": []}]
 
     added, updated = registry_module.backfill(registry, rounds)
-    # **选层规则（2026-09-14 用户拍板：分裂由代码定）**：顶层 >1 在顶层分裂；
+    # **选层规则（2026-09-14 用户拍板：分域由代码定）**：顶层 >1 在顶层分域；
     # 顶层 1 个就下钻到第一个 >1 的层，最低到 LIVE 层——这里"工具层→探针"
     # 是单链，故登记到最深节点「探针」
     assert added == ["A"] and updated == []
@@ -237,7 +237,7 @@ def test_backfill_does_not_revoke_a_claim_the_tree_leaves_out():
     """**已认领的文件不因树里没声明它而丢**（2026-09-20 用户口径）。
 
     用户原话："公共文件是后面第一次写/改的 agent 得所有权……有人认领来就摘，不管
-    是否下次分裂结果，其和分裂没有关系。"——实测（探针）原先不成立：加载期回填
+    是否下次分域结果，其和分域没有关系。"——实测（探针）原先不成立：加载期回填
     拿树里的产物重建 `files`，运行时认领（`_claim_new_file` 写进注册表那份）
     直接被盖掉，于是重启一次"写者的所有权"就没了、文件变回公共区。
     """
@@ -327,7 +327,7 @@ def test_same_name_merge_never_steals_another_entrys_file():
 def test_top_id_and_legacy_migration():
     """ID 体系 v1 → v2 的机械迁移（2026-09-12 用户拍板）。
 
-    v1：主 agent 占 `A`，第一次分裂产出 `A-1`、`A-2`…（看起来像主 agent 的
+    v1：主 agent 占 `A`，第一次分域产出 `A-1`、`A-2`…（看起来像主 agent 的
     子目录）；v2：主 agent = `Main`，顶层域取 `A`、`B`、`C`…，`A` 满了才在
     A 内裂 `A-1`。
     """
@@ -365,7 +365,7 @@ def test_top_id_and_legacy_migration():
 # 归属结算 + 跨条目互斥体检（2026-09-13，worklog §78）
 #
 # 实测缺陷（会话 20260913-125849-2963df）：`merge_into` 原先只写新条目、
-# 只更新同 id 条目，**分裂方（主 agent）自己的清单谁也不碰**。主 agent 从
+# 只更新同 id 条目，**分域方（主 agent）自己的清单谁也不碰**。主 agent 从
 # 创建时累积的清单（F5 谁创建谁拥有）于是与子域清单重叠——Main.files(17)
 # ∩ D.files(17) = 16 个文件，另有一个已删文件一边在 Main.files 算 LIVE、
 # 一边在 D.history_files 算已删。后果不是"页面难看"：`_file_permission`
@@ -374,7 +374,7 @@ def test_top_id_and_legacy_migration():
 
 
 def _splitter_with_files():
-    """分裂前的主 agent + 三个探针文件（其中一个已删）。"""
+    """分域前的主 agent + 三个探针文件（其中一个已删）。"""
     return [{
         "id": registry_module.MAIN_AGENT_ID, "name": "主agent",
         "description": "全局协调", "status": "active", "inbox": [],
@@ -489,7 +489,7 @@ def test_registry_defects_ignores_legacy_prefixes():
 
 
 def test_split_level_rule_prefers_top_and_descends_when_single():
-    """选层规则（2026-09-14 用户拍板）：顶层 >1 在顶层分裂；顶层 ==1 就
+    """选层规则（2026-09-14 用户拍板）：顶层 >1 在顶层分域；顶层 ==1 就
     下钻到第一个 >1 的层，最低到 LIVE 层（链到底只有 1 个就按它收口）。"""
     two_roots = [{"name": "甲"}, {"name": "乙"}]
     assert {e["name"] for e in registry_module.build_entries(two_roots)} == {"甲", "乙"}
@@ -501,7 +501,7 @@ def test_split_level_rule_prefers_top_and_descends_when_single():
 
 
 def test_chat_bucket_counts_as_top_level_but_stays_with_main():
-    """主 agent 的闲聊桶物化成顶层节点：参与顶层计数（让 >1 成立→分裂），
+    """主 agent 的闲聊桶物化成顶层节点：参与顶层计数（让 >1 成立→分域），
     但不生成子 agent、也不被文件校验当"空域"。"""
     domains = [
         {"name": "工作区", "file": "a.py"},

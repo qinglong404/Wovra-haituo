@@ -1,4 +1,4 @@
-"""查"分裂后重组的上下文"（只读，零 LLM）——**用 Task 对象走仪器的同一条调用**。
+"""查"分域后重组的上下文"（只读，零 LLM）——**用 Task 对象走仪器的同一条调用**。
 
 教训：第一版我拿原始 dict 去喂 `views.build_views`，形状不对、结果不可信 ✗。
 现在照 `scripts/maint_health.py` 的原样调：`build_views(task.rounds, task.get_state(),

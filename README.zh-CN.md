@@ -259,7 +259,7 @@ src/wovra/
   agent/          Agent 运行时（由四个 mixin 组装）
     core.py         运行循环、轮生命周期、工具分发、用量记账
     assembly.py     每步上下文装配、紧凑/折叠视图、expand_history
-    maintenance.py  水位整理 → 分裂、promote、baseline 压缩
+    maintenance.py  水位整理 → 分域、promote、baseline 压缩
     ledger.py       todo（大步/小步）、notify/consult、提交守卫
     prompts.py      模型可见的提示词与工具 schema（纯数据）
     support.py      运行常量与无状态工具函数（schema 生成等）
@@ -298,8 +298,8 @@ src/wovra/
   registry.py     职责注册表（域树 → agent 条目）
   routing.py      路由与职责表（谁管什么）
   views.py        域视图材料（每个 agent 看到什么）
-  economics.py    分裂经济判据（该不该裂、在哪层裂）
-  split_lifecycle.py  分裂生命周期（pending/ready/rejected/skipped…）
+  economics.py    分域经济判据（该不该裂、在哪层裂）
+  split_lifecycle.py  分域生命周期（pending/ready/rejected/skipped…）
   serve.py        Web 服务（HTTP API + 静态前端）
   __main__.py     `python -m wovra` 入口
 webui/            人视图前端（纯静态：index.html + vendor）
@@ -322,12 +322,12 @@ WOVRA_TASKS_ROOT=/tmp/demo wovra serve   # 用另一份数据目录起演示实�
 
 顶栏六格是"这一刻的账"：**Σ prompt / 缓存命中率 / LLM 调用 / 轮次 / 工具调用 / TTFT 均值**。
 两处口径值得说明：**工具调用**一步可以大于 1（一步里并行调多个只读工具，也就顺带看出
-并行度）；**TTFT 均值只统计干活轮**——整理/分裂那种一次读 20 万 token 的批量调用不计入，
+并行度）；**TTFT 均值只统计干活轮**——整理/分域那种一次读 20 万 token 的批量调用不计入，
 否则均值会被它们抬飞。六格在跑轮期间**按步刷新**，不必等这一轮结束。左边每个 agent
 一条上下文占用条（当前/窗口 + 实测峰值）。
 
-底部是**维护进度条**：整理与分裂跑在后台线程里，轮一闭合作业就结束了——没有它，那一两
-分钟页面是全黑的。结束时在这里给出结果，**包括"被拒收/本次未分裂"的原因**。
+底部是**维护进度条**：整理与分域跑在后台线程里，轮一闭合作业就结束了——没有它，那一两
+分钟页面是全黑的。结束时在这里给出结果，**包括"被拒收/本次未分域"的原因**。
 
 **开放轮（未闭合）+ 续跑**：一轮只有产出最终回答才算闭合，被打断或步数用尽的轮会一直
 开着，新消息并入它——界面上明确标出来，并给一个「▶ 续跑」（等价于命令行 `/c`，不注入
@@ -340,7 +340,7 @@ WOVRA_TASKS_ROOT=/tmp/demo wovra serve   # 用另一份数据目录起演示实�
 ![账本页](docs/images/ui-ledger.png)
 
 **项目页**给出文件树（归属、状态、描述）与每个 agent 的**职责**及它名下的文件——职责就是
-分裂阶段写的那段话，文件归属则是 Runtime 按路径机械算的：
+分域阶段写的那段话，文件归属则是 Runtime 按路径机械算的：
 
 ![项目页](docs/images/ui-project.png)
 
@@ -355,7 +355,7 @@ WOVRA_TASKS_ROOT=/tmp/demo wovra serve   # 用另一份数据目录起演示实�
 
 | 命令 | 作用 |
 |---|---|
-| `wovra run "<目标>"` | 一次性跑完一个任务（退出前把整理/分裂做完） |
+| `wovra run "<目标>"` | 一次性跑完一个任务（退出前把整理/分域做完） |
 | `wovra chat [id]` | 交互会话（输入历史 / 底栏状态 / 本地命令） |
 | `wovra list` · `wovra report <id>` · `wovra maint <id>` | 列会话 · 人视图报告 · 维护账 |
 | `wovra views <id>` | 打印各 agent 的装配视图（排查"谁看到了什么"） |
@@ -465,20 +465,20 @@ Wovra 不打算取代现有的编码智能体或工具运行时。
 
 > **机制基线阶段（V3）。** 上下文管理机制经过真实多轮任务对照实验
 > 验证并封版（见 [docs/context-management-v3.md](docs/context-management-v3.md)）。
-> 组织层已以**上下文分化**形态落地：水位整理与分裂分析是**串行两阶段纯追加管线**
+> 组织层已以**上下文分化**形态落地：水位整理与分域分析是**串行两阶段纯追加管线**
 > （org → split，org 失败则 split 跳过），注册表在单运行时内分流（单向 notify /
 > 双向 consult）。**人视图前端已落地**（`wovra serve` + `webui/`，见
 > [Web UI](#web-ui人视图)）。下一站：真实长任务验证 + 独立任务评估。
 
-* [x] 最小智能体运行时（managed **33** / baseline **23** 个工具：文件 / 命令 / 后台任务 / 网络检索（搜索·抓取·**云浏览器自动化**）/ **眼睛（截屏·看图·页面文本）** / 交互确认 / 计划账本 / 历史展开 / 路由 / 单向通知与双向咨询 / 会合 / 职责更新 / **整理与分裂的提交口**）
+* [x] 最小智能体运行时（managed **33** / baseline **23** 个工具：文件 / 命令 / 后台任务 / 网络检索（搜索·抓取·**云浏览器自动化**）/ **眼睛（截屏·看图·页面文本）** / 交互确认 / 计划账本 / 历史展开 / 路由 / 单向通知与双向咨询 / 会合 / 职责更新 / **整理与分域的提交口**）
 * [x] 任务表示与持久任务状态（Task / TaskState / report.md / 会话绑定工作区）
 * [x] 上下文管理 V3：执行期零截断、窗口保底、文件地图、锚点自愈
-* [x] 水位触发的批量整理 → 分裂（**串行两阶段纯追加管线**；整理产物在**轮闭合边界即时生效**，异步维护迟到时以下一轮开启兜底；老轮按文件现状折叠）
-* [x] 分裂产物 = **结构树 + 每个 agent 的职责**（节点用 `path`/`paths` 声明范围）：文件归属（按最深路径前缀）、文件级描述（取文件开头）、非 LIVE 文件挂载、是否分裂与在哪层分裂，全部由 Runtime 机械算；产物**不可信就不分裂**（被截断或覆盖不全时保留整理结果、等下一批水位再判断——"错误分裂不如不分裂"）
+* [x] 水位触发的批量整理 → 分域（**串行两阶段纯追加管线**；整理产物在**轮闭合边界即时生效**，异步维护迟到时以下一轮开启兜底；老轮按文件现状折叠）
+* [x] 分域产物 = **结构树 + 每个 agent 的职责**（节点用 `path`/`paths` 声明范围）：文件归属（按最深路径前缀）、文件级描述（取文件开头）、非 LIVE 文件挂载、是否分域与在哪层分域，全部由 Runtime 机械算；产物**不可信就不分域**（被截断或覆盖不全时保留整理结果、等下一批水位再判断——"错误分域不如不分域"）
 * [x] 安全机制（**禁写区**（`tasks/` 只读、不可授权）+ 黑名单 + 敏感确认（`rm -r`、git 破坏性操作走确认门）+ 设备只读白名单 + 过期保护 + 审计 + 原子落盘）
 * [x] 成本核算（三分账 / 等效输入 / 上下文占用 / 缓存命中，逐轮落盘）
 * [x] 对照实验两轮（managed vs baseline，见下方实测结果）
-* [x] 基于职责的智能体隔离，以「上下文分化」实现：**分裂阶段**产出结构树与职责，注册表 + 单向 notify / 双向 consult 在单运行时内分流——是整理的自然产物（单 agent 分流，非同步多 Agent）
+* [x] 基于职责的智能体隔离，以「上下文分化」实现：**分域阶段**产出结构树与职责，注册表 + 单向 notify / 双向 consult 在单运行时内分流——是整理的自然产物（单 agent 分流，非同步多 Agent）
 * [x] 人视图前端：`wovra serve`（六页签 + 顶栏六格 + 维护进度条 + 开放轮续跑 + 工作目录选择器）
 * [ ] 开放/大范围任务的开工前规划闸门（已写意图存档，未实现）
 * [ ] 重度场景验证（合成长轨迹回放 + 真实长任务）
@@ -521,10 +521,10 @@ Wovra 不打算取代现有的编码智能体或工具运行时。
 | [docs/round11-context-experiment.md](docs/round11-context-experiment.md) | 三代机制对照实验 |
 | [docs/preflight-planning-intent.md](docs/preflight-planning-intent.md) | 开放/大范围任务的开工前规划闸门（意图存档，未实现） |
 | [docs/venv-usability-prompt-reconcile-20260911.md](docs/venv-usability-prompt-reconcile-20260911.md) | 运行者体验改进：venv 可用性 + 提示词对账（2026-09-11） |
-| [docs/organization-split-explained.md](docs/organization-split-explained.md) | 整理 → 分裂机制详解（含产物形状与生效时机） |
+| [docs/organization-split-explained.md](docs/organization-split-explained.md) | 整理 → 分域机制详解（含产物形状与生效时机） |
 | [docs/context-differentiation-runtime.md](docs/context-differentiation-runtime.md) | 上下文分化运行时（职责域与视图装配） |
 | [docs/worklog-20260911.md](docs/worklog-20260911.md) | 工程日志：每次改动的动机 / 证据 / 回滚（持续更新） |
-| [docs/maint-progress-command-20260911.md](docs/maint-progress-command-20260911.md) | 维护进度记账（整理/分裂的成本与状态） |
+| [docs/maint-progress-command-20260911.md](docs/maint-progress-command-20260911.md) | 维护进度记账（整理/分域的成本与状态） |
 | [experiments/README.md](experiments/README.md) | 受控实验协议与工具 |
 
 ## 开发者须知

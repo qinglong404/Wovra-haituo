@@ -208,7 +208,7 @@ def test_usage_totals_aggregates():
 def test_usage_totals_ttft_work_only_and_no_first_excluded():
     """TTFT 均值的口径（2026-09-15 用户报"虚大"）：
 
-    * **只算干活轮**：整理/分裂的批量调用输入 8–20 万 tok，首字本来就有
+    * **只算干活轮**：整理/分域的批量调用输入 8–20 万 tok，首字本来就有
       15–123s（实测 orgtest 一条 123.3s），平均进来就虚高；
     * **没有首字的调用不是延迟样本**（`nofirst=1`，空响应/被护栏切断那种），
       它此前会以"全程耗时"冒充 TTFT 混进均值。
@@ -358,7 +358,7 @@ def test_http_context_dump(tmp_path, monkeypatch):
 
 
 def test_round_meta_exposes_split_result():
-    """分裂结果透出：已落实字段 + 未落实 pending_org 都要能看见。"""
+    """分域结果透出：已落实字段 + 未落实 pending_org 都要能看见。"""
     data = _fake_task()
     data["rounds"][0].pop("domains", None)     # 走"尚未落实的 pending_org"这条路
     data["rounds"][0]["pending_org"] = {
@@ -375,7 +375,7 @@ def test_round_meta_exposes_split_result():
     assert sp["unassigned"] == ["R1-B9"]      # 新口径：块 ID 列表（前端直接渲染）
     assert sp["live_files"] == []             # 该夹具没有"写过的"文件块
     assert sp["pending"] is True
-    assert meta["round_list"][1]["split"] is None      # 无分裂数据的轮不编造
+    assert meta["round_list"][1]["split"] is None      # 无分域数据的轮不编造
 
 
 def test_round_meta_tolerates_legacy_split_product():
@@ -583,7 +583,7 @@ def test_session_meta_keeps_unobserved_window_at_zero():
 
 
 def test_session_meta_surfaces_cross_entry_registry_defects():
-    """旧分裂留下的归属重叠**只报不改**（用户口径：旧会话原样保留），
+    """旧分域留下的归属重叠**只报不改**（用户口径：旧会话原样保留），
     但一个文件同时挂在两个 agent 名下这件事不许静默躺在页面上。"""
     data = _fake_task()
     data["registry"] = [
@@ -711,12 +711,12 @@ def test_session_meta_round_list_has_usage():
     a = meta["agent_stats"][0]
     assert a["agent"] == "Main" and a["prompt"] == 45000 and a["cost_known"] is True
     assert a["steps"] == 5 and a["billed_rounds"] == 2
-    # 轮账恒等式（按阶段分）：夹具里 R1 是产出域树的批次（分裂前），R2 是
-    # 分裂之后产生、还没有落点的轮 → 分裂前 1 + 无落点 1 = 总 2 轮
+    # 轮账恒等式（按阶段分）：夹具里 R1 是产出域树的批次（分域前），R2 是
+    # 分域之后产生、还没有落点的轮 → 分域前 1 + 无落点 1 = 总 2 轮
     acc = meta["round_account"]
     assert acc["total"] == 2 and acc["presplit"] == 1 and acc["unassigned"] == 1
     assert acc["balanced"] is True
-    assert [s["label"] for s in acc["stages"]] == ["分裂前", "第 1 次分裂后"]
+    assert [s["label"] for s in acc["stages"]] == ["分域前", "第 1 次分域后"]
 
 
 def test_round_detail_after_filter():
@@ -1019,9 +1019,9 @@ def test_http_sessions_endpoint(server):
 def test_serve_builds_turn_agent_with_async_organization(tmp_path, monkeypatch):
     """**serve 的整理必须异步**（与 chat 同款，§86）。
 
-    用户当场质疑："整理、分裂不是异步吗？怎么会卡我和 AI 对话呢？"——他问对了：
+    用户当场质疑："整理、分域不是异步吗？怎么会卡我和 AI 对话呢？"——他问对了：
     `async_organization=False`（serve 原先的配法）会让 `close_round()` 在**这一轮
-    的作业线程里同步跑完**整理 + 分裂两次 LLM 调用（实测 106 秒、硬上限 900 秒）。
+    的作业线程里同步跑完**整理 + 分域两次 LLM 调用（实测 106 秒、硬上限 900 秒）。
     后果是两道闸一起挡住下一句话：
       * `job["status"]` 一直 `running` → 前端停在"回答中…"、发送按钮按不动；
       * `_TURN_GATE` 一直握着 → 再发一条就是 409「上一轮还在运行」。
@@ -1104,7 +1104,7 @@ def test_http_serves_index(server):
 
 
 def test_http_view_endpoint(tmp_path, monkeypatch):
-    """上下文视图端点：物化某 agent 的装配（检查分裂/重组用）。"""
+    """上下文视图端点：物化某 agent 的装配（检查分域/重组用）。"""
     import urllib.error
     import urllib.parse
 
@@ -1626,9 +1626,9 @@ def test_pending_views_alt_is_full_assembly_and_main_uses_id(tmp_path, monkeypat
 
 
 def test_maint_state_reports_phase_elapsed_and_last_defect():
-    """维护进度：整理/分裂在后台跑、轮闭合作业就结束——UI 只能靠这个现算态。
+    """维护进度：整理/分域在后台跑、轮闭合作业就结束——UI 只能靠这个现算态。
 
-    用户报（2026-09-15）："分裂又失败了，且没有UI进度提示"。前端原来的 `/plan`
+    用户报（2026-09-15）："分域又失败了，且没有UI进度提示"。前端原来的 `/plan`
     轮询以"有作业在跑"为前提，于是维护那一两分钟（实测 89s）页面毫无反馈。
     """
     import datetime as _dt
@@ -1650,17 +1650,17 @@ def test_maint_state_reports_phase_elapsed_and_last_defect():
     assert m["org_pending"] == [2] and m["splitting"] == []
     assert 44 <= m["elapsed"] <= 90          # 宽松：只验"算了个正数、量级对"
 
-    # 分裂阶段：轮上 split_state=running
+    # 分域阶段：轮上 split_state=running
     data["rounds"][1]["org_state"] = "done"
     data["rounds"][1]["split_state"] = "running"
     m = serve.maint_state(data)
-    assert m["active"] is True and m["phase"] == "分裂" and m["splitting"] == [2]
+    assert m["active"] is True and m["phase"] == "分域" and m["splitting"] == [2]
 
     # 结束：出现"结束：" → 不再 active，但**最后结果要留着**（拒收原因必须看得见）
     data["history"] += [
         {"kind": "maintenance", "time": started, "detail": "结束：org=True split=True"},
         {"kind": "split_defect", "time": started,
-         "detail": "分裂产物被拒收（根基缺陷）：历史未落点：x.md 没有任何域认领"},
+         "detail": "分域产物被拒收（根基缺陷）：历史未落点：x.md 没有任何域认领"},
     ]
     data["rounds"][1]["split_state"] = "rejected"
     m = serve.maint_state(data)
@@ -1674,12 +1674,12 @@ def test_maint_state_reports_phase_elapsed_and_last_defect():
 
 
 def test_maint_state_does_not_call_a_terminal_split_ready(monkeypatch, tmp_path):
-    """`split_state="ready"` 是**终态**，不能算"分裂中"（2026-09-21）。
+    """`split_state="ready"` 是**终态**，不能算"分域中"（2026-09-21）。
 
     `ready` 一写完就粘住（`_maybe_split_v4` 的批次过滤正是 `not in ("ready",)`；
     落点那侧把 `running` 改写成 `ready` 表示"分析完成"）。此前把它算进 `splitting`，
-    凡是**分裂过一次**的会话，此后每次维护都被报成"分裂"——而实际在跑的是结算
-    （整理），前端于是显示"⛏ 分裂中…"（实测会话 20260918-165925-fe2e72：5 轮全
+    凡是**分域过一次**的会话，此后每次维护都被报成"分域"——而实际在跑的是结算
+    （整理），前端于是显示"⛏ 分域中…"（实测会话 20260918-165925-fe2e72：5 轮全
     `ready`，一有维护在跑就误报）。`deferred` 仍算在飞（产物就绪、等轮边界生效）。
     """
     from wovra import serve as serve_module
@@ -1701,7 +1701,7 @@ def test_maint_state_does_not_call_a_terminal_split_ready(monkeypatch, tmp_path)
 
     data["rounds"][1]["split_state"] = "deferred"    # 产物就绪、等轮边界 → 仍算在飞
     m = serve_module.maint_state(data)
-    assert m["splitting"] == [2] and m["phase"] == "分裂"
+    assert m["splitting"] == [2] and m["phase"] == "分域"
 
 
 def test_http_plan_and_meta_carry_maint(server):
@@ -1790,7 +1790,7 @@ def test_maint_state_treats_unfinished_start_as_stale_not_running():
     """**未收尾的启动 ≠ 正在跑**（2026-09-15 做 README 截图时实测到的）。
 
     维护跑在后台线程里：进程被重启/杀掉就不会写「结束：」，旧逻辑于是让界面**永远**
-    显示"分裂中…已 1380s"。超过维护硬上限（900s）+ 余量 → 判为"上次没正常收尾"。
+    显示"分域中…已 1380s"。超过维护硬上限（900s）+ 余量 → 判为"上次没正常收尾"。
     """
     import datetime as _dt
 
@@ -1807,7 +1807,7 @@ def test_maint_state_treats_unfinished_start_as_stale_not_running():
     data["history"][0]["time"] = fresh
     m = serve.maint_state(data)
     assert m["active"] is True and m["stale"] is False
-    assert m["phase"] == "分裂"          # 轮上 split_state=running → 分裂阶段
+    assert m["phase"] == "分域"          # 轮上 split_state=running → 分域阶段
 
 
 def test_round_meta_folds_into_org_state_under_v4(monkeypatch):
@@ -1887,9 +1887,9 @@ def test_session_meta_pending_follows_maintenance_state(monkeypatch):
 
 
 def test_maint_state_surfaces_v4_split_failure_and_phase(monkeypatch):
-    """V4 的分裂失败与"整理中"阶段也要能从 `/plan` 的 maint 里看见。
+    """V4 的分域失败与"整理中"阶段也要能从 `/plan` 的 maint 里看见。
 
-    2026-09-18 实测：分裂抛 ValueError 整批失败，页面上**一点提示都没有**——
+    2026-09-18 实测：分域抛 ValueError 整批失败，页面上**一点提示都没有**——
     V4 不写"启动/结束"记录（`maint_state` 的 `active` 判据）、失败原因也没进
     `last_defect`（旧链路靠 history 的 split_defect）。两条都补上。
     """
@@ -1907,18 +1907,18 @@ def test_maint_state_surfaces_v4_split_failure_and_phase(monkeypatch):
         "history": [
             {"time": fresh, "kind": "maintenance", "detail": "启动：批次 R1-R1"},
             {"time": fresh, "kind": "split",
-             "detail": "V4 分裂失败（R1）：ValueError: boom"},
+             "detail": "V4 分域失败（R1）：ValueError: boom"},
         ],
     }
     m = serve_module.maint_state(data)
     assert m["active"] is True and m["phase"] == "整理"      # 结算还没落 → 整理阶段
     assert "ValueError: boom" in m["last_defect"]
 
-    # 分裂在跑 → 阶段是分裂；**失败提示不该因此消失**（重试期间用户仍要看得见
+    # 分域在跑 → 阶段是分域；**失败提示不该因此消失**（重试期间用户仍要看得见
     # 上一次为什么失败——它落在 history 里，是持久来源）
     data["rounds"][0]["split_state"] = "running"
     m2 = serve_module.maint_state(data)
-    assert m2["phase"] == "分裂" and "ValueError: boom" in m2["last_defect"]
+    assert m2["phase"] == "分域" and "ValueError: boom" in m2["last_defect"]
 
     # 没在跑、也没失败 → 不硬造提示
     clean = serve_module.maint_state({"rounds": [], "history": []})

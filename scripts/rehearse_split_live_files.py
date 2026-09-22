@@ -1,6 +1,6 @@
-"""V4 分裂演练：**只按活性文件画结构树**（真跑一次，输入输出都打出来）。
+"""V4 分域演练：**只按活性文件画结构树**（真跑一次，输入输出都打出来）。
 
-与现状分裂的区别（2026-09-17 用户口径："只需要管活性文件的结构树即可。其它一律不用管。
+与现状分域的区别（2026-09-17 用户口径："只需要管活性文件的结构树即可。其它一律不用管。
 不需要管用户块了，环境了，什么什么保底了。只需要根据活性文件画出结构树就可以了"）：
 
 * 输入：**活性文件清单**（路径 + 首行说明）——没有块地图、没有用户块/环境块/保底块、
@@ -35,7 +35,7 @@ from wovra.llm import LLM                            # noqa: E402
 
 REHEARSAL_ROOT = Path("/tmp/wovra-split-live/tasks")
 
-_INSTRUCTION = """[分裂指令]
+_INSTRUCTION = """[分域指令]
 下面列出的是本工作区**当前有效的文件**（活性文件：路径 + 首行说明）。请按功能语义把它们
 聚合成一棵结构树，并给会成为 agent 的节点写职责。
 
@@ -47,7 +47,7 @@ _INSTRUCTION = """[分裂指令]
 3. 树要**覆盖全部活性文件**：每个文件都得能被某个节点的路径匹配到，别漏。
 4. **不要管用户发言、环境准备、闲聊、临时脚本**——只按文件本身的组织结构分。
 5. **什么时候不该单独成域**（2026-09-17 用户口径：`output/gaia/FINDINGS.md` 被单列成域是
-   "过分分裂"）——判据是"**这个域能不能独立接活**"，不是"这个文件在不在单独的目录里"：
+   "过分分域"）——判据是"**这个域能不能独立接活**"，不是"这个文件在不在单独的目录里"：
    * `docs/`、`output/` 这类**目录名不是职责**；
    * 一个文件的**产出工作属于谁，它就归谁**：写 `output/gaia/FINDINGS.md` 要读 GAIA 的全部
      内容、是跑完评测后的汇总 → 它属于 GAIA 那个域，**不要单独成域**；反过来，
@@ -120,7 +120,7 @@ def _head_line(path: str, workspace: Path) -> str:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="只按活性文件画结构树（V4 分裂演练）")
+    ap = argparse.ArgumentParser(description="只按活性文件画结构树（V4 分域演练）")
     ap.add_argument("session_id")
     ap.add_argument("--dry", action="store_true", help="只打输入，不调 LLM")
     args = ap.parse_args()
@@ -150,7 +150,7 @@ def main() -> int:
     for line in lines:
         print("  " + line)
     if not files:
-        print("（没有活性文件——分裂无从谈起）")
+        print("（没有活性文件——分域无从谈起）")
         return 0
 
     # 指令与生产**同一份**（`_split_live_prompt`），含"同轮共现"事实——
@@ -225,7 +225,7 @@ def main() -> int:
         print(f"  {d.get('name')}　文件 {files_n} 个 {mark}")
 
     # 耦合检查（零 LLM）：同一轮里一起被碰过的文件，是"同一域"的证据——
-    # 单文件顶层域若与别的域共享轮次，就是过度分裂（本场 output/gaia/FINDINGS.md 即此例）。
+    # 单文件顶层域若与别的域共享轮次，就是过度分域（本场 output/gaia/FINDINGS.md 即此例）。
     touched: dict[int, set] = {}
     for r in task.rounds or []:
         paths = set()

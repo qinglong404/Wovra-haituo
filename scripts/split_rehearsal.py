@@ -1,6 +1,6 @@
-"""分裂练兵场：在**会话副本**上跑一次真实维护（整理 + 分裂），看产物落没落地。
+"""分域练兵场：在**会话副本**上跑一次真实维护（整理 + 分域），看产物落没落地。
 
-为什么要有它（2026-09-15 用户连着两次报"分裂又失败了"）：分裂失败的方式很安静
+为什么要有它（2026-09-15 用户连着两次报"分域又失败了"）：分域失败的方式很安静
 ——产物被拒收只会落一条 history，页面上只剩一个小徽标。要回答"这次到底成没成、
 树长什么样、文件都归到谁头上"，此前只能人工翻 task.json。这台仪器把链路钉成一条
 命令：**副本上真跑**（真 LLM）→ 打印产物、注册表、覆盖率与全部拒收/归位留痕。
@@ -106,7 +106,7 @@ def _print_result(agent, task, since_time: str = "") -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="在会话副本上真跑一次维护（整理+分裂）")
+    ap = argparse.ArgumentParser(description="在会话副本上真跑一次维护（整理+分域）")
     ap.add_argument("session_id")
     ap.add_argument("--dry", action="store_true", help="只出硬数据与指令，不调 LLM")
     args = ap.parse_args()
@@ -130,14 +130,14 @@ def main() -> int:
         _print_plan(agent, task.rounds)
         return 0
 
-    agent.org_watermark = 0        # 强制本批（练的是分裂，不是水位）
+    agent.org_watermark = 0        # 强制本批（练的是分域，不是水位）
     agent.org_grace_rounds = 0
     agent.org_cooldown_rounds = 0
     agent.last_context_estimate = max(
         int(getattr(agent, "last_context_estimate", 0) or 0), 10 ** 6)
     from datetime import datetime as _dt
     started_at = _dt.now().isoformat(timespec="seconds")
-    print("\n跑维护（整理 → 分裂，真 LLM，约 1~2 分钟）…", flush=True)
+    print("\n跑维护（整理 → 分域，真 LLM，约 1~2 分钟）…", flush=True)
     agent._maybe_organize_batch()
     task = task_module.Task.load(args.session_id)      # 重读：看落盘结果
     _print_result(agent, task, since_time=started_at)

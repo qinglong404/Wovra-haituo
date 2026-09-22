@@ -222,8 +222,8 @@ def test_report_view_renders_four_columns(monkeypatch, tmp_path):
 
 
 def test_report_view_renders_agent_registry(monkeypatch, tmp_path):
-    """人视图能看到 Agent 注册表（分裂产物的下游消费者）——描述与
-    所有权文件域是路由依据，必须可见，否则无法判断分裂质量。"""
+    """人视图能看到 Agent 注册表（分域产物的下游消费者）——描述与
+    所有权文件域是路由依据，必须可见，否则无法判断分域质量。"""
     from wovra import ui
 
     _use_tmp_root(monkeypatch, tmp_path)
@@ -239,7 +239,7 @@ def test_report_view_renders_agent_registry(monkeypatch, tmp_path):
     task.save()
 
     out = ui.report_view(task)
-    assert "## Agent 注册表（分裂产物，机制三）" in out
+    assert "## Agent 注册表（分域产物，机制三）" in out
     assert "A-1（工具层｜dormant）" in out
     assert "路径与命令边界加固" in out
     assert "所有权文件域：src/wovra/tools/" in out
@@ -248,7 +248,7 @@ def test_report_view_renders_agent_registry(monkeypatch, tmp_path):
     assert "  - A-1-1" in out
 
     maint = ui.maint_view(task)
-    assert "## Agent 注册表（分裂产物，机制三）" in maint
+    assert "## Agent 注册表（分域产物，机制三）" in maint
     assert "工具层" in maint
 
 

@@ -94,7 +94,7 @@ def test_unclaimed_file_block_follows_its_round_view():
     owners = views_module.ownership([{"name": "甲", "file_domains": ["src/"]}], idx)
     assert owners[bid] == "甲"
 
-    # ② 本轮也没归域（或归主 agent）→ 仍落主 agent（分裂落地时这会直接报错中止）
+    # ② 本轮也没归域（或归主 agent）→ 仍落主 agent（分域落地时这会直接报错中止）
     r2 = _block_round(2, ["notes.md"])
     idx2 = views_module.block_index([r2])
     bid2 = next(iter(idx2))
@@ -417,13 +417,13 @@ def test_agent_ledger_rounds_by_landing_steps_by_executor():
     上下文"）；步则归真的走那一步的 agent——同一轮里可以两家都有步
     （主 agent 走路由那一步算它的，接手方走的算接手方的）。
 
-    阶段：域树落在产出它的批次首轮上（R1，代次 1）→ R1 是**分裂前**（整段记、
-    不归 agent），R2/R3 是分裂后产生的新轮（没有代次 = 当前阶段）→ 按落点归。
+    阶段：域树落在产出它的批次首轮上（R1，代次 1）→ R1 是**分域前**（整段记、
+    不归 agent），R2/R3 是分域后产生的新轮（没有代次 = 当前阶段）→ 按落点归。
     """
     rounds = [
-        _block_round(1, ["src/wovra/tools/a.py"]),            # 分裂前
-        _route_round(2, "工具层", ["src/wovra/tools/b.py"]),   # 分裂后：主 agent 转出
-        _block_round(3, ["notes.md"]),                        # 分裂后：没有落点
+        _block_round(1, ["src/wovra/tools/a.py"]),            # 分域前
+        _route_round(2, "工具层", ["src/wovra/tools/b.py"]),   # 分域后：主 agent 转出
+        _block_round(3, ["notes.md"]),                        # 分域后：没有落点
     ]
     rounds[0]["org_generation"] = 1
     rounds[0]["domains"] = [{"name": "工具层", "file_domains": ["src/wovra/tools/"]}]
@@ -432,10 +432,10 @@ def test_agent_ledger_rounds_by_landing_steps_by_executor():
     ledger = views_module.agent_ledger(rounds, domains)
 
     tools = ledger["工具层"]
-    # 轮：按落点——只有 R2（分裂后）落在工具层的上下文里；R1 是分裂前的
+    # 轮：按落点——只有 R2（分域后）落在工具层的上下文里；R1 是分域前的
     assert tools["rounds"] == 1 and tools["seqs"] == [2]
     assert tools["first"] == 2 and tools["last"] == 2
-    # 分裂前的轮不归任何 agent；分裂后没落点的轮另记（不塞给主 agent 充数）
+    # 分域前的轮不归任何 agent；分域后没落点的轮另记（不塞给主 agent 充数）
     assert ledger["Main"]["rounds"] == 0
     assert ledger["__unassigned__"]["seqs"] == [3]
     # 步：按执行者——R1/R3 各两步全归主 agent；R2 里主 agent 走写文件与转交两步、
@@ -449,10 +449,10 @@ def test_agent_ledger_rounds_by_landing_steps_by_executor():
 
 
 def test_stage_spans_presplit_then_by_landing():
-    """按**阶段**分组：分裂前整段记（不归 agent），分裂后按落点归（§58）。
+    """按**阶段**分组：分域前整段记（不归 agent），分域后按落点归（§58）。
 
-    恒等式：Σ各阶段轮数 = 总轮数；分裂前那一段**不属于任何 agent**
-    （"主 agent 名下 13 轮"是错的说法——那是分裂前的 13 轮）。
+    恒等式：Σ各阶段轮数 = 总轮数；分域前那一段**不属于任何 agent**
+    （"主 agent 名下 13 轮"是错的说法——那是分域前的 13 轮）。
     """
     rounds = [
         _block_round(1, ["src/wovra/tools/a.py"]),
@@ -468,10 +468,10 @@ def test_stage_spans_presplit_then_by_landing():
     stages = views_module.stage_spans(rounds, domains)
     acc = views_module.round_account(rounds, domains)
 
-    assert [s["label"] for s in stages] == ["分裂前", "第 1 次分裂后"]
+    assert [s["label"] for s in stages] == ["分域前", "第 1 次分域后"]
     pre, after = stages
     assert pre["seqs"] == [1, 2] and pre["unattributed"] == [1, 2]
-    assert pre["by_agent"] == {}                     # 分裂前不归 agent
+    assert pre["by_agent"] == {}                     # 分域前不归 agent
     assert after["seqs"] == [3] and after["by_agent_counts"] == {"工具层": 1}
     assert acc["total"] == 3 and acc["presplit"] == 2 and acc["attributed"] == 1
     assert acc["balanced"] is True
@@ -514,9 +514,9 @@ def test_human_report_reports_completeness():
 
 
 def test_view_watermarks_reports_per_view_tokens_rounds_and_over_flag():
-    """逐层分裂的机械判据（plan §13.1）：各视图自身体量 + 活跃轮数 + 是否到水位。
+    """逐层分域的机械判据（plan §13.1）：各视图自身体量 + 活跃轮数 + 是否到水位。
 
-    水位基准是**该视图自己**的量（分裂后水位按视图各自计量）——故判据只需要
+    水位基准是**该视图自己**的量（分域后水位按视图各自计量）——故判据只需要
     体量事实，语义（这一摊活是否真分成两条线）仍归模型。
     """
     rounds = [
@@ -547,8 +547,8 @@ def test_coverage_gap_reports_uncovered_files_and_overlapped_rounds():
     """覆盖缺口 + 多域共命轮是**机械事实**（2026-09-12，worklog §40.3/§44.3-5）。
 
     动机：主 agent 桶里"未覆盖文件"占大头时，涨的不是主 agent 的定位，而是
-    分裂覆盖不全；多个域共命同一轮则是父子域语义重叠的信号（直接抬高视图
-    切换频率、压低粘滞率）。两者都由 Runtime 现算成硬数据喂回分裂分析，
+    分域覆盖不全；多个域共命同一轮则是父子域语义重叠的信号（直接抬高视图
+    切换频率、压低粘滞率）。两者都由 Runtime 现算成硬数据喂回分域分析，
     判定仍归模型。
     """
     rounds = [
@@ -574,16 +574,16 @@ def test_coverage_gap_reports_uncovered_files_and_overlapped_rounds():
 
 
 def test_view_watermarks_survives_no_domains():
-    """无分裂产物时不炸：只有主 agent 一份，且不被当成"要拆的主 agent"。"""
+    """无分域产物时不炸：只有主 agent 一份，且不被当成"要拆的主 agent"。"""
     rounds = [_block_round(1, ["a.py"])]
     marks = views_module.view_watermarks(rounds, TaskState(), domains=[])
     assert list(marks) == [views_module.MAIN_AGENT_ID]
 
 
 def test_subdomain_gets_its_own_view_and_watermark():
-    """逐层分裂（plan §13.1）：子域（parent）有**自己**的视图与水位。
+    """逐层分域（plan §13.1）：子域（parent）有**自己**的视图与水位。
 
-    A-1 到自身水位后在其内部再裂一层 → A-1-1；路径 ID 由 Runtime 机械生成
+    A-1 到自身水位后在其内部再分一层 → A-1-1；路径 ID 由 Runtime 机械生成
     （注册表 build_entries），水位按各视图自己的量算——故子域的体量只含它
     自己名下的块，不含父域其余部分。
     """
@@ -607,10 +607,10 @@ def test_subdomain_gets_its_own_view_and_watermark():
     assert marks["检测加固"]["blocks"] == 1
     assert marks["工具层"]["blocks"] == 2
 
-    # **选层规则（2026-09-14 用户拍板：分裂由代码定）**：顶层 >1 就在顶层
-    # 分裂；顶层 ==1 就往下取第一个 >1 的层，最低到 LIVE 层。这里顶层只有
+    # **选层规则（2026-09-14 用户拍板：分域由代码定）**：顶层 >1 就在顶层
+    # 分域；顶层 ==1 就往下取第一个 >1 的层，最低到 LIVE 层。这里顶层只有
     # "工具层" 一个节点、它只有一个子节点 "检测加固" → 一直下钻到"检测加固"
-    # 收口（它就是那个 agent）。子 agent 再分裂同理（parent_id="A" → A-1）。
+    # 收口（它就是那个 agent）。子 agent 再分域同理（parent_id="A" → A-1）。
     from wovra import registry as registry_module
     ids = {e["name"]: e["id"] for e in registry_module.build_entries(domains)}
     assert ids == {"检测加固": "A"}

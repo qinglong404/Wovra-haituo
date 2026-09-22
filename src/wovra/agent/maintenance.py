@@ -1,5 +1,5 @@
-"""Agent 维护管线：水位批量整理（organization）、分裂分析（split）、
-暂存与 promote、baseline 阈值压缩。整理 = 一次追加式对话，分裂是它的
+"""Agent 维护管线：水位批量整理（organization）、分域分析（split）、
+暂存与 promote、baseline 阈值压缩。整理 = 一次追加式对话，分域是它的
 纯追加延续。
 """
 import json
@@ -50,7 +50,7 @@ def _drop_domain_by_identity(domains: list, node: dict) -> bool:
     为什么不用 `list.remove`（2026-09-18 实测事故的同一类隐患）：`remove` 比的是
     **相等**——产物里两个节点内容完全一样（同名、同文件）时，它会删掉**列表里第一个
     等值项**，也就是把想留下的那个删了、想删的留下了，而且**一声不响**。
-    另一个坑是"删两次"：同一个对象第二次 `remove` 直接抛 ValueError，整批分裂失败
+    另一个坑是"删两次"：同一个对象第二次 `remove` 直接抛 ValueError，整批分域失败
     （会话 `20260918-104931-987e97` 那次就是这么炸的）。
     按身份删两个坑都没有：删不到就返回 False，由调用方决定要不要留痕。
     """
@@ -64,26 +64,26 @@ def _drop_domain_by_identity(domains: list, node: dict) -> bool:
 def _split_live_prompt(live_lines: list[str], co_lines: list[str],
                        domain_lines: list[str] | None = None,
                        focus: tuple[str, list[str]] | None = None) -> str:
-    """V4 分裂调用的指令文本（**生产与排练脚本共用这一份**，口径不会走岔）。
+    """V4 分域调用的指令文本（**生产与排练脚本共用这一份**，口径不会走岔）。
 
     `live_lines` = 活性文件清单（路径 ＋ 首行说明，代码取）；
     `co_lines` = 同轮共现事实（同一轮里一起被动过的文件——那是一条活）；
     `focus` = `(满的那条线, 它的文件)`：代码判"这条线要往下分"时给，只加一段
-    落点说明（**拆不拆由代码定，模型只画树**）。
+    落点说明（**分不分由代码定，模型只画树**）。
     """
-    text = ("[分裂结构指令]\n以上是本会话的完整上下文。\n\n"
+    text = ("[分域结构指令]\n以上是本会话的完整上下文。\n\n"
             "[活性文件]\n" + "\n".join(live_lines) + "\n")
     if co_lines:
-        text += ("\n[同轮共现]（同一轮里一起动过的文件——那是一条活，别拆成两个域）\n"
+        text += ("\n[同轮共现]（同一轮里一起动过的文件——那是一条活，别分成两个域）\n"
                  + "\n".join(co_lines) + "\n")
     if domain_lines:
-        text += ("\n[现有域]（**名字即身份**：这些名字原样沿用，只能新增或再裂一层）\n"
+        text += ("\n[现有域]（**名字即身份**：这些名字原样沿用，只能新增或再分一层）\n"
                  + "\n".join(domain_lines) + "\n")
     if focus and focus[0]:
         name, files = focus[0], list(focus[1] or [])
         text += (f"\n[这一批往下分的线]「{name}」已到自身水位，要把它拆成两条以上："
                  + "、".join(files[:12]) + ("…" if len(files) > 12 else "")
-                 + f"\n只动「{name}」这一支（裂出来的用 `{name}-1`/`{name}-2`），"
+                 + f"\n只动「{name}」这一支（分出来的用 `{name}-1`/`{name}-2`），"
                  "其它域的名字与范围原样沿用。\n")
     return text + "\n" + _SPLIT_LIVE_INSTRUCTIONS
 
@@ -123,13 +123,13 @@ def _scan_value_end(text: str, start: int) -> int:
 def _salvage_state_json(text: str) -> dict | None:
     """**截断/坏 JSON 的抢救式解析**（2026-09-15）。
 
-    分裂/整理产物动辄一两万字符，模型输出撞端点预算就被截断 → `json.loads` 失败。
+    分域/整理产物动辄一两万字符，模型输出撞端点预算就被截断 → `json.loads` 失败。
     这里**逐个元素**抠：`domains` 数组里写完的节点照收、丢掉没写完的尾巴；
     `unassigned` / `split_assessment` / `responsibilities` 按对象抠。
 
-    ⚠ **用途已变**（2026-09-15 用户拍板"错误分裂不如不分裂"）：抢救结果**不再**
+    ⚠ **用途已变**（2026-09-15 用户拍板"错误分域不如不分域"）：抢救结果**不再**
     拿去落地——残树落下去就是错的域树与错的 agent。现在它只用来**诊断与报告**
-    （`_extract_domains` 数一下"抢救出几个节点"就丢弃产物、本次不分裂）。
+    （`_extract_domains` 数一下"抢救出几个节点"就丢弃产物、本次不分域）。
     """
     import json as _json
 
@@ -183,11 +183,11 @@ def _salvage_state_json(text: str) -> dict | None:
 
 
 class SplitCoverageError(RuntimeError):
-    """分裂漏认领：有文件块没有任何域要它（用户口径 2026-09-13）。
+    """分域漏认领：有文件块没有任何域要它（用户口径 2026-09-13）。
 
-    "现在如果分裂完主 agent 有文件，直接给我报错，不要往下进行了。"
+    "现在如果分域完主 agent 有文件，直接给我报错，不要往下进行了。"
     这类失败**必须约束住**（不只是记一笔）：产物不 promote、本批轮回入水位下批重做，
-    否则轮已被整理标 `done`、分裂再也不会重跑——"主 agent 有文件"就永远留在那儿。
+    否则轮已被整理标 `done`、分域再也不会重跑——"主 agent 有文件"就永远留在那儿。
     """
 
 
@@ -205,12 +205,12 @@ _ORG_REPAIR_HINT = (
     "3. 内容覆盖与上次一致（同样的轮次与块），只修正格式。"
 )
 
-# 分裂阶段的同类修正要求（2026-09-11 对称补齐）：submit_domains 同样
+# 分域阶段的同类修正要求（2026-09-11 对称补齐）：submit_domains 同样
 # 面临超长截断（指令里明确写了"必须在单次响应内完整输出"），此前失败
 # 只留痕、无恢复路径——已知风险却没有第二跳，与 org 不对称。
 _SPLIT_REPAIR_HINT = (
     "上一条 submit_domains 的参数不是可用产物（不是合法 JSON，或截断成空壳），"
-    "本次分裂分析作废，已保守按不可分处理。\n"
+    "本次分域分析作废，已保守按不可分处理。\n"
     "诊断：{evidence}\n\n"
     "请重新调用 submit_domains 提交（唯一出口，正文说明不采纳）。要求：\n"
     "1. 参数必须是**单个合法 JSON 对象**：严格双引号、无尾随逗号、无未转义"
@@ -328,7 +328,7 @@ class _MaintenanceMixin:
         闭合到水位则收编**全部**未整理轮（2026-09-09 用户拍板：批次上限
         删除，触发只看水位；最老的先整理）。本函数只负责"把产物算出来并
         暂存"；**生效点是轮闭合边界**（`close_round` → `_settle_after_
-        maintenance`，§50 用户口径：「分裂之后、下一轮对话之前」就落地）。
+        maintenance`，§50 用户口径：「分域之后、下一轮对话之前」就落地）。
         过程对用户静默。
         """
         if self.last_context_estimate < self._org_watermark:
@@ -382,7 +382,7 @@ class _MaintenanceMixin:
             if self.task is not None:
                 # 与旧链路同格式的"启动/结束"对（serve.maint_state 靠它算"在跑/
                 # 跑了多久/收没收尾"）——V4 之前不写，前端维护进度条在 V4 下
-                # 从不亮起（2026-09-18 实测："分裂炸了，前端也没有提示"）。
+                # 从不亮起（2026-09-18 实测："分域炸了，前端也没有提示"）。
                 self.task.record(
                     "maintenance",
                     ("启动：批次 R%d-R%d" % (batch[0]["seq"], batch[-1]["seq"]))
@@ -465,7 +465,7 @@ class _MaintenanceMixin:
             self._maybe_organize_batch()
             return
         if v4_enabled():
-            # V4 收尾：绕开水位闸门，把还没结算的轮一次补齐 ＋ 补一次分裂分析。
+            # V4 收尾：绕开水位闸门，把还没结算的轮一次补齐 ＋ 补一次分域分析。
             # 仍走追加式调用（不动历史字节、不断前缀）。
             self._settle_round_notes()
             self._maybe_split_v4()
@@ -531,11 +531,11 @@ class _MaintenanceMixin:
             self.task.record("note", f"R{round_.get('seq')} 结算失败：{why}（不重发，原文继续顶着）")
 
     def _note_per_round(self) -> bool:
-        """结算节奏：**分裂成多 agent 之后 = 一轮一整理**（用户口径 2026-09-17）。
+        """结算节奏：**分域成多 agent 之后 = 一轮一整理**（用户口径 2026-09-17）。
 
-        "第一次压缩前，是攒着到水位整理；分裂成多 agent 后，就是一轮一整理，甚至
+        "第一次压缩前，是攒着到水位整理；分域成多 agent 后，就是一轮一整理，甚至
         一轮多整理（一轮对话多 agent 执行）"。判定用**机械信号**：注册表里出现过
-        非 Main 的条目（分裂落地过）。分裂与首次折档同在水位那一次，故这条线
+        非 Main 的条目（分域落地过）。分域与首次折档同在水位那一次，故这条线
         同时就是"第一次压缩前/后"。
         """
         if self.task is None:
@@ -571,7 +571,7 @@ class _MaintenanceMixin:
         ]
 
     def _note_jobs(self, batch: list[dict]) -> list[tuple[dict, dict | None]]:
-        """要写的活（轮, 分段｜None）：分裂前＝每轮一条，分裂后＝**每段**一条。"""
+        """要写的活（轮, 分段｜None）：分域前＝每轮一条，分域后＝**每段**一条。"""
         jobs: list[tuple[dict, dict | None]] = []
         for r in batch:
             if not self._note_per_round():
@@ -592,13 +592,13 @@ class _MaintenanceMixin:
         return bool(want) and want <= landed
 
     def _settle_round_notes(self, batch: list[dict] | None = None) -> None:
-        """水位闸门里的结算：**分裂前＝攒批**（一批轮一次调用）；分裂后＝**补漏**。
+        """水位闸门里的结算：**分域前＝攒批**（一批轮一次调用）；分域后＝**补漏**。
 
-        分裂前（§6.1，用户口径："攒着一次性整理……比每轮整理省了重复的输入"）：
+        分域前（§6.1，用户口径："攒着一次性整理……比每轮整理省了重复的输入"）：
         这批几轮就一次写完整批——每批只付一次"重读整段"（`h×C`）。单批上限
         `_note_batch_max` 轮，超了切几次调用（切出来的每次前缀都还在缓存里，
         只多付尾部与产物），防单次产出过长顶到超时。
-        分裂后：主线是轮闭合处的**一轮一整理**（`_settle_round_notes_of_round`），
+        分域后：主线是轮闭合处的**一轮一整理**（`_settle_round_notes_of_round`），
         这里只**补漏**——上一批没写成的那些（失败留痕过、原文顶着的那种）。补漏的
         口径是"**整轮一条都没写成的**合成一批写"（补账不是运行节奏，攒着写才不糟蹋
         输入；实测 9 轮积压逐轮补要 9 次调用 ≈ 203K prompt tok），只有**残缺**
@@ -616,7 +616,7 @@ class _MaintenanceMixin:
                 self._settle_note_call(jobs[start:start + cap])
             self._persist_rounds()
             return
-        # 能整批补的：**单执行者的轮**（分裂后一轮多 agent 的轮必须按段补，
+        # 能整批补的：**单执行者的轮**（分域后一轮多 agent 的轮必须按段补，
         # 否则整轮一条会把两家的事写成一条、执行者也对不上）。
         whole = [
             r for r in pending
@@ -631,7 +631,7 @@ class _MaintenanceMixin:
         self._persist_rounds()
 
     def _settle_round_notes_of_round(self, round_: dict) -> None:
-        """轮闭合处的结算（**分裂成多 agent 之后**）：一轮一条，一轮多 agent 就每段一条。
+        """轮闭合处的结算（**分域成多 agent 之后**）：一轮一条，一轮多 agent 就每段一条。
 
         每段一次调用（尾部追加、前缀被本轮工作调用喂热）：段落各写各的，写的是
         **自己那一段干了什么**——一轮里 A 和 B 的段落拼接起来就是这一轮的全貌。
@@ -650,7 +650,7 @@ class _MaintenanceMixin:
     def _settle_note_call(self, jobs: list[tuple[dict, dict | None]]) -> None:
         """一次结算调用：装配快照 ＋ 尾部结算指令 → `submit_round_notes`。
 
-        `jobs` 里几条锚就写几条（分裂前是一批轮，分裂后是一段）。形态与工作调用
+        `jobs` 里几条锚就写几条（分域前是一批轮，分域后是一段）。形态与工作调用
         同序列化（tools 数组不因结算收窄），前缀缓存骑满，只付"指令 ＋ 锚 ＋ 产物"。
         **不改装配、不改归因**：产物只落 `round["note"]` / `round["note_segments"]` 与账本。
 
@@ -668,7 +668,7 @@ class _MaintenanceMixin:
                 self._note_failed(r, "装配快照不可用（尾部协议不完整）")
             return
         if len(jobs) > 1 and all(seg is None for _r, seg in jobs):
-            anchors = note_module.batch_anchor_lines(rounds)      # 分裂前：逐轮 ＋ 表头
+            anchors = note_module.batch_anchor_lines(rounds)      # 分域前：逐轮 ＋ 表头
         else:
             anchors = []
             for i, (r, seg) in enumerate(jobs):
@@ -767,7 +767,7 @@ class _MaintenanceMixin:
         return note_module.seq_span(sorted({int(r.get("seq") or 0) for r in rounds}))
 
     def _land_note(self, round_: dict, segment: dict | None, product: dict) -> None:
-        """落地：分裂前落整轮一条（`round["note"]`），分裂后落**分段**（`note_segments`）。"""
+        """落地：分域前落整轮一条（`round["note"]`），分域后落**分段**（`note_segments`）。"""
         if segment is None:
             round_["note"] = {
                 key: product[key]
@@ -796,7 +796,7 @@ class _MaintenanceMixin:
             round_["note_state"] = "done"
 
     def _live_file_lines(self) -> list[str]:
-        """活性文件清单（路径 + 首行说明，代码取）——V4 分裂的**全部输入**。"""
+        """活性文件清单（路径 + 首行说明，代码取）——V4 分域的**全部输入**。"""
         from pathlib import Path as _Path
 
         workspace = _Path(safety_module.workspace_root())
@@ -848,20 +848,20 @@ class _MaintenanceMixin:
         return [groups[k] for k in sorted(groups)]
 
     def _split_go(self) -> tuple[bool, str, list[str], str]:
-        """**这一批到底拆不拆**——代码说了算（2026-09-20 用户口径）。
+        """**这一批到底分不分**——代码说了算（2026-09-20 用户口径）。
 
-        用户原话："假如第一次分裂出来 A B C，而第二次是 A 满了，其就需要判断是否需要将 A
-        的工作量继续往下分。而且现在分裂是由代码决定的，LLM 画的是结构树。不是其说拆不拆的。"
+        用户原话："假如第一次分域出来 A B C，而第二次是 A 满了，其就需要判断是否需要将 A
+        的工作量继续往下分。而且现在分域是由代码决定的，LLM 画的是结构树。不是其说分不分的。"
 
         两条判据都在代码里算，模型只负责画树：
 
         1. **有谁满了**：某条工作线自己的装配体量 ≥ 水位（`_view_assembly_watermarks`
-           同一把尺子，与折档/回落同源）。一条都没满 → 不拆——还没到要往下分的体量；
+           同一把尺子，与折档/回落同源）。一条都没满 → 不分——还没到要往下分的体量；
         2. **分得开**：那条线名下的活性文件按**同轮共现**能连成 ≥2 簇——从没在同一轮
-           一起动过的文件是两摊活；同进同出的一簇只是"一摊活被拆细"，不拆。
+           一起动过的文件是两摊活；同进同出的一簇只是"一摊活被细分"，不拆。
 
-        还没有域树时（第一次分裂）把**整份材料**当一条线看，判据不变。
-        返回 `(拆不拆, 聚焦的线（没满/没有树时为空）, 那条线的文件, 留痕原因)`。
+        还没有域树时（第一次分域）把**整份材料**当一条线看，判据不变。
+        返回 `(分不分, 聚焦的线（没满/没有树时为空）, 那条线的文件, 留痕原因)`。
         """
         live = set(self._live_files())
         domains = registry_module.latest_domains(self.rounds)
@@ -886,7 +886,7 @@ class _MaintenanceMixin:
                           if isinstance(e, dict) and str(e.get("name")) == name), None)
             files = [str(f) for f in ((entry or {}).get("files") or [])]
         else:
-            # 还没有域树 = 第一次分裂：把**整份材料**当一条线看，判据不变
+            # 还没有域树 = 第一次分域：把**整份材料**当一条线看，判据不变
             # （"满了"由维护触发门（本轮装配 ≥ 水位）与这里的体量核对共同保证）
             if int(self.last_context_estimate or 0) < watermark:
                 return (False, "", [],
@@ -905,14 +905,14 @@ class _MaintenanceMixin:
                 f"{who}要往下分（{len(files)} 个文件按同轮共现分成 {len(clusters)} 簇：{sizes}）")
 
     def _maybe_split_v4(self) -> None:
-        """V4 分裂：只产出结构树（活性文件），批次 = 尚未做过分裂分析的已闭合轮。
+        """V4 分域：只产出结构树（活性文件），批次 = 尚未做过分域分析的已闭合轮。
 
         同一批材料只试一次（失败也留痕，等文件集变化再试）——不重发、不跨轮。
         产物落 `pending_org["domains"]`，落地复用既有 landing（注册表 ＋ 归属）。
 
-        **拆不拆由代码判**（`_split_go`，2026-09-20 用户口径）：没到水位的线、或文件
-        同进同出分不开的线，直接记"不拆"并把这一批标成 `skipped`（不付 LLM 的钱）；
-        判"要拆"时把**满的那条线**告诉模型，让它只画那一条往下的树。
+        **分不分由代码判**（`_split_go`，2026-09-20 用户口径）：没到水位的线、或文件
+        同进同出分不开的线，直接记"不分"并把这一批标成 `skipped`（不付 LLM 的钱）；
+        判"要分"时把**满的那条线**告诉模型，让它只画那一条往下的树。
         """
         if self.task is None:
             return
@@ -930,7 +930,7 @@ class _MaintenanceMixin:
             for r in batch:
                 r["split_state"] = "skipped"
                 r.pop("split_note", None)
-            self.task.record("maintenance", f"分裂：不拆（{why}）")
+            self.task.record("maintenance", f"分域：不分（{why}）")
             self._persist_rounds()
             return
         snapshot = self._maint_snapshot()
@@ -938,7 +938,7 @@ class _MaintenanceMixin:
             return
         self._v4_split_fingerprint = fingerprint
         if focus:
-            self.task.record("maintenance", f"分裂：聚焦 {focus}（{why}）")
+            self.task.record("maintenance", f"分域：聚焦 {focus}（{why}）")
         for r in batch:
             r["split_state"] = "running"
             self._org_inflight.add(int(r["seq"]))
@@ -948,20 +948,20 @@ class _MaintenanceMixin:
         try:
             ok = self._split_rounds(batch, None, snapshot,
                                     focus=(focus, focus_files))
-        except Exception as error:  # noqa: BLE001——分裂失败不拖垮对话
+        except Exception as error:  # noqa: BLE001——分域失败不拖垮对话
             reason = f"{type(error).__name__}: {str(error)[:150]}"
             if self.task is not None:
-                self.task.record("split", f"V4 分裂异常：{reason}")
+                self.task.record("split", f"V4 分域异常：{reason}")
         if not ok:
             # **失败必留痕、且原因落在轮字段上**（2026-09-17 实测：某轮标了 failed，
             # 但 history 里既没有"无可用产物"也没有异常记录，事后完全查不出原因——
             # 并发写会丢 history 行，而**轮字段能活过并集合并**，故原因写轮上）。
             reason = (reason or self._split_pending_reason(batch)
-                      or "分裂未返回可用产物（无异常、也没有留下原因记录）")
+                      or "分域未返回可用产物（无异常、也没有留下原因记录）")
             if self.task is not None:
                 self.task.record(
                     "split",
-                    f"V4 分裂失败（{note_module.seq_span([int(r['seq']) for r in batch])}）："
+                    f"V4 分域失败（{note_module.seq_span([int(r['seq']) for r in batch])}）："
                     f"{reason}",
                 )
         for r in batch:
@@ -1114,7 +1114,7 @@ class _MaintenanceMixin:
                     self._catch_up_after_maintenance()
 
     def _run_v4_maintenance(self, batch: list[dict]) -> None:
-        """后台跑完冻结批次：这批的结算（一次调用）＋ 分裂分析（树描述现状）。
+        """后台跑完冻结批次：这批的结算（一次调用）＋ 分域分析（树描述现状）。
 
         收尾写「结束：」——与 `_maybe_organize_batch` 的「启动：」成对，
         serve.maint_state 靠它判"收没收尾、上次结果是什么"。
@@ -1129,7 +1129,7 @@ class _MaintenanceMixin:
                                else ("skipped" if "skipped" in states else "pending")))
             self.task.record(
                 "maintenance",
-                f"结束：v4 批次（结算 {len(batch)} 轮，分裂={split_txt}）",
+                f"结束：v4 批次（结算 {len(batch)} 轮，分域={split_txt}）",
             )
 
     def _catch_up_after_maintenance(self) -> None:
@@ -1159,7 +1159,7 @@ class _MaintenanceMixin:
                 pass
 
     def _product_parent_id(self, parent: str) -> str:
-        """产物挂在哪条职责线下（嵌套分裂时 = 被再裂的那个子域条目 id）。"""
+        """产物挂在哪条职责线下（嵌套分域时 = 被再裂的那个子域条目 id）。"""
         want = str(parent or "")
         if not want or want == registry_module.MAIN_AGENT_ID:
             return ""
@@ -1176,8 +1176,8 @@ class _MaintenanceMixin:
     def _skip_incomplete_split(self, product_round: dict, uncovered: list) -> bool:
         """**已退役**（2026-09-18 用户口径）：覆盖不全不再闭锁，改成"漏认的进公共区"。
 
-        原口径（2026-09-15）："如果不行，就不分裂了……不可以给我错误分裂，错误分裂不如
-        不分裂。"——那条的**目标**是防"残树长出错的 agent"（树本身是残缺的）。但实测
+        原口径（2026-09-15）："如果不行，就不分域了……不可以给我错误分域，错误分域不如
+        不分域。"——那条的**目标**是防"残树长出错的 agent"（树本身是残缺的）。但实测
         形状是**树是好的、只是没盖全**（39 个活性文件里 36 个没被声明的范围覆盖），
         整批作废的代价是"一个 agent 都没长出来"，而收益只是"没落地一棵 90% 正确的树"。
 
@@ -1199,7 +1199,7 @@ class _MaintenanceMixin:
         同时确保后面环节可以修，不要求一次做完美。"
 
         纯机械、零 LLM，改的是**权限归属**（不碰装配字节），故任何路径都能立刻落。
-        已经属于某个节点的文件不进来（下一批分裂把它认给节点后，这里也自然把它摘掉）。
+        已经属于某个节点的文件不进来（下一批分域把它认给节点后，这里也自然把它摘掉）。
         """
         if self.task is None:
             return []
@@ -1243,7 +1243,7 @@ class _MaintenanceMixin:
         判据：开放轮**已经在视图路径**（它之前已有域树生效）时，职责表在它的系统段里
         → 注册表仍等边界；只有纯账目类（split_state / 回水位）照落。
 
-        调用点：维护线程分裂产物刚暂存好（立刻），以及"产物就绪但轮在进行中"的让路路径。
+        调用点：维护线程分域产物刚暂存好（立刻），以及"产物就绪但轮在进行中"的让路路径。
         """
         if self.task is None:
             return 0
@@ -1295,7 +1295,7 @@ class _MaintenanceMixin:
                 sa = pending.pop("split_assessment", None)
                 if sa is not None:
                     r["split_assessment"] = sa
-                    early.append("可分裂性")
+                    early.append("可分域性")
             if not view_path:
                 # **闭合轮归属（预备值）也能立刻落**：全量路径装配不读 active_view，
                 # 视图路径（职责表/归属都在开放轮系统段与历史里）才必须等边界。
@@ -1314,7 +1314,7 @@ class _MaintenanceMixin:
                 # **增量演进**（2026-09-17 用户口径："只有后面不得不分时才分这么细……名字即身份"）：
                 # V4 不再"重划 + 两级替换"——按**名字**匹配既有条目就地更新（保留 id 与身份），
                 # 新名字才发新 id（发最小空闲字母，不用位置），**不退休任何既有条目**。
-                # 于是反复分裂不会把 `A` 的名字/文件悄悄换给别人（路由、账本、执行者索引都认名字）。
+                # 于是反复分域不会把 `A` 的名字/文件悄悄换给别人（路由、账本、执行者索引都认名字）。
                 added, updated, settle_lines = self._land_domains_incremental(domains)
                 if settle_lines:
                     self.task.record(
@@ -1356,7 +1356,7 @@ class _MaintenanceMixin:
             detail = "、".join((added + updated)[:6]) or "（无变化）"
             self.task.record(
                 "maintenance",
-                f"registry：分裂产物**提前落实**（不等轮边界）——子 agent 即时可见"
+                f"registry：分域产物**提前落实**（不等轮边界）——子 agent 即时可见"
                 f"（{detail}）"
                 + (f"；同时提前生效：{'、'.join(early)}" if early else "")
                 + "；上下文替换（域树/过去轮渲染字段）仍等轮闭合",
@@ -1401,7 +1401,7 @@ class _MaintenanceMixin:
     def _prepare_settle_views(self, open_round: dict) -> int:
         """产物就绪但轮在进行中：**判定照做、先记预备区**，边界才生效。
 
-        用户口径（2026-09-14）：「分裂后重组上下文，接着干活，还是异步整理那个
+        用户口径（2026-09-14）：「分域后重组上下文，接着干活，还是异步整理那个
         线程，将现在已经闭合的轮路由判断到对应子 agent 中，只是先添加，等到对话
         完才生效……其它环节很多都可以空闲直接做了，没必要等新轮生效，毕竟其又
         不会影响执行任务」。故这里把 `_settle_views` 的判定在**维护线程**里先算
@@ -1413,7 +1413,7 @@ class _MaintenanceMixin:
           此刻还没落进注册表，而判定必须按落地后的形状做（域名/文件清单都在
           产物里）；
         * 只预备非主 agent 的判定（主 agent 是默认值，边界补判它近乎零成本），
-          也只在预备到东西或确有产物待落地时留一条痕——"分裂完了子 agent 还没
+          也只在预备到东西或确有产物待落地时留一条痕——"分域完了子 agent 还没
           出现"要说得清是推迟，不是没跑。
         """
         from .. import routing as routing_module
@@ -1533,9 +1533,9 @@ class _MaintenanceMixin:
 
     def _settle_after_maintenance(self) -> None:
         """维护一跑完就让产物**立刻生效**（有开放轮时留给轮边界）。
-        2026-09-12 用户口径：「把重组上下文、子 agent 都放到分裂后面、下一轮
+        2026-09-12 用户口径：「把重组上下文、子 agent 都放到分域后面、下一轮
         对话前面……下一轮对话开始，基本就只需要追求对话」。旧行为把 promote
-        与渐近归属一律推到下一轮开场，于是会话里看得见"分裂完了但子 agent 还
+        与渐近归属一律推到下一轮开场，于是会话里看得见"分域完了但子 agent 还
         没出现"，而下一轮开场又要多做一轮建账 + 归位。
 
         安全性（缓存前缀纪律，AGENTS.md §2：**只有整理生效才允许破坏前缀，
@@ -1589,7 +1589,7 @@ class _MaintenanceMixin:
     def _block_map_lines(
         self, rounds: list[dict]
     ) -> tuple[dict[int, list[dict]], list[str], list[dict]]:
-        """分块地图（v3 按文件分块 + 标签行，零 LLM），供整理/分裂指令用。
+        """分块地图（v3 按文件分块 + 标签行，零 LLM），供整理/分域指令用。
 
         现场重算——不信轮上持久化的 blocks（181052 等旧会话存的是
         kind=work 旧结构）；FileLedger 按批内轮序推演，用每轮开始时的
@@ -1725,7 +1725,7 @@ class _MaintenanceMixin:
         生效。产物对应不上批次轮（seq 缺失等畸形，GLM 实测会整字段省略）
         时整批 org_state=failed 回入水位，原始层永远不受影响——**不重试**
         （2026-09-10 用户拍板：重试只是再付一遍完整生成，不能确定解决
-        失败）。返回 (是否成功, 交换记录或 None)——交换记录供分裂阶段
+        失败）。返回 (是否成功, 交换记录或 None)——交换记录供分域阶段
         纯追加（(messages, content, ordered)）。
         """
         round_blocks, map_lines, merged_groups = self._block_map_lines(rounds)
@@ -1851,7 +1851,7 @@ class _MaintenanceMixin:
             r["org_generation"] = self._org_generation
         self._persist_rounds()
         # 交换记录（2026-09-10）：split 阶段纯追加这段对话——org 刚跑完
-        # KV 全热，分裂白得整理产物（12K+），只付自己的指令 ~1.5K
+        # KV 全热，分域白得整理产物（12K+），只付自己的指令 ~1.5K
         exchange = (messages, content or "", ordered or [])
         return True, exchange
 
@@ -1967,19 +1967,19 @@ class _MaintenanceMixin:
         base_messages: Optional[list[dict]] = None,
         focus: Optional[tuple[str, list[str]]] = None,
     ) -> bool:
-        """分裂分析（串行维护管线的第二阶段，2026-09-10 用户定稿）。
+        """分域分析（串行维护管线的第二阶段，2026-09-10 用户定稿）。
 
         输入 = 整理对话的**纯追加延续**：org 的 messages + assistant(提交
-        调用) + org 产物 + 分裂指令。org 刚跑完 KV 全热——分裂白得完整
+        调用) + org 产物 + 分域指令。org 刚跑完 KV 全热——分域白得完整
         整理产物（12K+），只付自己的指令 ~1.5K（缓存友好的关键）。
         判据三步（见 _SPLIT_INSTRUCTIONS）：保底块归属（独立思想归主
         agent）→ 按功能语义聚合文件域层级（不按路径）→ 找最浅可分层
-        判分裂。硬数据（活性文件清单 + 上限）由 Runtime 注入，模型只画树
-        （**拆不拆由 `_split_go` 的代码判据决定**，见该函数）。开思考
+        判分域。硬数据（活性文件清单 + 上限）由 Runtime 注入，模型只画树
+        （**分不分由 `_split_go` 的代码判据决定**，见该函数）。开思考
         （用户拍板：不开思考不调工具且质量低）。
-        Level 0 只分析不分裂：产物暂存待查。
+        Level 0 只分析不分域：产物暂存待查。
 
-        `focus` = `(满的那条线, 它的文件)`（`_split_go` 判"要拆"时给）：指令里
+        `focus` = `(满的那条线, 它的文件)`（`_split_go` 判"要分"时给）：指令里
         只加一段"这一批把它往下分"，模型的活仍是"画树"。
         """
         if exchange is not None:
@@ -2037,8 +2037,8 @@ class _MaintenanceMixin:
             # 主 agent 残留桶占比（零 LLM 体量事实）：纯对话块合计占本批内容
             # 多少——顶层节点计数的门槛由它定（判据见 _SPLIT_INSTRUCTIONS）。
             chat_share = self._chat_block_share(rounds, round_blocks)
-            # 逐层分裂硬数据（零 LLM）：各视图自身体量与是否到自己的水位。
-            # 分裂后水位按视图各自计量（plan §13.1）——子视图到达自己的水位时
+            # 逐层分域硬数据（零 LLM）：各视图自身体量与是否到自己的水位。
+            # 分域后水位按视图各自计量（plan §13.1）——子视图到达自己的水位时
             # 按同一套机制在它内部再裂一层（A-1 → A-1-1），终态「只操作单个
             # 文件为止」。判据归机制、语义归模型：Runtime 给体量事实，模型判断
             # 这一摊活是否真已分成互不相干的两条线。
@@ -2052,7 +2052,7 @@ class _MaintenanceMixin:
             }
             seq_list = "、R".join(str(r["seq"]) for r in rounds)
             instruction = (
-                "[分裂结构指令]\n"
+                "[分域结构指令]\n"
                 "以上是本会话的完整上下文（含刚完成的整理产物与分块地图）。"
                 f"请把**现状**梳理成结构树（不是话题分类），对象为这些轮次：R{seq_list}。\n\n"
                 "[硬数据]（Runtime 生成，零 LLM）\n"
@@ -2090,7 +2090,7 @@ class _MaintenanceMixin:
                 break
         if product is None:
             # 失败即"查因 → 调整 → 再试一次"（2026-09-11：与 org 对称补齐）。
-            # 此前分裂只有留痕、无恢复路径，而 submit_domains 同样面临超长
+            # 此前分域只有留痕、无恢复路径，而 submit_domains 同样面临超长
             # 截断（指令明说"必须在单次响应内完整输出"）——已知风险却没有
             # 第二跳。messages 一字不动、尾部追加失败现场，只重发一次。
             if not evidence:
@@ -2116,15 +2116,15 @@ class _MaintenanceMixin:
                     )
         if product is None:
             # 仍无可用产物：不静默落空（2026-09-11 实测：submit_domains
-            # 参数截断/解析失败 → 分裂无任何痕迹）——落一条**失败记录**
+            # 参数截断/解析失败 → 分域无任何痕迹）——落一条**失败记录**
             # 并留痕，账本可查。失败现场一并记录（arguments 长度+头部 /
             # 正文长度），下次直接能看出是截断还是空壳还是模型没走工具出口。
-            # 2026-09-14：**不再写"保守按不可分处理"这类判定**——分裂与否
+            # 2026-09-14：**不再写"保守按不可分处理"这类判定**——分域与否
             # 由代码按结构树决定，模型侧没有判定字段；这里只记录"没拿到树"。
             if not evidence:
                 evidence = f"无 submit_domains 调用；正文 {len(content or '')} 字符"
             reason = (
-                "分裂分析无可用产物（" + evidence + "），未产出结构树"
+                "分域分析无可用产物（" + evidence + "），未产出结构树"
                 + ("，已带诊断重发一次仍失败" if retried else "，不重试")
             )
             pending = rounds[0].setdefault("pending_org", {})
@@ -2139,6 +2139,31 @@ class _MaintenanceMixin:
             self._persist_rounds()
             return False
         domains, unassigned, split = product
+
+        # **原样留档**（2026-09-22 用户："第二次调用画的新节点呢？"）：机械后处理
+        # （同名归并／路径绑定／从未分开归并）会改写这份树，改完就再也答不出"模型
+        # 这次到底画了什么、新增了哪些节点"。故解析成功那一刻先存一份原样（浅拷贝
+        # 足够：下面只改 name/files 这类字段里的列表内容，故用深拷贝），落到批次轮上
+        # ＋一条留痕写明**新节点**（注册表里没有的名字＝这次真长出来的）。
+        try:
+            import copy as _copy
+            drawn = _copy.deepcopy([d for d in domains if isinstance(d, dict)])
+            names = [str(d.get("name") or "") for d in drawn if d.get("name")]
+            known = {str(e.get("name") or "") for e in (self.task.registry or [])
+                     if isinstance(e, dict)} if self.task is not None else set()
+            fresh = [n for n in names if n not in known]
+            for r in rounds:
+                r["split_drawn"] = {"nodes": names, "new": fresh}
+            if self.task is not None:
+                self.task.record(
+                    "maintenance",
+                    f"分域：这一批画出 {len(names)} 个节点"
+                    + (f"，新增 {len(fresh)}（{'、'.join(fresh[:6])}）" if fresh
+                       else "（都不是新节点——现有工作线复核）")
+                    + f"（{'、'.join(names[:6])}{'…' if len(names) > 6 else ''}）",
+                )
+        except Exception:  # noqa: BLE001——留档失败不影响分域
+            pass
 
         # **文件编号解析**（2026-09-14 用户思路：路径名太麻烦，用编号）：
         # 模型产物里只写 `L03`/`H07`，Runtime 当场翻回真路径。编号未知、
@@ -2217,7 +2242,7 @@ class _MaintenanceMixin:
         # + 抛错中止"因此可以整体退场（那也正是"每闭合一轮失败一次"的来源）。
         # 判据仍与 `views.ownership` 同源：归属看节点的 files/file_domains 并集。
 
-        # **文件归属 = 代码算**（2026-09-15 用户口径："分裂只需要写结构树和每个
+        # **文件归属 = 代码算**（2026-09-15 用户口径："分域只需要写结构树和每个
         # agent 的职责，其它都不需要搞了"）：节点用 `path`/`paths` 声明**范围**，
         # 这里把**每个活性文件**按**最深路径前缀**机械分给节点——不再要求模型
         # 逐文件填编号（那是产物被截断、被拒收的头号来源：实测一次写满编号的
@@ -2232,7 +2257,7 @@ class _MaintenanceMixin:
         # 归并是纯机械的（同名同父 → 合一，路径/文件/块取并集），不信模型自觉。
         # **机械后处理：单步失败不许拖垮整批**（2026-09-18 用户："以后如何杜绝"）。
         # 这一段（同名归并／按路径绑定／从未分开归并／历史文件挂载）全是纯代码的
-        # 结构性整理，它们的产出是"更干净的 domains"，**不是**分裂成立的前提——
+        # 结构性整理，它们的产出是"更干净的 domains"，**不是**分域成立的前提——
         # 任一步抛异常就整批 failed，代价是"模型已经算出正确的树，却被我们自己
         # 的整理步骤葬掉"（实测 §193：三个节点的一条合并链上 double-remove
         # ValueError → 四轮全 failed、一个 agent 都没长出来）。故逐步护栏：
@@ -2323,7 +2348,7 @@ class _MaintenanceMixin:
 
         # **主 agent 桶物化成顶层节点**（2026-09-14 用户口径：树里
         # "主 agent（闲谈/未归属）"改名成闲聊的主题，参与顶层计数、但
-        # 归属仍是主 agent）。这样"顶层 >1 就分裂"的规则能把它算进去，
+        # 归属仍是主 agent）。这样"顶层 >1 就分域"的规则能把它算进去，
         # 同时又不会给它生成子 agent（registry 侧按 `main_agent` 跳过）。
         if unassigned and (unassigned.get("block_ids")):
             topic = " ".join(str(unassigned.get("topic") or "").split())[:24]
@@ -2351,9 +2376,9 @@ class _MaintenanceMixin:
         # 整批闭锁，只把漏认的记下来——`_publish_product_early`/promote 会把
         # 它写进 `Task.public_files`（权限层认它 = 谁都能先动）。
         pending["uncovered_by_scope"] = list(uncovered_by_scope)
-        # **分裂主体**（2026-09-12，worklog §64）：这批轮里出现最多的那个视图。
+        # **分域主体**（2026-09-12，worklog §64）：这批轮里出现最多的那个视图。
         # 为什么不取"promote 那一刻的本轮视图"：异步维护可能跨轮完成，届时
-        # 当前轮早已换人（甚至换成主 agent）——产物就会被登记成"主 agent 分裂"
+        # 当前轮早已换人（甚至换成主 agent）——产物就会被登记成"主 agent 分域"
         # （A、B…），而它其实是 A 在裂（应为 A-1、A-2…）。
         view_counts: dict[str, int] = {}
         for rr in rounds:
@@ -2418,8 +2443,8 @@ class _MaintenanceMixin:
     ) -> float:
         """纯对话块（fallback，无文件交互）内容占本批的比例（零 LLM）。
 
-        分裂判据的体量事实（2026-09-11 用户拍板）：闲聊很多时，主 agent
-        残留桶（纯对话/未入域块）与域并列构成顶层节点（该分裂）；占比
+        分域判据的体量事实（2026-09-11 用户拍板）：闲聊很多时，主 agent
+        残留桶（纯对话/未入域块）与域并列构成顶层节点（该分域）；占比
         ≤ _SPLIT_CHAT_MERGE_RATIO（15%，≈15K @ 100K 水位）则不拆出，
         并入主 agent、不计入节点数。内容量按事件 message.content 字符数
         估算（与装配同口径的量级，精确值不重要）。
@@ -2509,7 +2534,7 @@ class _MaintenanceMixin:
 
         **路径形态也要归一**（2026-09-15）：模型抄路径时会按"项目自己的视角"写
         （`src/a.cpp` 而真实是 `cpp/src/a.cpp`）或带反引号/引号——原先原样放行，
-        于是覆盖检查里**全军覆没**（实测会话 20260915-131130-010611：两批分裂、
+        于是覆盖检查里**全军覆没**（实测会话 20260915-131130-010611：两批分域、
         27/29 个文件"没有任何域认领"、烧掉 134 万 prompt tok 一个域没长出来）。
         这里做**唯一化归位**：精确命中 → 用它；唯一后缀命中 → 补成全路径
         （记一条归一痕迹，人视图可查）；对不上或歧义 → 原样保留（后面的
@@ -2645,7 +2670,7 @@ class _MaintenanceMixin:
         return max(set(tops), key=tops.count)
 
     def _land_domains_incremental(self, domains: list) -> tuple[list[str], list[str], list[str]]:
-        """**增量落地**分裂产物（V4）：名字即身份，只增不重排。
+        """**增量落地**分域产物（V4）：名字即身份，只增不重排。
 
         规则（2026-09-17 用户口径"只有后面不得不分时才分这么细"＋"不许重排身份"）：
 
@@ -2658,7 +2683,7 @@ class _MaintenanceMixin:
         返回 `(added, updated, settle_lines)`。
         """
         # 归属重建前的快照：产物没声明到的**已认领**文件，重建后要贴回原主
-        # （认领由"第一次写/改"决定，与分裂无关——见 `registry.reinstate_claims`）。
+        # （认领由"第一次写/改"决定，与分域无关——见 `registry.reinstate_claims`）。
         before = registry_module.ownership_snapshot(self.task.registry)
         entries = registry_module.build_entries(domains, "")
         by_name = {
@@ -2740,7 +2765,7 @@ class _MaintenanceMixin:
             [e for e in self.task.registry
              if str(e.get("id")) in set(added) | set(updated)],
         )
-        # 已认领但**这批产物没盖到**的文件贴回原主（认领与分裂无关）
+        # 已认领但**这批产物没盖到**的文件贴回原主（认领与分域无关）
         kept = registry_module.reinstate_claims(self.task.registry, before)
         if kept:
             self.task.record(
@@ -2836,7 +2861,7 @@ class _MaintenanceMixin:
     def _existing_domain_lines(self) -> list[str]:
         """`[现有域]`：把当前注册表里的域摆给模型，**名字即身份**（增量演进的一半）。
 
-        为什么必须给：模型每次分裂都会**重新起名**（两次跑下来名字都不一样），名字一变，
+        为什么必须给：模型每次分域都会**重新起名**（两次跑下来名字都不一样），名字一变，
         "按名字匹配既有条目"就匹配不上，身份照样重排。故把现有域连文件清单一起摆出来，
         并要求原样沿用——机械那半在 `_land_domains_incremental`。
         """
@@ -2866,7 +2891,7 @@ class _MaintenanceMixin:
         "新老机制混杂"。现在统一：无主活性文件**并入公共文件区**（谁都能先动手，
         第一次写/改的 agent 得所有权），权限层 `owner_of_file` 判 None 即视为公共。
 
-        "无人管"用的是**权限层同一把尺子**（`registry.owner_of_file`）。分裂前不算
+        "无人管"用的是**权限层同一把尺子**（`registry.owner_of_file`）。分域前不算
         （那时主 agent 全权，P4）。返回本次并入公共区的文件（留痕用）。
         """
         if self.task is None:
@@ -2894,7 +2919,7 @@ class _MaintenanceMixin:
     def _live_cooccurrence_lines(self, rounds: list[dict]) -> list[str]:
         """**同轮共现**的机械事实：哪些活性文件在同一轮里一起被动过。
 
-        为什么给模型看（2026-09-17 用户："A-F 有些过分分裂了"）：一轮里一起被改的
+        为什么给模型看（2026-09-17 用户："A-F 有些过分分域了"）：一轮里一起被改的
         文件就是**一条活**（实测 R7 一轮同时改 attachments.py ＋ assembly.py ＋
         serve.py ＋ webui/index.html ＋ worklog——那是"加附件通道"这一件事，被拆成
         四个域了）。这是**事实**，判断仍归模型；代码侧的兜底见 `_merge_never_apart_domains`。
@@ -2981,7 +3006,7 @@ class _MaintenanceMixin:
                 # "它们一起出现过"和"它们没分开过"在这一轮里是同义的（凡是这轮碰过的
                 # 域，两两都"从未分开"）。实测会话 20260918-165925-fe2e72 就是这样被
                 # 反复吞并的：batch R1-R4 时「视觉眼睛」与「工作日志」活跃集合都是 {R3}
-                # （各只碰过一次），batch 只剩 R6 时更多域都是 {R6}——两次分裂各吞掉一条
+                # （各只碰过一次），batch 只剩 R6 时更多域都是 {R6}——两次分域各吞掉一条
                 # 工作线，最后拼出三段名。样本不足就**不并**，留痕写清为什么。
                 shared = ra & rb
                 ratio = len(shared) / max(1, min(len(ra), len(rb)))
@@ -3007,7 +3032,7 @@ class _MaintenanceMixin:
                 # 记在**被并掉**的头上；保留方继续参与（还可以跟别人并）。
                 # 2026-09-18 实测（会话 20260918-104931-987e97）：这里原先记的是**保留**
                 # 方的索引，被并掉的索引下一对照样进来——同一个对象 remove 两次 →
-                # `ValueError: list.remove(x): x not in list` → 整批分裂失败。
+                # `ValueError: list.remove(x): x not in list` → 整批分域失败。
                 # 若被并掉的是**外层**节点，本外轮就此打住（它已经不在 domains 里了）。
                 if gone is a:
                     merged_into.add(i)
@@ -3096,7 +3121,7 @@ class _MaintenanceMixin:
     def _bind_files_by_path(self, domains: list) -> list[str]:
         """把**每个活性文件**按节点声明的 `path`/`paths` 机械归属（最深前缀优先）。
 
-        2026-09-15 用户口径："分裂只需要写结构树和每个 agent 的职责，其它都不
+        2026-09-15 用户口径："分域只需要写结构树和每个 agent 的职责，其它都不
         需要搞了"——模型给**范围**，代码算**归宿**：
 
         * 节点可用 `path`（一个目录前缀或具体文件）或 `paths`（多个）声明范围；
@@ -3104,10 +3129,10 @@ class _MaintenanceMixin:
           `file_domains`（目录前缀）同样当范围用；
         * 每个文件取**匹配最深**的范围（`src/wovra/tools/` 优先于 `src/`）；
           同深度时按节点声明顺序取前一个（确定性，不随机）；
-        * 命中不了的：**已有主的**（首次写/改认领过的）仍归原主——认领与分裂无关
+        * 命中不了的：**已有主的**（首次写/改认领过的）仍归原主——认领与分域无关
           （2026-09-20 口径）；**没人认领的**进 **公共文件区**（`Task.public_files`）：
           所有 agent 全权，谁**第一次写/改**它所有权就归谁。不再是"覆盖不全
-          就整批不分裂"——错树比如不分裂更坏，但**漏认一两个文件**不是错树，
+          就整批不分域"——错树比如不分域更坏，但**漏认一两个文件**不是错树，
           那只是"这一批没认全"，后面环节能修；
         * 各节点的 `files` 由本函数**重建**（不再信模型手抄的清单）——因此
           "重叠/未覆盖"这两类缺陷在构造上不可能出现，`split_defects` 相应的
@@ -3180,10 +3205,10 @@ class _MaintenanceMixin:
                 if note:
                     node["description"] = note
         # **未命中范围的文件**分两种（2026-09-20 用户口径："第一次写/改的 agent
-        # 得所有权……有人认领就摘，跟分裂没关系"）：**已有主的**只是"这批没盖到"，
+        # 得所有权……有人认领就摘，跟分域没关系"）：**已有主的**只是"这批没盖到"，
         # 仍归原主（`reinstate_claims` 会把它贴回原主清单）；**没人认领的**才进
-        # 公共区（谁都能先动，首次写者得所有权）。旧行为是整批闭锁不分裂
-        # （"错误分裂不如不分裂"）——那条的目标是防"残树长出错的 agent"，而漏认
+        # 公共区（谁都能先动，首次写者得所有权）。旧行为是整批闭锁不分域
+        # （"错误分域不如不分域"）——那条的目标是防"残树长出错的 agent"，而漏认
         # 一两个文件不是残树：树本身是好的，只是没盖全。
         owned = {
             str(f) for e in (getattr(self.task, "registry", None) or [])
@@ -3207,7 +3232,7 @@ class _MaintenanceMixin:
 
         2026-09-15 用户授权（"你看着按最好的来，我只要效果，可以和之前冲突的方法
         实现"）——原先"文件没域认领 → 整批中止"的口径（2026-09-13）让管道在
-        "每闭合一轮再失败一次"上空转（实测会话 20260915-131130-010611：两批分裂
+        "每闭合一轮再失败一次"上空转（实测会话 20260915-131130-010611：两批分域
         27/29 个文件全未认领、烧掉 134 万 prompt tok 与约 7 分钟 LLM 时间、一个域
         都没长出来）。归位的判据仍是**代码算**（模型给关系、代码算归宿），只是从
         "拒收整批"改成"最近的节点接手 + 留痕"：
@@ -3215,7 +3240,7 @@ class _MaintenanceMixin:
         1. 该文件所在目录已有同节点的文件 → 挂那个节点（最像）；
         2. 否则取**最长公共目录前缀**的节点（至少同一顶层目录）；
         3. 全都不沾边 → 新建 Runtime 节点（按顶层目录聚合，名字写明
-           "Runtime 自动归类"）——下一批分裂可以把它拆细。
+           "Runtime 自动归类"）——下一批分域可以把它细分。
 
         返回留痕行（谁被自动挂到哪）；文件**绝不会**落到主 agent 名下。
         """
@@ -3286,7 +3311,7 @@ class _MaintenanceMixin:
                     "**公共文件区**（谁都能先动手），不在这里。",
                     # **不生成 agent**（2026-09-15）：它是机械桶、不是语义工作线——
                     # `registry.build_entries` 见到这个标记就跳过（实测：不作限制时
-                    # 4 个这样的桶各占一个子 agent，把用户满意的"不过分分裂"破坏）。
+                    # 4 个这样的桶各占一个子 agent，把用户满意的"不过分分域"破坏）。
                     "runtime_auto": True,
                     "files": [], "history_files": []}
             node[field] = list(files)
@@ -3295,11 +3320,11 @@ class _MaintenanceMixin:
         return notes
 
     def _live_files(self) -> list[str]:
-        """**分裂单元** = 现有文件（Q1 口径：只读与已删的算历史，不做分裂单元）。
+        """**分域单元** = 现有文件（Q1 口径：只读与已删的算历史，不做分域单元）。
 
         用户口径（2026-09-12）：LIVE = 整理时判定"这份内容现在还在"（被写过、
         没被删/重构）；`read_only`（只读过）与 `dead`（被删/被取代）都挂到最
-        相关 LIVE 块下面当历史，**不单独作为分裂单元**。
+        相关 LIVE 块下面当历史，**不单独作为分域单元**。
         """
         return sorted(k for k, g in self._file_groups().items()
                       if g["state"] == "live")
@@ -3321,10 +3346,10 @@ class _MaintenanceMixin:
         live_ids: dict[str, str] | None = None,
         hist_ids: dict[str, str] | None = None,
     ) -> tuple[list[str], int]:
-        """分裂硬数据（零 LLM）：活性文件清单 + 非 LIVE 文件清单 + 活性数。
+        """分域硬数据（零 LLM）：活性文件清单 + 非 LIVE 文件清单 + 活性数。
 
         * **活性 = 被写过且现在还在**（只读不算活性：压缩后真正干活还需要
-          重新读；它们不占分裂单元、不计入上限）。
+          重新读；它们不占分域单元、不计入上限）。
         * **非 LIVE 文件也必须挂满**（2026-09-14 用户口径："非 LIVE 文件也是
           必须填满的"——磁盘上没了不等于没用：临时测试脚本验过什么、结果如何，
           是后面装配上下文要用的结论）。
@@ -3343,7 +3368,7 @@ class _MaintenanceMixin:
             g = groups[path]
             refs = " ".join(g["refs"]) or "无"
             # **轮数**（2026-09-15）：叶子（单文件单轮）不写描述、多轮/多文件的
-            # 节点才写满三件——产物体量直接减半，少撞端点输出预算（截断是分裂
+            # 节点才写满三件——产物体量直接减半，少撞端点输出预算（截断是分域
             # 失败的头号来源）。轮号从块 ID（`R3-B2`）里机械派生，零额外数据。
             rounds_hit = sorted({str(r).split("-")[0] for r in (g["refs"] or [])
                                  if str(r).startswith("R")})
@@ -3369,7 +3394,7 @@ class _MaintenanceMixin:
             "- 活性文件清单（**路径**就是归属依据：节点的 `path`/`paths` 写它所在的"
             "目录前缀或文件路径，Runtime 按**最深前缀**机械分配——你**不用**逐文件"
             "列清单；`Lxx` 只是行号提示，写编号也行。"
-            "LIVE=被写过且现在还在，只读/已删的不是分裂单元）："
+            "LIVE=被写过且现在还在，只读/已删的不是分域单元）："
         ]
         lines += live_lines or ["  （无——当前无任何活性文件）"]
         lines.append(
@@ -3378,7 +3403,7 @@ class _MaintenanceMixin:
         )
         lines.append(
             f"- 非 LIVE 文件清单（`Hxx` = 编号；共 {len(hist_lines)} 个；"
-            "**不是分裂单元、不计入上限**——磁盘上没了不等于没用：它们承载早期工作的"
+            "**不是分域单元、不计入上限**——磁盘上没了不等于没用：它们承载早期工作的"
             "结论，后面装配上下文要用。**归属由 Runtime 机械挂载**（挂到最近的活性"
             "兄弟下），你**不需要**填 history_files）："
         )
@@ -3386,11 +3411,11 @@ class _MaintenanceMixin:
         return lines, n
 
     def _extract_domains(self, content: str, ordered: list):
-        """从分裂分析响应提取产物：优先 submit_domains 调用参数，回退
+        """从分域分析响应提取产物：优先 submit_domains 调用参数，回退
         正文 JSON。返回 (domains, unassigned, split_assessment) 或 None。
 
         空 domains 是合法结果（判不可分/全链单子时域列表为空），不能当
-        失败丢弃——2026-09-11 实测：合法的"不可分"响应被当无产物，分裂
+        失败丢弃——2026-09-11 实测：合法的"不可分"响应被当无产物，分域
         静默落空。只有解析不出任何 dict 状态才算无产物。
         """
         state = None
@@ -3402,11 +3427,11 @@ class _MaintenanceMixin:
             try:
                 state = json.loads(raw)
             except json.JSONDecodeError:
-                # **截断 → 本次不分裂**（2026-09-15 用户拍板，口径变更）：
-                # "不可以给我错误分裂，错误分裂不如不分裂"——截断的产物是**残树**，
+                # **截断 → 本次不分域**（2026-09-15 用户拍板，口径变更）：
+                # "不可以给我错误分域，错误分域不如不分域"——截断的产物是**残树**，
                 # 落下去就是错的域树与错的 agent（实测"抢救出 22 个完整节点"正是
                 # 这种残树）。故只**记录**，不落产物：整理结果照常生效，这一批
-                # 不产生域树，等下一次水位满时再判断要不要分裂。
+                # 不产生域树，等下一次水位满时再判断要不要分域。
                 # （旧口径是抠出写完的部分让"至少能落地"——用户判定那是更坏的结果。）
                 salvaged = _salvage_state_json(raw) or {}
                 state = None
@@ -3424,13 +3449,13 @@ class _MaintenanceMixin:
                 n = len(salvaged.get("domains") or [])
                 self.task.record(
                     "split_skipped",
-                    f"分裂产物被截断（抢救出 {n} 个节点也不可信）——**本次不分裂**："
-                    f"保留整理后的结构，等下一次水位再判断是否分裂"
-                    f"（用户口径：错误分裂不如不分裂）",
+                    f"分域产物被截断（抢救出 {n} 个节点也不可信）——**本次不分域**："
+                    f"保留整理后的结构，等下一次水位再判断是否分域"
+                    f"（用户口径：错误分域不如不分域）",
                 )
                 if self.on_progress:
                     self.on_progress(
-                        "⏸ 分裂产物被截断 → 本次不分裂（保留整理结果，下批再判断）")
+                        "⏸ 分域产物被截断 → 本次不分域（保留整理结果，下批再判断）")
             return None
         # **空壳判定**（2026-09-11）：截断到只剩 {} 的 arguments 能解析成功，
         # 但产物键一个都没有——那不算"空域合法"，是无产物。
@@ -3440,7 +3465,7 @@ class _MaintenanceMixin:
         ):
             return None
         domains = _MaintenanceMixin._dedupe_domains(state.get("domains") or [])
-        # **职责表合并**（2026-09-15 用户口径："分裂只需要写结构树和每个 agent 的
+        # **职责表合并**（2026-09-15 用户口径："分域只需要写结构树和每个 agent 的
         # 职责"）：职责写在产物的**最后一节**（`responsibilities: {节点名: 职责}`），
         # 树在前、职责在后——流被端点掐断时只丢尾部几条描述（有文件开头兜底），
         # 树与路径完好。以前描述内联在节点里，截断会**连整棵树的那个节点一起丢**。
@@ -3515,11 +3540,11 @@ class _MaintenanceMixin:
     def _parallel_maintenance(
         self, batch: list[dict], base: list[dict]
     ) -> tuple:
-        """水位维护管线：整理 → 分裂（串行两阶段，2026-09-10 用户定稿）。
+        """水位维护管线：整理 → 分域（串行两阶段，2026-09-10 用户定稿）。
 
-        原并行双路（各自骑 base 快照）改为串行追加：分裂作为整理对话的
-        纯追加延续——org 刚跑完 KV 全热，分裂白得完整整理产物（12K+），
-        只付自己的指令 ~1.5K。**org 失败则 split 跳过**（分裂依赖整理
+        原并行双路（各自骑 base 快照）改为串行追加：分域作为整理对话的
+        纯追加延续——org 刚跑完 KV 全热，分域白得完整整理产物（12K+），
+        只付自己的指令 ~1.5K。**org 失败则 split 跳过**（分域依赖整理
         质量，失败批次不产出）。
 
         缓存代价（2026-09-11 两轮实测，均为本会话 history 的 llm_call 对账）：
@@ -3538,7 +3563,7 @@ class _MaintenanceMixin:
         * 恒定时代（R11 改回默认，21:29 重启后生效，§16 复测）：org
           98,954 / 90,112（91.1%）、split 106,714 / 98,944（92.7%）。
           split 的 cached 98,944 ≈ org 的 prompt 98,954——org 那一段几乎
-          100% 被继承，split 只付自己新增的 7,770 tok（分块地图 + 分裂
+          100% 被继承，split 只付自己新增的 7,770 tok（分块地图 + 分域
           指令），纯追加继承按设计工作。残余 ~9% 未命中是**固有成本**：
           尾部信封（TaskState/文件地图/todo）+ 整理指令与分块地图必然是
           新 token；working 调用能到 97% 是因为它每步只付"一步增量"，
@@ -3565,7 +3590,7 @@ class _MaintenanceMixin:
         def stage(text: str) -> None:
             """往**直播流**报一句阶段状态（2026-09-13 用户报"卡到回答中了"）。
 
-            整理 + 分裂是真发 LLM 调用的（实测一批 106 秒），这段时间一个分片都
+            整理 + 分域是真发 LLM 调用的（实测一批 106 秒），这段时间一个分片都
             不推 —— 界面停在"回答中…"不动，看起来像卡死。报一句阶段名，让运行线
             说得清在干什么。CLI 侧只是多两行提示，无副作用。
             """
@@ -3591,9 +3616,9 @@ class _MaintenanceMixin:
             if not results["org"]:
                 return  # org 失败：split 跳过（依赖整理质量）
             try:
-                stage("分裂分析…")
+                stage("分域分析…")
                 for rr in batch:
-                    rr["split_state"] = "running"      # 界面上可见"分裂中"
+                    rr["split_state"] = "running"      # 界面上可见"分域中"
                 self._persist_rounds()
                 results["split"] = self._split_rounds(
                     batch, box.get("exchange"), base
@@ -3630,7 +3655,7 @@ class _MaintenanceMixin:
         )
         # 落盘由 `_persist_rounds` 统一"先重读盘 + 并集合并"（§86）：整理改异步
         # 之后，维护线程（旧 agent）与下一轮的 agent 会同时写 task.json，而两边写
-        # 的都是整份文件——不合并就会互相覆盖（最坏：刚算出来的分裂产物被抹掉）
+        # 的都是整份文件——不合并就会互相覆盖（最坏：刚算出来的分域产物被抹掉）
         thread.start()
         thread.join(self._org_maint_timeout)
         timed_out = thread.is_alive()
@@ -3673,7 +3698,7 @@ class _MaintenanceMixin:
                 r["merged_anchor"] = pending["merged_anchor"]
             if pending.get("merged_skip"):
                 r["merged_skip"] = pending["merged_skip"]
-            # 分裂分析产物（Level 1：落档 + 落实为注册表条目）
+            # 分域分析产物（Level 1：落档 + 落实为注册表条目）
             if pending.get("domains"):
                 # **入口校验**（2026-09-12 用户口径，worklog §62）：F2 一个文件
                 # 只能一个域、F3 现有文件必须 100% 分完。不过就**拒收**——不落
@@ -3708,12 +3733,12 @@ class _MaintenanceMixin:
                     if self.task is not None:
                         self.task.record(
                             "split_defect",
-                            "分裂产物被拒收（根基缺陷，需人工查整理/分裂/重组）："
+                            "分域产物被拒收（根基缺陷，需人工查整理/分域/重组）："
                             + "；".join(defects[:8]),
                         )
                     if self.on_progress:
                         self.on_progress(
-                            "⛔ 分裂产物被拒收：" + "；".join(defects[:3])
+                            "⛔ 分域产物被拒收：" + "；".join(defects[:3])
                         )
                     continue
                 # **落点预演**（2026-09-13，worklog §78）：产物内部合规 ≠ 落进
@@ -3743,12 +3768,12 @@ class _MaintenanceMixin:
                         if self.task is not None:
                             self.task.record(
                                 "split_defect",
-                                "分裂产物被拒收（落点会造成跨条目 F2 违反）："
+                                "分域产物被拒收（落点会造成跨条目 F2 违反）："
                                 + "；".join(cross[:6]),
                             )
                         if self.on_progress:
                             self.on_progress(
-                                "⛔ 分裂产物被拒收（归属重叠）：" + "；".join(cross[:3])
+                                "⛔ 分域产物被拒收（归属重叠）：" + "；".join(cross[:3])
                             )
                         continue
                 r["domains"] = pending["domains"]
@@ -3783,7 +3808,7 @@ class _MaintenanceMixin:
                                 )
                             self.task.record(
                                 "maintenance",
-                                "registry：分裂产物落实为注册表条目——"
+                                "registry：分域产物落实为注册表条目——"
                                 + "，".join(detail),
                             )
                     self._record_split_lifecycle(pending["domains"])
@@ -3814,11 +3839,11 @@ class _MaintenanceMixin:
         if uncovered:
             shown = "、".join(uncovered[:10]) + ("…" if len(uncovered) > 10 else "")
             lines.append(
-                f"- 分裂覆盖缺口：{len(uncovered)} 个文件未落在任何域"
+                f"- 分域覆盖缺口：{len(uncovered)} 个文件未落在任何域"
                 f"（掉主 agent 兜底桶）：{shown}"
             )
         else:
-            lines.append("- 分裂覆盖缺口：无（所有文件块都有域认领）")
+            lines.append("- 分域覆盖缺口：无（所有文件块都有域认领）")
         over = gap.get("overlapped_rounds") or []
         if over:
             counts = gap.get("round_domain_counts") or {}
@@ -3837,7 +3862,7 @@ class _MaintenanceMixin:
         口径订正（2026-09-12，worklog §44.3-3）：`views.view_watermarks` 给的是
         **材料口径**（块的一行式重建），而水位与经济判据里的 `B` 是**装配口径**
         （`last_context_estimate`，含块内事件全文）——二者实测差 12–17.7×。
-        混用的后果是同一份材料给出方向相反的两个结论（仪器报"值得拆"，按装配
+        混用的后果是同一份材料给出方向相反的两个结论（仪器报"值得分"，按装配
         口径应为负）。故此处以装配口径为准：逐视图调 `_assemble_view_messages`
         实测（零 LLM、毫秒级；与 `maint_health` 的 A/B 行同一函数、同一算法）。
 
@@ -3848,7 +3873,7 @@ class _MaintenanceMixin:
         **同一份共享历史**（未 fork）或**自己的 fork 基线**（已 fork）——`B` 与
         `B′` 于是是**同一个数**，"拆了之后比拆前更大"的旧读数（`_assemble_view_messages`
         按域重切，实测 B=32,287 → B′=134,510）是**一条运行时不再走的路**，拿它进
-        经济判据只会恒报"不拆"。故 V4 下按真实字节量：未 fork 者量共享装配，
+        经济判据只会恒报"不分"。故 V4 下按真实字节量：未 fork 者量共享装配，
         已 fork 者量其 fork 基线。
         """
         material = views_module.view_watermarks(
@@ -3887,28 +3912,28 @@ class _MaintenanceMixin:
         return out
 
     def _split_view_watermarks(self) -> list[str]:
-        """逐层分裂的硬数据行（零 LLM）：各视图自身体量 + 是否到自己的水位。
+        """逐层分域的硬数据行（零 LLM）：各视图自身体量 + 是否到自己的水位。
 
-        水位口径（plan §13.1）：**分裂后水位按视图各自计量**——故子视图到达
-        自己的水位时按同一套机制在它内部再裂一层（`A-1` → `A-1-1`），终态
+        水位口径（plan §13.1）：**分域后水位按视图各自计量**——故子视图到达
+        自己的水位时按同一套机制在它内部再分一层（`A-1` → `A-1-1`），终态
         「只操作单个文件为止」。判据归机制（Runtime 给体量事实）、语义归模型
         （这一摊活是否真已分成互不相干的两条线）。
 
         **口径 = 装配口径**（2026-09-12 订正）：与水位、`B` 同源；括号内附材料
-        口径供对照。主 agent 不出现在这里——它是兜底桶，不参与「拆不拆自己」。
+        口径供对照。主 agent 不出现在这里——它是兜底桶，不参与「分不分自己」。
         """
         domains = registry_module.latest_domains(self.rounds)
         if not domains:
             return []
         try:
             marks = self._view_assembly_watermarks(domains, self._org_watermark)
-        except Exception as error:  # noqa: BLE001——硬数据不可用不该让分裂分析失败
+        except Exception as error:  # noqa: BLE001——硬数据不可用不该让分域分析失败
             # 不静默：口径降级/不可用必须留痕，否则模型是在"没有体量事实"的
-            # 情况下做分裂判断，而人看不见这件事（worklog §44.3-4 的教训）。
+            # 情况下做分域判断，而人看不见这件事（worklog §44.3-4 的教训）。
             if self.task is not None:
                 self.task.record(
                     "maintenance",
-                    f"分裂硬数据不可用（{error!r}），本批分裂按无体量事实进行",
+                    f"分域硬数据不可用（{error!r}），本批分域按无体量事实进行",
                 )
             return []
         lines = ["- 各视图自身体量（装配口径；括号内为材料口径，两者不可混用）："]
@@ -3917,8 +3942,8 @@ class _MaintenanceMixin:
         ):
             if name == views_module.MAIN_AGENT_ID:
                 continue
-            over = "**已到自身水位 → 考虑在其内部再裂一层**" if mark.get("over") \
-                else "未到水位（不拆）"
+            over = "**已到自身水位 → 考虑在其内部再分一层**" if mark.get("over") \
+                else "未到水位（不分）"
             degraded = "（口径降级：仅材料口径）" if mark.get("degraded") else ""
             lines.append(
                 f"  - {name}：{int(mark.get('tokens') or 0):,} tok"
@@ -3931,7 +3956,7 @@ class _MaintenanceMixin:
         return lines
 
     def _record_split_lifecycle(self, domains: list) -> None:
-        """分裂生命周期动作 + 经济判据（机械算式，零 LLM，2026-09-12）。
+        """分域生命周期动作 + 经济判据（机械算式，零 LLM，2026-09-12）。
 
         依据 plan §13.2/§13.3：四动作里第一版只做 split / no split，
         且「发现职责」与「创建 Agent」是两个动作——故这里只**算与记**：
@@ -3939,7 +3964,7 @@ class _MaintenanceMixin:
           已有 = 延续 → no split）；
         * status 按材料事实落（该域名下有命中轮 → active，否则 dormant）；
         * 经济判据 `(B − B′) × N_future − C_split` 逐域给读数，
-          为负者只记录不拆（不是错误，是"现在还不值得拆"）。
+          为负者只记录不分（不是错误，是"现在还不值得分"）。
 
         `B` 取本轮装配体量实测值（`last_context_estimate`）；`B′` 取该域视图
         **装配口径**体量（与 `B` 同源；2026-09-12 订正前用材料口径，二者实测差
@@ -3952,7 +3977,7 @@ class _MaintenanceMixin:
             marks = self._view_assembly_watermarks(domains)
         except Exception as error:  # noqa: BLE001——记账失败不能拖垮 promote
             self.task.record(
-                "maintenance", f"分裂生命周期：视图体量不可用（{error!r}），跳过记账"
+                "maintenance", f"分域生命周期：视图体量不可用（{error!r}），跳过记账"
             )
             return
         actions = split_lifecycle_module.plan(
@@ -4079,7 +4104,7 @@ class _MaintenanceMixin:
     def _split_repair_messages(
         messages: list[dict], content: str, ordered: list, evidence: str
     ) -> Optional[list]:
-        """分裂阶段的"带诊断重发"输入（与 org 对称，2026-09-11 补齐）。"""
+        """分域阶段的"带诊断重发"输入（与 org 对称，2026-09-11 补齐）。"""
         return _MaintenanceMixin._repair_messages(
             messages, content, ordered, evidence,
             _SPLIT_SUBMIT_TOOL, _SPLIT_REPAIR_HINT,
@@ -4100,7 +4125,7 @@ class _MaintenanceMixin:
             （没有 tool_call_id 可回，只能走 user 角色）。
 
         messages 一字不动，只在其后追加——这次调用因此骑满前缀缓存。
-        org/split 两阶段共用本实现（2026-09-11 泛化：分裂此前只有留痕、
+        org/split 两阶段共用本实现（2026-09-11 泛化：分域此前只有留痕、
         无恢复路径，与 org 不对称）。
         """
         fixed = list(messages)
@@ -4161,8 +4186,8 @@ class _MaintenanceMixin:
 
         为什么必须有它（worklog-20260911.md §11）：19:43 那次失败只留下
         `org=False` 一行，产物与原因都没留——事后只能靠重跑一次（213K
-        token 的输入）才查出来是 JSON 第 5069 字符处未转义引号。分裂阶段
-        早有同类留痕（"分裂无产物：失败现场留痕"），整理路漏了。
+        token 的输入）才查出来是 JSON 第 5069 字符处未转义引号。分域阶段
+        早有同类留痕（"分域无产物：失败现场留痕"），整理路漏了。
         """
         for tc in ordered or []:
             if tc.get("name") != "submit_organization":

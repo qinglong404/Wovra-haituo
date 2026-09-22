@@ -3,8 +3,8 @@
 ```text
 P1 自己的文件（清单内）：读/写/改/删
 P2 别人的文件：只读
-P4 分裂之前（注册表里只有主 agent）：主 agent 全权
-P5 分裂之后：主 agent 权限与子 agent 相同
+P4 分域之前（注册表里只有主 agent）：主 agent 全权
+P5 分域之后：主 agent 权限与子 agent 相同
 F5 新文件：谁创建谁拥有（创建成功即写进创建者的清单）
 ```
 
@@ -40,7 +40,7 @@ from ._helpers import _StubLLM
 
 
 def _split_task(tmp_path, monkeypatch) -> Task:
-    """一个已经分裂过的任务：工具层管 src/a.py，前端管 webui/x.js。"""
+    """一个已经分域过的任务：工具层管 src/a.py，前端管 webui/x.js。"""
     (tmp_path / "tasks").mkdir(exist_ok=True)
     monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path / "tasks")
     monkeypatch.setattr("wovra.tools.safety.PROJECT_ROOT", tmp_path)
@@ -70,12 +70,12 @@ def _call(agent: Agent, name: str, args: dict) -> str:
 
 
 def test_no_sub_agents_main_has_full_rights(tmp_path, monkeypatch):
-    """P4：分裂之前（注册表里只有主 agent）主 agent 全权。"""
+    """P4：分域之前（注册表里只有主 agent）主 agent 全权。"""
     (tmp_path / "tasks").mkdir(exist_ok=True)
     monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path / "tasks")
     monkeypatch.setattr("wovra.tools.safety.PROJECT_ROOT", tmp_path)
     (tmp_path / "anything.txt").write_text("原内容\n", encoding="utf-8")
-    task = Task.create(goal="未分裂")
+    task = Task.create(goal="未分域")
     agent = _agent(task, registry_module.MAIN_AGENT_ID)
 
     out = _call(agent, "write_file", {"path": "anything.txt", "content": "改掉了"})
@@ -131,7 +131,7 @@ def test_new_file_is_claimed_by_creator(tmp_path, monkeypatch):
 
 
 def test_main_agent_is_equal_to_sub_agents_after_split(tmp_path, monkeypatch):
-    """P5：分裂之后主 agent 权限**与子 agent 相同**（不能改别人的文件）。"""
+    """P5：分域之后主 agent 权限**与子 agent 相同**（不能改别人的文件）。"""
     task = _split_task(tmp_path, monkeypatch)
     agent = _agent(task, registry_module.MAIN_AGENT_ID)
 

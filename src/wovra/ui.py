@@ -378,10 +378,10 @@ def status(status_value: str, width: int | None = None) -> str:
 def _registry_lines(registry: list | None, ledger: dict | None = None) -> list[str]:
     """机械渲染 Agent 注册表（零 LLM）。
 
-    注册表是"分裂产物的下游消费者"最早的一处：域树由分裂分析产出，
+    注册表是"分域产物的下游消费者"最早的一处：域树由分域分析产出，
     promote 时翻译成条目（`registry.build_entries`），这里给人看。
     描述与所有权文件域是路由的依据，必须可见——否则用户无法判断
-    分裂质量（"分出来之后能不能用"）。缩进按路径 ID 的层级。
+    分域质量（"分出来之后能不能用"）。缩进按路径 ID 的层级。
 
     per-agent 账（2026-09-12 用户口径「每个子 agent 有自己的轮次、步数、
     上下文窗口与占比」）来自 `views.agent_ledger`——**派生**：**答复轮** = 谁
@@ -478,7 +478,7 @@ def _agent_stat_line(stat: dict) -> str:
 def _round_account_line(task) -> str:
     """会话级轮账一行：**按阶段分**——总轮数 = Σ各阶段轮数（恒等式）。
 
-    分裂前那一段整段记、不归任何 agent；分裂后按落点归（§58 用户口径）。
+    分域前那一段整段记、不归任何 agent；分域后按落点归（§58 用户口径）。
     """
     try:
         from .views import round_account
@@ -516,7 +516,7 @@ def _domain_view_lines(task) -> list[str]:
 
     为什么必须可见：域视图是"装配按域分化"的材料层——它决定每个子 agent
     看得到什么。用户若看不到"每个域拿到多少块、多大体量、账本切到几条"，
-    就无法判断分裂质量（同注册表栏的理由）。
+    就无法判断分域质量（同注册表栏的理由）。
     """
     try:
         from .views import build_views, human_report
@@ -580,7 +580,7 @@ def report_view(task, children: list[dict] | None = None) -> str:
     else:
         lines.append("-（无）")
 
-    lines += ["", "## Agent 注册表（分裂产物，机制三）"]
+    lines += ["", "## Agent 注册表（分域产物，机制三）"]
     acc_line = _round_account_line(task)
     if acc_line:
         lines.append(f"- {acc_line}")
@@ -597,7 +597,7 @@ def report_view(task, children: list[dict] | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
-# ---- 维护进度视图（整理 / 分裂）---------------------------------------------
+# ---- 维护进度视图（整理 / 分域）---------------------------------------------
 
 
 def _org_watermark() -> int:
@@ -630,12 +630,12 @@ def _last_context_estimate(task) -> int | None:
 
 
 def maint_view(task) -> str:
-    """维护进度视图：整理（organization）与分裂（split）的机械渲染。
+    """维护进度视图：整理（organization）与分域（split）的机械渲染。
 
     全部来自 Task.rounds 与 history 的确定性字段，零 LLM 成本：
     * 整理 = 每轮 org_state（done/pending/failed/未触发）+ 整理代次 +
       pending_org 暂存残留 + 水位参考（usage 记账里的最近一次上下文体量）；
-    * 分裂 = split_assessment（可分裂性/原因）+ 域归属（domains/unassigned）；
+    * 分域 = split_assessment（可分域性/原因）+ 域归属（domains/unassigned）；
     * 批次记账 = history 里 kind=="maintenance" 的启动/结束记录
       （org/split 成败、批次范围、输入快照、硬上限）。
     """
@@ -679,9 +679,9 @@ def maint_view(task) -> str:
             f"- 最近一次上下文体量 ≈ {ctx:,}（整理触发线 {_org_watermark():,}）"
         )
 
-    lines += ["", "## 分裂（split）：结构树"]
-    # 2026-09-14 口径：分裂产物 = **结构树**（节点 + 文件 + 保底块归宿），
-    # 交付给代码去决定"分不分"；模型侧不再有"可分裂/不可分裂"的判定字段。
+    lines += ["", "## 分域（split）：结构树"]
+    # 2026-09-14 口径：分域产物 = **结构树**（节点 + 文件 + 保底块归宿），
+    # 交付给代码去决定"分不分"；模型侧不再有"可分域/不可分域"的判定字段。
     # 老的会话仍带 split_assessment（判定 + 域），这里兼容展示。
     tree_rounds, fail_rounds = [], []
     for r in rounds:
@@ -691,7 +691,7 @@ def maint_view(task) -> str:
         elif r.get("split_assessment") or po.get("split_assessment"):
             fail_rounds.append(r)
     if not tree_rounds and not fail_rounds:
-        lines.append("-（尚无分裂分析产物——整理批次完成后会附带结构树）")
+        lines.append("-（尚无分域分析产物——整理批次完成后会附带结构树）")
     for r, po in tree_rounds:
         doms = [d for d in (r.get("domains") or po.get("domains") or [])
                 if isinstance(d, dict)]
@@ -745,7 +745,7 @@ def maint_view(task) -> str:
             + (f"（{reason[:100]}{'…' if len(reason) > 100 else ''}）" if reason else "")
         )
 
-    lines += ["", "## Agent 注册表（分裂产物，机制三）"]
+    lines += ["", "## Agent 注册表（分域产物，机制三）"]
     acc_line = _round_account_line(task)
     if acc_line:
         lines.append(f"- {acc_line}")

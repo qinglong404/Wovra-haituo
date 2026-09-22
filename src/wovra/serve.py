@@ -255,7 +255,7 @@ def agent_stats(
       转交点分段。
     * **消费**：实记（`agent_cost_map`，落账时就带执行方）；历史轮没有分账段
       时该 agent 的消费为 0 且 `cost_known=False`，不编数。
-    * 整理/压缩/分裂开销**不在这里**：那是运行时账（`org=`/`compaction=`），
+    * 整理/压缩/分域开销**不在这里**：那是运行时账（`org=`/`compaction=`），
       不摊给任何 agent。
     """
     main_id = main_id or registry_module.MAIN_AGENT_ID
@@ -401,8 +401,8 @@ def _round_seq_for(agent, content: str | None) -> int:
 def _build_turn_agent(task):
     """这一轮用的 agent：**整理异步**（与 chat 同款，见 worklog §86）。
 
-    **为什么必须异步**（用户 2026-09-13 当场质疑："整理、分裂不是异步吗？怎么会
-    卡我和 AI 对话呢？"）：整理 + 分裂是真发两次 LLM 调用的（实测一批 org 75s +
+    **为什么必须异步**（用户 2026-09-13 当场质疑："整理、分域不是异步吗？怎么会
+    卡我和 AI 对话呢？"）：整理 + 分域是真发两次 LLM 调用的（实测一批 org 75s +
     split 31s = **106 秒**，硬上限 900s）。`close_round()` 里就会触发它：
 
     * `async_organization=False`（原先 serve 就是这么配的）→ 在**这一轮的作业
@@ -658,7 +658,7 @@ _WEB_HELP = """网页斜杠命令（零模型成本，除 /c 续跑外均为本�
   /undo /撤销       撤销最近一条开放轮（含其全部事件；已闭合轮不可撤）
   /todo /阶段 /计划 跳到计划页
   /report /报告     跳到时间线页
-  /maint /维护 /进度整理与分裂进度（右侧抽屉）
+  /maint /维护 /进度整理与分域进度（右侧抽屉）
   /bg [编号]        后台任务：查看状态与增量输出
   /bg stop 编号     停止某个后台任务
   /help             显示本帮助"""
@@ -828,7 +828,7 @@ def usage_totals(history: list[dict] | None) -> dict:
     """从 history 的 llm_call 行汇总用量，并保留逐行序列（前端画图用）。
 
     `ttft_work_sum` / `ttft_work_n` = **干活轮**的 TTFT 有效样本（均值用）。
-    为什么要单列（2026-09-15 用户报"TTFT 虚大"）：整理/分裂的批量调用输入
+    为什么要单列（2026-09-15 用户报"TTFT 虚大"）：整理/分域的批量调用输入
     8–20 万 tok，首字延迟本来就有 15–123s（实测 orgtest 一条 organization
     ttft=123.3s），和干活轮的 ~4s 平均在一起会把均值抬飞——那个数该回答
     "我这轮等多久"，不是"后台批量整理需要多久"。没有首字的调用（`nofirst=1`）
@@ -881,16 +881,16 @@ _MAINT_STALE_AFTER = 900 + 300
 
 
 def maint_state(data: dict) -> dict:
-    """维护（整理/分裂）在不在跑、跑到哪一步、多久了、上次结果是什么。
+    """维护（整理/分域）在不在跑、跑到哪一步、多久了、上次结果是什么。
 
     为什么要它（2026-09-15 用户报"没有 UI 进度提示"）：维护跑在**后台线程**里，
     轮一闭合作业就结束了——前端原来的 `/plan` 轮询以"有作业在跑"为前提，于是
-    整理 + 分裂这一两分钟里页面**一点反馈都没有**（实测一批 89s：org 57s +
+    整理 + 分域这一两分钟里页面**一点反馈都没有**（实测一批 89s：org 57s +
     split 32s，用户看到的就是"卡住了"）。
 
     状态全部**从盘上现取**（零新机制、零 LLM）：
     * 轮的 `org_state == "pending"` → 整理中；`split_state ∈ {running, deferred}`
-      → 分裂中（`ready` 是**终态**、不是"在跑"，见下面 `splitting` 处；这两个字段
+      → 分域中（`ready` 是**终态**、不是"在跑"，见下面 `splitting` 处；这两个字段
       本来就是维护线程写的）；
     * history 里最后一条「启动：批次 …」（其后没有「结束：」）→ 在跑，并给出
       起始时刻算已耗时；**V4 也写这同一对**（2026-09-18 补：之前 V4 不写，
@@ -903,21 +903,21 @@ def maint_state(data: dict) -> dict:
     rounds = [r for r in (data.get("rounds") or []) if isinstance(r, dict)]
     pending = [r.get("seq") for r in rounds
                if str(r.get("org_state") or "") == "pending"]
-    # **只认"在飞"**（2026-09-21 修）：`ready` 是**终态**，不是"在跑"——分裂分析
+    # **只认"在飞"**（2026-09-21 修）：`ready` 是**终态**，不是"在跑"——分域分析
     # 一写完就盖上、之后一直粘着（`_maybe_split_v4` 的批次过滤正是
     # `not in ("ready",)`，落点那一侧把 `running` 改写成 `ready` 表示"分析完成"）。
-    # 把它算成"分裂中"，凡是**分裂过一次**的会话，此后每次维护都被报成"分裂"，
+    # 把它算成"分域中"，凡是**分域过一次**的会话，此后每次维护都被报成"分域"，
     # 而实际在做的是结算（整理）——实测会话 20260918-165925-fe2e72：5 轮全 `ready`，
-    # 一有维护就在跑就报 `phase="分裂"`（前端显示"⛏ 分裂中…"）。
+    # 一有维护就在跑就报 `phase="分域"`（前端显示"⛏ 分域中…"）。
     # `deferred` 留着：那是"产物就绪、等轮边界生效"，确实还没落地。
     splitting = [r.get("seq") for r in rounds
                  if str(r.get("split_state") or "") in ("running", "deferred")]
     last_defect = ""
-    # V4 分裂失败的**持久来源**（轮字段抗并发写丢行；history 只是旁证）
+    # V4 分域失败的**持久来源**（轮字段抗并发写丢行；history 只是旁证）
     for r in rounds:
         if str(r.get("split_state") or "") == "failed":
             note = str(r.get("split_note") or "").strip()
-            last_defect = f"分裂失败：{note}" if note else "分裂失败（无原因记录）"
+            last_defect = f"分域失败：{note}" if note else "分域失败（无原因记录）"
             break
     since = ""
     batch = ""
@@ -947,7 +947,7 @@ def maint_state(data: dict) -> dict:
             elapsed = 0
     # **未收尾的启动不等于"正在跑"**（2026-09-15 做 README 截图时实测到的）：维护
     # 跑在后台线程里，进程被杀（重启/崩溃）就不会写「结束：」——旧逻辑于是让界面
-    # 永远显示"分裂中…已 1380s"。判据：超过维护硬上限（900s）+ 余量还没结束 →
+    # 永远显示"分域中…已 1380s"。判据：超过维护硬上限（900s）+ 余量还没结束 →
     # 视为**上次没正常收尾**，不再显示进行中（给出说明比一个假的进度条诚实）。
     if since and elapsed > _MAINT_STALE_AFTER:
         return {"active": False, "phase": "", "since": since, "elapsed": elapsed,
@@ -961,7 +961,7 @@ def maint_state(data: dict) -> dict:
         unsettled = [r for r in rounds
                      if str(r.get("end_state")) == "completed"
                      and str(r.get("note_state")) != "done"]
-        phase = ("分裂" if splitting
+        phase = ("分域" if splitting
                  else ("整理" if (pending or unsettled) else "收尾"))
     return {"active": bool(since), "phase": phase, "since": since,
             "elapsed": elapsed, "org_pending": pending, "splitting": splitting,
@@ -1068,7 +1068,7 @@ def session_summary(task_id: str, data: dict) -> dict:
 
 
 def pending_views(task_id: str, domain: str = "") -> dict | None:
-    """物化"待生效"分裂产物的域视图（内存模拟生效，绝不落盘）。
+    """物化"待生效"分域产物的域视图（内存模拟生效，绝不落盘）。
 
     暂存中的域还没并入注册表，正常路径取不到视图。这里：Task.load（走真实
     加载器，含块结构迁移）→ 把 agent._persist_rounds 换成空操作 → 在内存里
@@ -1196,7 +1196,7 @@ def pending_views(task_id: str, domain: str = "") -> dict | None:
         out[0]["alt_messages"] = alt_msgs
         out[0]["alt_truncated"] = alt_trunc
     if not out and _pre_settle is not None:
-        # 无分裂产物（或视图降级）：至少给出"当前装配"一档，别让抽屉空着
+        # 无分域产物（或视图降级）：至少给出"当前装配"一档，别让抽屉空着
         msgs, total, trunc = [], 0, 0
         for m in _pre_settle:
             raw = _content_text(m.get("content"))
@@ -1253,7 +1253,7 @@ def _shared_views_payload(agent, task) -> dict:
 
     **数字要现算，不能拿上次实测充数**（2026-09-20 用户："显示延迟……不要将除了
     文本替换以外的内容，放在新轮生效"）：原先 fork 支路直接把注册表里的 `ctx_cur`
-    （**它上次真跑时**的观测）当体量报出去——整理/分裂改完、材料早变了，界面还显示
+    （**它上次真跑时**的观测）当体量报出去——整理/分域改完、材料早变了，界面还显示
     老数（实测会话 20260918-165925-fe2e72：A 的段落档已折到 7.8K，界面仍写 113.6K）。
     口径与共享支路一致：**装配一遍现算**（同一把 `_estimate_messages` 尺子），
     并把 `ctx_cur` 另存为 `measured` 供前端标"· 实测（上次装配）"。
@@ -1443,7 +1443,7 @@ def _live_file_paths(rounds: list[dict]) -> list[str]:
     """机械重算"被写过且还在"的文件（与维护侧 `_live_files` 同口径，零 LLM）。
 
     前端用它给结构树标**漏项**：活性文件必须落在某个节点里；只读文件不在
-    此列（用户口径 2026-09-14：只读不是分裂对象，压缩后要用会重新读）。
+    此列（用户口径 2026-09-14：只读不是分域对象，压缩后要用会重新读）。
     """
     from . import blocks as blocks_module
     from . import lifecycle as lifecycle_module
@@ -1458,10 +1458,10 @@ def _live_file_paths(rounds: list[dict]) -> list[str]:
 
 
 def _split_meta(r: dict, live_files: list[str] | None = None) -> dict | None:
-    """分裂结果（已落实的轮字段 + 尚未落实的 pending_org）——机械透出。
+    """分域结果（已落实的轮字段 + 尚未落实的 pending_org）——机械透出。
 
     2026-09-14 口径：产物是**结构树**（节点 + files + 保底块归宿），
-    供前端渲染核对；模型侧不再有"可分裂/不可分裂"判定字段（老会话可能
+    供前端渲染核对；模型侧不再有"可分域/不可分域"判定字段（老会话可能
     仍带 split_assessment，原样透出）。`live_files` 是机械事实，前端拿它
     对结构树标漏项。
     """
@@ -1555,8 +1555,8 @@ def _round_meta(r: dict, usage: dict | None = None,
                 maint_running: bool = False) -> dict:
     """轮元数据（不含 events 原文——16MB 级会话事件按需单轮取）。
 
-    `stage` = 该轮属于哪个阶段（0 = **分裂前**，i≥1 = 第 i 次分裂生效之后）——
-    显示按阶段分，且分裂前的轮**不归任何 agent**（§58）。
+    `stage` = 该轮属于哪个阶段（0 = **分域前**，i≥1 = 第 i 次分域生效之后）——
+    显示按阶段分，且分域前的轮**不归任何 agent**（§58）。
 
     `maint_running` = 服务端的维护在不在跑（`maint_state(data)["active"]`）——判
     "整理中"必须带上它，否则"水位没到"会被误报成"整理中"（见 `_note_pending_for`）。
@@ -1571,16 +1571,16 @@ def _round_meta(r: dict, usage: dict | None = None,
         "fail_reason": str(r.get("fail_reason") or ""),
         # 整理状态：折算规则见 `_org_state_of`（**唯一折算点**）
         "org_state": _org_state_of(r, maint_running),
-        # 分裂状态（2026-09-15）：running/ready/deferred/stale/rejected/failed/done——
+        # 分域状态（2026-09-15）：running/ready/deferred/stale/rejected/failed/done——
         # 维护只写 history 时会被并发写覆盖（见 worklog §106），落到轮上才可见、可查。
         "split_state": r.get("split_state") or "",
-        # 分裂失败的原因（落轮字段，抗并发写丢 history 行）
+        # 分域失败的原因（落轮字段，抗并发写丢 history 行）
         "split_note": r.get("split_note") or "",
         "org_generation": r.get("org_generation", 1),
         "steps_used": r.get("steps_used"),
         "active_view": r.get("active_view") or "",
         # V4：每轮一段话（note）＝ 给人看的叙事；folded = 该轮已折叠成段落进装配。
-        # `note_segments` = 分裂后一轮多 agent 时的分段产物（每家一段，按事件顺序）。
+        # `note_segments` = 分域后一轮多 agent 时的分段产物（每家一段，按事件顺序）。
         "note": r.get("note") or {},
         "note_segments": r.get("note_segments") or [],
         # "这一轮在等用户拍什么板"（V4 §3.7 连续性）：没产出就没有这个字段
@@ -1638,7 +1638,7 @@ def session_meta(task_id: str, data: dict) -> dict:
     meta["registry"] = data.get("registry") or []
     # 跨条目归属互斥体检（2026-09-13，worklog §78）：**只报不改**——旧会话的
     # 数据原样保留（用户口径），但一个文件同时挂在两个 agent 名下这件事不该
-    # 静默躺在页面上。新分裂由 promote 的落点预演拦住，不会再长出这种条目。
+    # 静默躺在页面上。新分域由 promote 的落点预演拦住，不会再长出这种条目。
     meta["registry_defects"] = registry_module.registry_defects(meta["registry"])
     # **公共文件**（2026-09-18 用户口径）：结构树没认领的活性文件——谁都能先动手，
     # 第一次写/改的那个 agent 得所有权。页面上要让这件事看得见（不然"这个文件归谁"
@@ -1762,7 +1762,7 @@ def _v4_view_bytes(agent, task, view: str) -> tuple[list[dict] | None, str]:
 def view_messages(task_id: str, view: str) -> dict | None:
     """物化某个 agent 的上下文（= 路由到它时模型所见，确定性派生）。
 
-    用于人工检查分裂后的上下文是否正确。view 先按域名再按 id 尝试。
+    用于人工检查分域后的上下文是否正确。view 先按域名再按 id 尝试。
     """
     from .agent import MODE_MANAGED
     from .cli.prompt import _build_agent  # 懒导入：避免 cli↔serve 循环依赖
@@ -1794,7 +1794,7 @@ def view_messages(task_id: str, view: str) -> dict | None:
     if msgs is None:
         return {"view": view, "available": False, "messages": [],
                 "total_chars": 0,
-                "note": "无分裂产物或视图降级：装配走全量路径（无独立视图）"}
+                "note": "无分域产物或视图降级：装配走全量路径（无独立视图）"}
     return {"view": view, "available": True,
             "messages": [{"role": m.get("role"),
                           "content": m.get("content", "")} for m in msgs],
@@ -1838,10 +1838,10 @@ def context_dump(task_id: str, mode: str = "view",
         else:
             got = agent._assemble_view_messages(view, task.rounds or [])
             if got is None:
-                # 无独立视图（未分裂/视图降级）：回退到主装配——用户要的是
+                # 无独立视图（未分域/视图降级）：回退到主装配——用户要的是
                 # "这个 agent 现在看到什么"，不是一句"不可用"
                 msgs = agent._assemble_messages(deliver=False)
-                note = (f"{view} 无独立视图（未分裂或走全量路径）——"
+                note = (f"{view} 无独立视图（未分域或走全量路径）——"
                         "以下为主装配视图（整理/压缩生效后）")
             else:
                 msgs = got
@@ -2094,7 +2094,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json({
                 "todo": data.get("todo") or {},
                 "todo_log": todo_log(data),
-                # **还在整理的轮**（2026-09-13）：整理/分裂改成异步之后（§86），
+                # **还在整理的轮**（2026-09-13）：整理/分域改成异步之后（§86），
                 # 轮结束不代表维护结束——前端靠这个轻量字段知道"什么时候可以
                 # 刷新看新注册表"，不必反复拉整份 session_meta。
                 "org_pending": [r.get("seq") for r in rounds
@@ -2124,8 +2124,8 @@ class _Handler(BaseHTTPRequestHandler):
                 "forked": any(bool(int((e or {}).get("forked_at") or 0))
                               for e in (data.get("registry") or [])
                               if isinstance(e, dict)),
-                # 维护进度（整理/分裂在后台跑，轮闭合作业就没了——界面靠它
-                # 显示"整理中…/分裂中…（已 Ns）"，见 `maint_state`）
+                # 维护进度（整理/分域在后台跑，轮闭合作业就没了——界面靠它
+                # 显示"整理中…/分域中…（已 Ns）"，见 `maint_state`）
                 "maint": maint_state(data),
             })
         mtree = re.fullmatch(r"/api/sessions/([^/]+)/tree", path)

@@ -2,11 +2,11 @@
 
 ## 它解决什么
 
-分裂产物被拒（或过期回入水位前的老数据）时，那批轮的 `org_state` 停在 `done`：
+分域产物被拒（或过期回入水位前的老数据）时，那批轮的 `org_state` 停在 `done`：
 `_unorganized_rounds()` 只收 `""`/`pending`/`failed`，于是它们**再也不会被整理**，
 会话就永久没有可用域树（实测 20260914-181519-0d3875：R1-R6 done、产品被拒、
 注册表只有 Main）。本工具把这些轮改回 `org_state=failed` —— 下一次水位维护会把
-它们与新轮一起重新整理+分裂，产物就能覆盖全部材料、正常落地。
+它们与新轮一起重新整理+分域，产物就能覆盖全部材料、正常落地。
 
 判据（只挑真正需要重做的）：
 * `org_state == "done"`（整理过）；
@@ -70,7 +70,7 @@ def main() -> int:
         "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "kind": "maintenance",
         "detail": ("requeue_split_batch：把已整理但无域树的轮回入水位"
-                   f"（{[r.get('seq') for r in pick]}）——下批维护重做整理+分裂"),
+                   f"（{[r.get('seq') for r in pick]}）——下批维护重做整理+分域"),
     })
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\n已落盘。备份：{backup}")

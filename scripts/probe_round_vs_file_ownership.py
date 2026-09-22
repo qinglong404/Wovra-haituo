@@ -6,7 +6,7 @@
 匹配（`views.ownership` 判据 2），匹配不到就落主 agent（判据 4）。所以要看：
   1. 每一轮的 active_view 是什么；
   2. 那些文件块实际判给了谁；
-  3. 分裂的硬数据里到底有没有"哪个域碰了哪些文件"（有 → 模型能认领；没有 → 机制缺件）。
+  3. 分域的硬数据里到底有没有"哪个域碰了哪些文件"（有 → 模型能认领；没有 → 机制缺件）。
 
 用法：`uv run --no-sync python scripts/probe_round_vs_file_ownership.py <会话ID>`
 """
@@ -46,7 +46,7 @@ def main() -> int:
         if len(fs) > 6:
             print(f"       …另有 {len(fs)-6} 个")
 
-    print("\n=== 分裂的硬数据里有没有'哪个域碰了哪些文件' ===")
+    print("\n=== 分域的硬数据里有没有'哪个域碰了哪些文件' ===")
     try:
         lines = V.split_coverage_lines(task.rounds, task.registry)  # type: ignore[attr-defined]
         print("  split_coverage_lines 存在，" + f"{len(lines)} 行：")
@@ -54,7 +54,7 @@ def main() -> int:
             print("   " + str(x)[:100])
     except Exception as exc:  # noqa: BLE001
         print(f"  （{type(exc).__name__}: {exc}）")
-        # 退一步：找喂给分裂的其他硬数据函数
+        # 退一步：找喂给分域的其他硬数据函数
         names = [n for n in dir(V) if "split" in n.lower() or "coverage" in n.lower()
                  or "hard" in n.lower()]
         print("  views 里可疑的硬数据入口：" + "、".join(names))

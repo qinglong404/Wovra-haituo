@@ -1,6 +1,6 @@
 """渐近归属测试（2026-09-12 用户口径）。
 
-背景：整理/分裂在后台跑的那段时间里，用户可能又发了几轮输入；它们到达时
+背景：整理/分域在后台跑的那段时间里，用户可能又发了几轮输入；它们到达时
 活跃域树还是空的（或旧的），路由只能判给主 agent。产物一生效，就必须按
 同一套路由逻辑**补判**归位——只把上下文归过去，不重做活，归完再处理新一轮。
 
@@ -75,7 +75,7 @@ def test_ownership_rules_for_block_kinds():
 def test_settle_views_reattributes_maintenance_window_rounds(monkeypatch):
     """维护窗口内到达的轮：产物生效后按文件命中补判归位，零 LLM 调用。
 
-    场景（用户口径的场景）：后台跑整理/分裂期间用户又发了 R2、R3——那时还
+    场景（用户口径的场景）：后台跑整理/分域期间用户又发了 R2、R3——那时还
     没有域树，一律判给了主 agent；产物一生效，按同一套逻辑补判归位。
 
     （夹具注意：产物必须在构造 Agent **之前**挂到轮上——`Agent.__init__`
@@ -163,7 +163,7 @@ def test_settle_is_noop_when_switch_off(monkeypatch):
 
 
 def test_settle_without_domains_does_nothing(monkeypatch):
-    """还没有分裂产物时补判不做（无机可用，不允许瞎猜）。"""
+    """还没有分域产物时补判不做（无机可用，不允许瞎猜）。"""
     monkeypatch.setenv(routing_module.ACTIVE_VIEW_ENV, "1")
     task = Task.create(goal="g")
     task.rounds = [_chat_round(1, "随便说句")]

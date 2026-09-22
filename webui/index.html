@@ -469,7 +469,7 @@ details.hist .ev{padding:10px 14px 12px;font-size:12px;color:var(--tx2);line-hei
 .tname{color:var(--tx)}
 .tcount{margin-left:auto;font-size:9.5px;color:var(--tx3);background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:0 7px}
 .tkids{padding-left:14px;border-left:1px solid var(--line);margin-left:14px}
-/* 分裂结构树：**一棵长出来的树**（根在上、分类往下长）。文字颜色 = 这个分类当前归谁
+/* 分域结构树：**一棵长出来的树**（根在上、分类往下长）。文字颜色 = 这个分类当前归谁
    —— 树只长不改，agent 与职责随时可变，两者各自演化。连接线用 ::before/::after 画，
    最后一支的竖线只到分叉处（否则会多出一截悬空的线）。 */
 .dtree{margin-top:6px;font-size:12.5px}
@@ -865,7 +865,7 @@ async function loadSessions(){
     if(fv)fv.textContent=`后端启动 ${d.server_started||'—'} · 页面 ${document.lastModified}`;
     const sig=sessSig(SESSIONS);   // 数据没变就不重建：列表不再每 5 秒闪一次/跳一次
     if(sig!==SESS_SIG){SESS_SIG=sig;renderList()}
-    // **当前会话变了就重取元数据**（2026-09-18 修）：维护/分裂跑在**服务端后台线程**里，
+    // **当前会话变了就重取元数据**（2026-09-18 修）：维护/分域跑在**服务端后台线程**里，
     // 轮一闭合就没有作业了——而元数据原先只在"开着轮"或"有人手动刷新"时才重取，于是
     // ① 结构树落地后**项目页要手动刷新**才见；② 维护条停在最后一次读数（"⏳ 整理中…已 0s"）。
     // 这条 5 秒轮询是**空闲时唯一在跑的通道**，拿当前会话的摘要做签名，一变就重画。
@@ -915,7 +915,7 @@ async function loadSessions(){
    不清就会把上一个会话的维护进度/失败提示/视图投影/附件/签名缓存带到新会话上——
    表现就是"换了个会话，那条消息还挂在上面"。
    清单与理由（漏一个就还会出现同类现象）：
-   * `MAINT` / `MAINT_DISMISSED`：维护进度条与分裂失败提示（用户报的那条）；
+   * `MAINT` / `MAINT_DISMISSED`：维护进度条与分域失败提示（用户报的那条）；
    * `MAINT_WATCH`：上一个会话的"等维护跑完"轮询——不清会继续替旧会话拉 `/plan`，
      拉回来又覆盖新会话的 MAINT（**最隐蔽的一条**）；
    * `_pv` / `VIEWSIZES`：上下文投影（按会话算的，签名同号不同会话会误命中）；
@@ -981,7 +981,7 @@ async function select(id){
    两处口径（2026-09-15 用户两问）：
    * `工具调用`**替代了原来的"总步数"**——步 = 一次 LLM 交互，跟"LLM 调用"基本重复；
      工具调用数才看得出**并行度**（一步里并行调多个工具 → 工具调用 ÷ LLM 调用 > 1）。
-   * `TTFT 均值`只统计**干活轮**（`ttft_work_*`）：整理/分裂的批量调用输入 8–20 万
+   * `TTFT 均值`只统计**干活轮**（`ttft_work_*`）：整理/分域的批量调用输入 8–20 万
      tok，首字延迟本来就有 15–123s，混进来会把均值抬飞（用户报"虚大"的来源之一）。 */
 function renderKpis(u,rounds,tools,live){
   const hit=fmtP(u.cached||0,(u.cached||0)+(u.miss||0));
@@ -994,7 +994,7 @@ function renderKpis(u,rounds,tools,live){
     ['缓存命中',hit,''], ['LLM 调用',fmtN(u.calls||0),'次'],
     ['轮次',rounds||0,'轮'], ['工具调用',fmtN(tools||0),'次'],
     ['TTFT 均值',(tc?(tsum/tc).toFixed(1):'—'),'s',
-     '只统计干活轮的调用（整理/分裂的批量调用输入巨大、首字必然更慢，不计）；'
+     '只统计干活轮的调用（整理/分域的批量调用输入巨大、首字必然更慢，不计）；'
      +'TTFT = 从发出请求到模型吐出第一个分片——思考是流式到达的，所以不含思考时长'],
   ];
   $('#kpis').innerHTML=cells.map(([k,v,sfx,tip])=>
@@ -1202,17 +1202,17 @@ function renderTab(){
   if(TAB==='models')return renderModels(c);
 }
 
-/* 分裂状态徽标（2026-09-15）：维护把状态落到轮上（`split_state`），这里显示成轮头 chip。
+/* 分域状态徽标（2026-09-15）：维护把状态落到轮上（`split_state`），这里显示成轮头 chip。
    "待生效"=产物就绪但还在等轮闭合（口径：生效都在轮边界）；"已回入水位"=材料过期、
    下批重整（不是根基缺陷）。 */
 const SPLIT_BADGE={
-  running:['<span class="seg" title="分裂分析进行中：模型正在产出域树（与整理同一次维护的第二阶段）">分裂中…</span>',''],
-  ready:['<span class="seg" style="color:var(--gold)" title="分裂产物已就绪，等待本轮闭合后生效（生效只在轮边界，轮内不改历史字节）">分裂待生效</span>',''],
-  deferred:['<span class="seg" style="color:var(--gold)" title="分裂产物已就绪；有轮正在进行，按轮边界纪律等它闭合后生效">分裂待生效</span>',''],
-  stale:['<span class="seg bad" title="分裂产物按旧材料做的、已过期：批次已回入水位，下批重整（不是根基缺陷，无需人工介入）">分裂过期·已回入水位</span>',''],
-  rejected:['<span class="seg bad" title="分裂产物被拒收（根基缺陷：文件重叠/空域等），需人工查整理/分裂">分裂被拒收</span>',''],
-  skipped:['<span class="seg" title="本次未分裂：产物被截断或覆盖不全（不可信），已放弃——保留整理后的结构，等下一次水位再判断是否分裂（口径：错误分裂不如不分裂）">本次未分裂</span>',''],
-  failed:['<span class="seg bad" title="分裂分析没拿到可用产物：本批不生成域树，等下一批重试（具体原因见 title）">分裂失败</span>',''],
+  running:['<span class="seg" title="分域分析进行中：模型正在产出域树（与整理同一次维护的第二阶段）">分域中…</span>',''],
+  ready:['<span class="seg" style="color:var(--gold)" title="分域产物已就绪，等待本轮闭合后生效（生效只在轮边界，轮内不改历史字节）">分域待生效</span>',''],
+  deferred:['<span class="seg" style="color:var(--gold)" title="分域产物已就绪；有轮正在进行，按轮边界纪律等它闭合后生效">分域待生效</span>',''],
+  stale:['<span class="seg bad" title="分域产物按旧材料做的、已过期：批次已回入水位，下批重整（不是根基缺陷，无需人工介入）">分域过期·已回入水位</span>',''],
+  rejected:['<span class="seg bad" title="分域产物被拒收（根基缺陷：文件重叠/空域等），需人工查整理/分域">分域被拒收</span>',''],
+  skipped:['<span class="seg" title="本次未分域：产物被截断或覆盖不全（不可信），已放弃——保留整理后的结构，等下一次水位再判断是否分域（口径：错误分域不如不分域）">本次未分域</span>',''],
+  failed:['<span class="seg bad" title="分域分析没拿到可用产物：本批不生成域树，等下一批重试（具体原因见 title）">分域失败</span>',''],
 };
 const ORG_BADGE={
   done:'<span class="badge b-done" title="这一轮已整理：它在上文里以一段话出现（原文仍在盘上、expand_history 可取回；省 token、保前缀缓存）">已整理</span>',
@@ -1668,11 +1668,11 @@ function showCmdOutput(title,text){
   pre.textContent=String(text).replace(/\x1b\[\[\d;]*m/g,'');   // 剥 ANSI
   const b=$('#d-body');b.innerHTML='';b.appendChild(pre);
 }
-/* 维护（整理/分裂）进度条（2026-09-15 用户报"没有 UI 进度提示"）。
+/* 维护（整理/分域）进度条（2026-09-15 用户报"没有 UI 进度提示"）。
    维护跑在**后台线程**里，轮闭合作业就结束了——旧前端在"没有作业"时停止轮询，
    于是那一两分钟页面毫无反馈（看起来像卡死）。`/plan` 现在带 `maint` 现算态，
    这里显示阶段 + 已耗时，并在**结束时给出结果**。
-   **失败/被拒收要常驻**（2026-09-18 用户："分裂炸了，前端也没有提示"）：以前
+   **失败/被拒收要常驻**（2026-09-18 用户："分域炸了，前端也没有提示"）：以前
    `notice` 只在"从活动变结束"那一次跳出来，还被 15s 尾部窗口限制——页面刷过一次
    或晚看一眼就再也看不到。现在 `last_defect` 有值就**一直挂着**，直到用户点 ✕。 */
 let MAINT=null;                       // 最近一次收到的 maint（{active,phase,elapsed,...}）
@@ -1693,8 +1693,8 @@ function renderMaintBar(){
   bar.classList.toggle('show',true);
   bar.classList.toggle('bad',bad);
   const tag=MAINT.active
-    ? (MAINT.phase==='分裂'?'⛏ 分裂中…':MAINT.phase==='整理'?'⏳ 整理中…':'⚙ 维护收尾…')
-    : (bad?'⛔ 分裂失败':'✓ 维护完成');
+    ? (MAINT.phase==='分域'?'⛏ 分域中…':MAINT.phase==='整理'?'⏳ 整理中…':'⚙ 维护收尾…')
+    : (bad?'⛔ 分域失败':'✓ 维护完成');
   const sub=MAINT.active
     ? `已 ${MAINT.elapsed||0}s · 后台跑，完成前不必等（可以继续看别的页签）`
     : esc(showDefect?defect:(MAINT.notice||''));
@@ -1792,7 +1792,7 @@ async function pollPlan(){
   // 「当前进行中的阶段（上）/ 已验收阶段（下）」，不必等这一轮结束。
   //
   // **为什么维护期间也要轮询**（2026-09-15 用户报"没有 UI 进度提示"）：整理 +
-  // 分裂跑在**后台线程**里，轮一闭合作业就结束了——旧门 `!LIVE.job` 于是让页面
+  // 分域跑在**后台线程**里，轮一闭合作业就结束了——旧门 `!LIVE.job` 于是让页面
   // 在这 1~2 分钟里彻底不动（实测一批 89s：org 57s + split 32s），看起来像卡死。
   // 现在维护在跑（`MAINT.active`）或刚结束（`_maintTail`）时继续拉。
   if(!CUR)return;
@@ -2011,7 +2011,7 @@ function liveGbox(seq,aid){
   }
   const c=$('#content');
   if(c&&prov.parentNode!==c){
-    // **按创建序挂回**（2026-09-14 修，用户报"分裂后运行中，下面的消息块老是跑到上面
+    // **按创建序挂回**（2026-09-14 修，用户报"分域后运行中，下面的消息块老是跑到上面
     // Main 中"）：`drawConv` 保活会把临时块摘下来，重挂时 `renderLive` 按 `who` 集合
     // 的顺序（**当前 actor 排第一**）逐个 append——接手方（B）的块就排到了主 agent
     // （Main）块的**后面/上面**，与时间顺序相反（用户看到的"下面的块跑到上面"）。
@@ -2506,7 +2506,7 @@ function drawConv(c,toBottom){
     flush();curSeq=seq;
     const d=CONV.cache[seq],m=metaBy[seq]||{};
     const ob=ORG_BADGE[m.org_state||'raw']||ORG_BADGE.raw;
-    // 分裂状态（存在才显示）；失败时把原因挂进 title——原因落在轮字段上，
+    // 分域状态（存在才显示）；失败时把原因挂进 title——原因落在轮字段上，
     // 即使并发生成时 history 行被覆盖，页面也看得到为什么失败
     const sb=roundSplitBadge(m,'seg');
     const evs=d.events||[];
@@ -2582,7 +2582,7 @@ function drawConv(c,toBottom){
         row.sb||'',
         (row.steps!=null&&row.steps!=='')?`<span class="seg">${row.steps} 步</span>`:'',
         `<span class="seg">${row.n} 事件</span>`,
-        row.stage===0?`<span class="seg" title="分裂前：这时还没有子 agent 可分，这一轮不归任何 agent（整段记）">分裂前</span>`:'',
+        row.stage===0?`<span class="seg" title="分域前：这时还没有子 agent 可分，这一轮不归任何 agent（整段记）">分域前</span>`:'',
         // 未闭合（2026-09-15）：这一轮没有产出最终回答（中断/步数用尽）——新输入会
         // 并入它、由当前执行方接手，不再重新判路由。跑着的时候不标（runline 在说）
         // 收尾那次重绘里 `LIVE.job` 还没撤（closing 已置）——所以要认 closing，
@@ -3315,7 +3315,7 @@ async function refreshAfterTurn(){
 }
 
 /* 后台维护的收尾观察（2026-09-13，worklog §86）。
-   整理/分裂现在是**异步**的：轮已经闭合、用户可以去说下一句，而维护还在后台跑
+   整理/分域现在是**异步**的：轮已经闭合、用户可以去说下一句，而维护还在后台跑
    （实测一批 106 秒，硬上限 900 秒）。它跑完会让产物落地（注册表长出子 agent、
    历史轮归位），界面得自己跟上——否则轮头上一直挂着「整理中」，用户以为没生效。
    有界轮询：每 3 秒一次、最多 200 次（10 分钟）就放弃；不再有在整理的轮时刷新
@@ -3338,7 +3338,7 @@ function watchMaintenance(){
   let n=0;
   MAINT_WATCH=setInterval(async()=>{
     // 上限 200 × 3s = **10 分钟**（2026-09-13 从 100 提到 200）：整理是异步的，
-    // 实测一批 106s（整理 75s + 分裂 31s），大会话更久；原先 5 分钟的上限会让
+    // 实测一批 106s（整理 75s + 分域 31s），大会话更久；原先 5 分钟的上限会让
     // 观察器**静默放弃**，页面就停在"整理中"不再刷新（用户以为卡死）
     if(++n>200||!CUR){clearInterval(MAINT_WATCH);MAINT_WATCH=0;return}
     let d=null;
@@ -3459,9 +3459,9 @@ async function deleteSession(id){
 }
 
 /* 轮状态（2026-09-17 用户口径："将每轮对话上面的状态信息，也显示到时间线中"）：
-   对话流轮头与时间线卡片共用同一套——段落行、tok/命中、落点、分裂/整理徽标。 */
+   对话流轮头与时间线卡片共用同一套——段落行、tok/命中、落点、分域/整理徽标。 */
 function noteLinesHtml(row){
-  // 段落：分裂前一轮一条；分裂后一轮多 agent 就每家一段（按事件顺序逐行）。
+  // 段落：分域前一轮一条；分域后一轮多 agent 就每家一段（按事件顺序逐行）。
   // 末尾再出「⏳ 等你答复」——这一轮结尾在等用户拍板什么（V4 连续性，防脱节）。
   const parts=((row.noteSegments||[]).length?row.noteSegments:[row.note]).filter(x=>x&&x.sentence);
   let html=parts.map(pt=>{
@@ -3494,7 +3494,7 @@ function roundSplitBadge(r,cls){
   let sb=(SPLIT_BADGE[(r&&r.split_state)||'']||[])[0]||'';
   if(!sb)return '';
   if(r.split_state==='failed'&&r.split_note){
-    sb=`<span class="${cls} bad" title="分裂失败：${esc(String(r.split_note).slice(0,300))}">分裂失败</span>`;
+    sb=`<span class="${cls} bad" title="分域失败：${esc(String(r.split_note).slice(0,300))}">分域失败</span>`;
   }
   return sb.replace(/class="seg/,`class="${cls}`);
 }
@@ -3525,8 +3525,8 @@ function renderTimeline(c){
       (r.t1&&r.t1!==r.t0?` → ${esc(fmtClock(r.t1))} · ${esc(fmtDur((Date.parse(r.t1)-Date.parse(r.t0))/1000))}`:'')+`</span>`:'';
     const sender=senderOf(r);
     const blocks=(r.blocks||[]).map(blockChip).join('');
-    // 状态徽标：与对话流轮头同一套（落点 / 分裂 / 整理 / 分裂前 / 未闭合 / 参与者 / @ / Σtok）
-    const preSplit=r.stage===0?`<span class="badge b-raw" title="分裂前：这时还没有子 agent 可分，这一轮不归任何 agent（整段记）">分裂前</span>`:'';
+    // 状态徽标：与对话流轮头同一套（落点 / 分域 / 整理 / 分域前 / 未闭合 / 参与者 / @ / Σtok）
+    const preSplit=r.stage===0?`<span class="badge b-raw" title="分域前：这时还没有子 agent 可分，这一轮不归任何 agent（整段记）">分域前</span>`:'';
     const unclosed=(r.end_state==null||r.end_state===''||r.end_state==='open')
       ?`<span class="badge b-pend" title="这一轮还没有产出最终回答（中断或步数用尽）">未闭合</span>`:'';
     const parts=(r.participants||[]).length
@@ -3672,7 +3672,7 @@ function toggleDesc(el){
 }
 function stateBadge(s){
   if(s==='live')return '<span class="fbadge" style="background:var(--live-bg);color:var(--pal-1)" title="LIVE：这份内容现在还在（被写过、没被删/重构）">LIVE</span>';
-  if(s==='read_only'||s==='readonly')return '<span class="fbadge" style="background:var(--ro-bg);color:var(--pal-0)" title="只读过：算历史，不是分裂单元">只读</span>';
+  if(s==='read_only'||s==='readonly')return '<span class="fbadge" style="background:var(--ro-bg);color:var(--pal-0)" title="只读过：算历史，不是分域单元">只读</span>';
   if(s==='dead')return '<span class="fbadge" style="background:var(--dead-bg);color:var(--pal-3)" title="已被删除/被取代：算历史">已删</span>';
   return '';
 }
@@ -3776,7 +3776,7 @@ function splitTreeHtml(){
   };
   if(!agents.length){
     return `<h3 class="sec">项目结构树</h3>
-      <div class="lcard"><div class="empty" style="padding:10px 14px">还没有分类——本会话尚未分裂出任何子 agent。</div></div>`;
+      <div class="lcard"><div class="empty" style="padding:10px 14px">还没有分类——本会话尚未分域出任何子 agent。</div></div>`;
   }
   // ── 层级：一律按 id（顶层 = 父 id 不在表里的那些）─────────────────────────
   const ids=new Set(agents.map(e=>String(e.id)));
@@ -3839,7 +3839,7 @@ function splitTreeHtml(){
     const lvl=String(n.id).split('-').length;       // A=1、A-1=2、A-1-1=3…
     const seen=firstSeen.get(String(n.name||''));
     const grew=(seen&&seen!==firstRound)
-      ?`<span class="fbadge" title="这一支是后面那次分裂（R${seen}）才长出来的">↑R${seen}</span>`:'';
+      ?`<span class="fbadge" title="这一支是后面那次分域（R${seen}）才长出来的">↑R${seen}</span>`:'';
     const q=files[0]||'';
     const tip=[`${n.id}　${n.name||''}`,`第 ${lvl} 级（id 定层级：A / A-1 / A-1-1…）`,
       `${files.length} 个活性文件${hist.length?` · ${hist.length} 个历史文件`:''}`,
@@ -3864,7 +3864,7 @@ function splitTreeHtml(){
       +(names.length?`（${esc(names.slice(0,3).join('、'))}${names.length>3?'…':''}）`:'');
   }).join('　｜　');
   // 只读/已删文件（Runtime 自动归类）**不是 agent**，不进层级——合并成一行汇总挂画布下面
-  // （用户口径："只读/已删的文件挂在「xx（Runtime 自动归类）」节点当记录"，它们不参与分裂）
+  // （用户口径："只读/已删的文件挂在「xx（Runtime 自动归类）」节点当记录"，它们不参与分域）
   const autoHist=[];
   splitRounds.forEach(r=>((r.split&&r.split.domains)||[]).forEach(d=>{
     if(!d||!d.runtime_auto)return;
@@ -3905,7 +3905,7 @@ function splitTreeHtml(){
         ${all.map(boxHtml).join('')}
       </div></div>
       ${evo?`<div style="margin-top:8px;font-size:11px;color:var(--tx3)">生长轨迹（只增不改）：${evo}</div>`:''}
-      ${autoHist.length?`<div style="margin-top:6px;font-size:11px;color:var(--tx3)">只读/已删文件（Runtime 自动归类）· ${autoHist.length} 个（挂这里当记录：不落主 agent、谁都不给写、不参与分裂）：${autoHist.slice(0,12).map(f=>`<span class="fd" style="opacity:.6">${esc(f)}</span>`).join('')}${autoHist.length>12?'…':''}</div>`:''}
+      ${autoHist.length?`<div style="margin-top:6px;font-size:11px;color:var(--tx3)">只读/已删文件（Runtime 自动归类）· ${autoHist.length} 个（挂这里当记录：不落主 agent、谁都不给写、不参与分域）：${autoHist.slice(0,12).map(f=>`<span class="fd" style="opacity:.6">${esc(f)}</span>`).join('')}${autoHist.length>12?'…':''}</div>`:''}
       ${notInTreeOwned.length?`<div style="margin-top:6px;color:var(--tx3);font-size:11px">另有 ${notInTreeOwned.length} 个活性文件没进这棵树，但**有归属**（在某个 agent 名下或在公共区）——正常，不需要处理：${esc(notInTreeOwned.slice(0,8).join('、'))}${notInTreeOwned.length>8?'…':''}</div>`:''}
     </div>`;
 }
@@ -3942,22 +3942,22 @@ function ctxViz(){
   const total=keys.reduce((a,k)=>a+(by[k].prompt||0),0)||1;
   const usage=keys.map(k=>{
     const e=by[k],col=PURPOSE_COLOR[k]||'var(--read-tx)',pct=(e.prompt/total*100);
-    const lab={working:'对话',organization:'整理',compaction:'压缩',split:'分裂',
+    const lab={working:'对话',organization:'整理',compaction:'压缩',split:'分域',
       consult:'咨询',empty_stream:'空响应重试'}[k]||k;
     return `<div class="viz-view"><span class="mono" style="color:${col};flex-shrink:0;width:76px">${esc(lab)}</span>
       <span class="viz-bar"><i style="width:${pct.toFixed(1)}%;background:${col}"></i></span>
       <span class="mono" style="color:var(--tx3);font-size:10px;flex-shrink:0">${e.calls} 次 · ${fmtN(e.prompt)} tok · ${pct.toFixed(1)}%</span></div>`;
   }).join('')||'<div class="empty" style="padding:8px 0">无调用账</div>';
-  // ④ 分裂结构树（多层级：内部节点=语义层，叶子=活性文件；叶子下挂非 LIVE/保底块/用户块）
+  // ④ 分域结构树（多层级：内部节点=语义层，叶子=活性文件；叶子下挂非 LIVE/保底块/用户块）
   return `<h3 class="sec">上下文与整理可视化</h3>
     <div class="viz-card">
       <div class="viz-lab">轮整理状态 <span style="color:var(--tx3);font-weight:400">（${rl.length} 轮：${Object.entries(counts).map(([k,v])=>`${ORG_NAME[k]||k} ${v}`).join(' · ')}）</span></div>
       <div class="org-strip">${strip||'<span style="color:var(--tx3);font-size:11px">暂无轮</span>'}</div>
       <div class="viz-legend">${Object.entries(ORG_COLOR).filter(([k])=>k).map(([k,c])=>
         `<span class="lg"><i style="background:${c}"></i>${ORG_NAME[k]}</span>`).join('')}</div>
-      <div class="viz-lab" style="margin-top:14px">${(VIEWSIZES&&VIEWSIZES.shared)?'各 agent 职责与文件 <span style="color:var(--tx3);font-weight:400">（V4 取消重组：上下文只有一份共享历史，按 agent 分的只有职责与文件归属）</span>':((VIEWSIZES&&VIEWSIZES.forked)?'各 agent 上下文与职责 <span style="color:var(--tx3);font-weight:400">（V4：首次激活即 fork，各家自己一份——公共快照 ＋ 自己的职责）</span>':'重组上下文 · 子 agent 视图 <span style="color:var(--tx3);font-weight:400">（各 agent 装配视图体量 / 模型窗口；分裂后每个域一条）</span>')}</div>
+      <div class="viz-lab" style="margin-top:14px">${(VIEWSIZES&&VIEWSIZES.shared)?'各 agent 职责与文件 <span style="color:var(--tx3);font-weight:400">（V4 取消重组：上下文只有一份共享历史，按 agent 分的只有职责与文件归属）</span>':((VIEWSIZES&&VIEWSIZES.forked)?'各 agent 上下文与职责 <span style="color:var(--tx3);font-weight:400">（V4：首次激活即 fork，各家自己一份——公共快照 ＋ 自己的职责）</span>':'重组上下文 · 子 agent 视图 <span style="color:var(--tx3);font-weight:400">（各 agent 装配视图体量 / 模型窗口；分域后每个域一条）</span>')}</div>
       <div>${bars||'<div class="empty" style="padding:8px 0">无注册表</div>'}</div>
-      <div class="viz-lab" style="margin-top:14px">调用开销构成 <span style="color:var(--tx3);font-weight:400">（整轮对话 vs 维护开销：整理/压缩/分裂）</span></div>
+      <div class="viz-lab" style="margin-top:14px">调用开销构成 <span style="color:var(--tx3);font-weight:400">（整轮对话 vs 维护开销：整理/压缩/分域）</span></div>
       <div>${usage}</div>
     </div>`;
 }
@@ -3966,7 +3966,7 @@ function renderProject(c){
   if(!META)return;
   const reg=META.registry||[];
   const status=fileStatusIndex();
-  // 待生效的分裂产物（暂存区里的域，尚未并入注册表）
+  // 待生效的分域产物（暂存区里的域，尚未并入注册表）
   const q=(window._treeQ||'').toLowerCase();
   const defects=META.registry_defects||[];
   const defectHtml=defects.length?`<div class="lcard" style="border-color:var(--red);margin-bottom:10px">
@@ -3974,8 +3974,8 @@ function renderProject(c){
     <div style="padding:8px 16px;font-size:12px;line-height:1.8;color:var(--tx2)">
       ${defects.slice(0,8).map(d=>`<div>· ${esc(d)}</div>`).join('')}
       ${defects.length>8?`<div style="color:var(--tx3)">…另有 ${defects.length-8} 条</div>`:''}
-      <div style="color:var(--tx3);margin-top:6px">这类冲突来自旧分裂（落点未做归属结算）——
-      数据原样保留不改写；新分裂在 promote 前做落点预演，重叠即拒收。</div>
+      <div style="color:var(--tx3);margin-top:6px">这类冲突来自旧分域（落点未做归属结算）——
+      数据原样保留不改写；新分域在 promote 前做落点预演，重叠即拒收。</div>
     </div></div>`:'';
   // **无主活性文件 = 公共 = 待认领**（2026-09-20 用户统一口径："无主文件，任何人可写，
   // 第一个写/改的人自动成为其主"）——并入"公共文件"显示，不再单独报 ⛔ 机制问题
@@ -4002,7 +4002,7 @@ function renderProject(c){
     <div style="padding:8px 16px;font-size:12px;line-height:1.8;color:var(--tx2)">
       ${pub.slice(0,10).map(p=>`<span class="fd" title="谁都能先动手；被谁第一次写/改就归谁，此后别人只能读">${esc(p)}</span>`).join('')}
       ${pub.length>10?`<div style="color:var(--tx3);margin-top:4px">…另有 ${pub.length-10} 个</div>`:''}
-      <div style="color:var(--tx3);margin-top:6px">谁第一次写/改它就归谁——<b>那一刻</b>就从这份名单里摘掉，此后别人只能读；与分裂无关。</div>
+      <div style="color:var(--tx3);margin-top:6px">谁第一次写/改它就归谁——<b>那一刻</b>就从这份名单里摘掉，此后别人只能读；与分域无关。</div>
       <div style="color:var(--tx3)">只读/已删的文件不在这里——它们挂在树上的「xx（Runtime 自动归类）」节点当记录，谁都不给写。</div>
     </div></div>`:'';
   const files=TREE.files.filter(f=>!q||f.p.toLowerCase().includes(q));
@@ -4041,10 +4041,10 @@ function renderProject(c){
       <div class="desc desc-clamp">${esc(a.description||'')}</div>
       ${(a.description||'').length>90?`<span class="chip" style="cursor:pointer;margin-top:4px" onclick="toggleDesc(this)">展开职责</span>`:''}
       ${(a.files||[]).map(f=>`<span class="fd" style="cursor:pointer" onclick="document.getElementById('tree-q').value='${esc(f)}';window._treeQ='${esc(f)}';renderTab()" title="它维护的文件（LIVE）——在左树中过滤">${esc(f)}</span>`).join('')}
-      ${(a.history_files||[]).length?`<details class="hist" style="margin-top:4px;width:100%"><summary style="font-size:10.5px;color:var(--tx3)">历史文件 ${a.history_files.length}（被取代/只读/已删——挂在它下面当记录，不单独分裂）</summary>
+      ${(a.history_files||[]).length?`<details class="hist" style="margin-top:4px;width:100%"><summary style="font-size:10.5px;color:var(--tx3)">历史文件 ${a.history_files.length}（被取代/只读/已删——挂在它下面当记录，不单独分域）</summary>
         <div style="margin-top:3px">${(a.history_files||[]).map(f=>`<span class="fd" style="opacity:.55">↳ ${esc(f)}</span>`).join('')}</div></details>`:''}
       ${!(a.files||[]).length&&!(a.history_files||[]).length?(a.file_domains||[]).map(f=>`<span class="fd" style="opacity:.7" title="旧口径的路径前缀（历史数据）">${esc(f)}</span>`).join(''):''}</div>`;
-  }).join('')||'<div class="empty" style="padding:14px 0">无注册表（未发生分裂）</div>';
+  }).join('')||'<div class="empty" style="padding:14px 0">无注册表（未发生分域）</div>';
   c.innerHTML=`
     <div class="proj">
       <div class="proj-left">
@@ -4133,15 +4133,15 @@ function fmtBytes(n){
 
 function renderRegistry(c){
   const reg=META.registry||[];
-  if(!reg.length){c.innerHTML='<div class="empty">无注册表（未发生分裂）</div>';return}
-  c.innerHTML='<h3 class="sec">Agent 注册表 · '+reg.length+'（'+(VIEWSIZES&&VIEWSIZES.shared?'V4：所有 agent 共用同一份共享历史，注册表只管职责与文件归属':(VIEWSIZES&&VIEWSIZES.forked?'V4：已 fork 的 agent 各有自己的上下文（未激活的仍是零成本待命），注册表管职责与文件归属':'查看上下文 = 路由到它时模型所见，用于检查分裂/重组'))+'）</h3><div class="reg-grid">'+
+  if(!reg.length){c.innerHTML='<div class="empty">无注册表（未发生分域）</div>';return}
+  c.innerHTML='<h3 class="sec">Agent 注册表 · '+reg.length+'（'+(VIEWSIZES&&VIEWSIZES.shared?'V4：所有 agent 共用同一份共享历史，注册表只管职责与文件归属':(VIEWSIZES&&VIEWSIZES.forked?'V4：已 fork 的 agent 各有自己的上下文（未激活的仍是零成本待命），注册表管职责与文件归属':'查看上下文 = 路由到它时模型所见，用于检查分域/重组'))+'）</h3><div class="reg-grid">'+
     reg.map(a=>`<div class="agent"><div class="top">
       <span class="st" style="background:${agentColor(a.id)};box-shadow:0 0 8px color-mix(in srgb,${agentColor(a.id)} 40%,transparent)" title="${esc(a.status)}"></span>
       <span class="id">${esc(a.id)}</span><span class="nm">${esc(a.name)}</span>
       ${(a.inbox||[]).length?`<span class="badge b-pend" style="margin-left:auto">✉ ${a.inbox.length}</span>`:''}</div>
       <div class="desc">${esc(a.description)}</div>
       ${(a.files||[]).map(f=>`<span class="fd" title="它维护的文件（LIVE）">${esc(f)}</span>`).join('')}
-      ${(a.history_files||[]).map(f=>`<span class="fd" style="opacity:.55" title="历史文件（被取代/只读/已删）——挂在它下面当记录，不单独分裂">${esc(f)}</span>`).join('')}
+      ${(a.history_files||[]).map(f=>`<span class="fd" style="opacity:.55" title="历史文件（被取代/只读/已删）——挂在它下面当记录，不单独分域">${esc(f)}</span>`).join('')}
       ${!(a.files||[]).length&&!(a.history_files||[]).length?(a.file_domains||[]).map(f=>`<span class="fd" style="opacity:.7" title="旧口径的路径前缀（历史数据）">${esc(f)}</span>`).join(''):''}
       <div style="margin-top:9px"><span class="chip acc" style="cursor:pointer" onclick="openViewDrawer('${esc(a.name||a.id)}','${esc(a.id)}')">查看上下文</span></div></div>`).join('')+'</div>';
 }
@@ -4210,10 +4210,10 @@ async function openPendingView(name){
       title="${esc(x.name||'')}"
       onclick="openPendingView('${esc(x.name||x.id||'')}')">上下文 · ${shortLab(x)}</span>`).join('');
     const altChip=mainEntry&&mainEntry.alt_messages?`<span class="chip ${altOn?'acc':''}" style="cursor:pointer"
-      title="分裂前的完整上下文（整理后全量装配）"
-      onclick="openPendingView('__alt__')">分裂前（整理后全量）</span>`:'';
+      title="分域前的完整上下文（整理后全量装配）"
+      onclick="openPendingView('__alt__')">分域前（整理后全量）</span>`:'';
     $('#d-sub').innerHTML=altChip+chips;
-    const cmp=(pick.is_main&&pick.alt_chars)?`　对照：全量装配 ${fmtN(pick.alt_count||0)} 条 / ${fmtN(pick.alt_chars)} 字符（分裂前口径）`:'';
+    const cmp=(pick.is_main&&pick.alt_chars)?`　对照：全量装配 ${fmtN(pick.alt_count||0)} 条 / ${fmtN(pick.alt_chars)} 字符（分域前口径）`:'';
     if(altOn){
       const fds2=fileChips(pick)
         ?`<div class="ctx-note">文件：${fileChips(pick)}</div>`:'';
@@ -4234,7 +4234,7 @@ async function openPendingView(name){
 }
 async function openViewDrawer(view,id){
   // 上下文对照抽屉：可切"当前装配"与"全量原文"（未压缩），
-  // 用于人工核对压缩/整理/分裂机制是否按预期生效
+  // 用于人工核对压缩/整理/分域机制是否按预期生效
   $('#mask').classList.add('open');$('#drawer').classList.add('open');
   $('#d-title').textContent='上下文对照 · '+(id||view||'主 agent');
   const mode=window._ctxMode||(view?'view':'view');
@@ -4281,7 +4281,7 @@ function renderUsage(c){
   const vsOf=a=>vs.find(x=>(x.id||'')===(a.agent||'')||(x.name||'')===prettyName(a.agent));
   const seenVs=new Set();
   const rowsAll=astats.map(a=>({kind:'stat',a,vs:vsOf(a)}));
-  // 分裂产出、尚未有运行时账的子 agent：也列出（视图体量已知，用量为空）
+  // 分域产出、尚未有运行时账的子 agent：也列出（视图体量已知，用量为空）
   for(const x of vs){
     if(x.is_main)continue;
     const dup=astats.some(a=>(a.agent||'')===(x.id||'')||prettyName(a.agent)===(x.name||''));
@@ -4291,10 +4291,10 @@ function renderUsage(c){
   }
   const acc=(META&&META.round_account)||null;
   const accTip=acc?`总 ${acc.total} 轮 = ${(acc.stages||[]).map(s=>s.label+' '+s.rounds).join(' + ')}`:'';
-  // 按**阶段**分：分裂前那一段整段记、不归任何 agent；分裂后按落点归
+  // 按**阶段**分：分域前那一段整段记、不归任何 agent；分域后按落点归
   const stageRows=(acc&&acc.stages)||[];
   const stageBlock=!stageRows.length?'':`
-    <h3 class="sec">轮账按阶段（总 ${acc.total} 轮 = 各阶段之和；**分裂前的轮不归任何 agent**——那时还没有子 agent 可分）</h3>
+    <h3 class="sec">轮账按阶段（总 ${acc.total} 轮 = 各阶段之和；**分域前的轮不归任何 agent**——那时还没有子 agent 可分）</h3>
     <table class="tbl"><thead><tr><th>阶段</th><th>轮号区间</th><th>轮数</th><th>归属</th></tr></thead>
     <tbody>${stageRows.slice(0,8).map(s=>{
       const counts=s.by_agent_counts||{};
@@ -4306,7 +4306,7 @@ function renderUsage(c){
         <td class="mono">${s.rounds}</td>
         <td>${own}${unm?'　'+unm:''}</td></tr>`;
     }).join('')}</tbody></table>
-    ${stageRows.length>8?`<div style="font-size:11.5px;color:var(--tx3)">…共 ${stageRows.length} 个阶段（长会话每代一次分裂，只列前 8 个）</div>`:''}`;
+    ${stageRows.length>8?`<div style="font-size:11.5px;color:var(--tx3)">…共 ${stageRows.length} 个阶段（长会话每代一次分域，只列前 8 个）</div>`:''}`;
   const agentTable=!rowsAll.length?'':`
     <h3 class="sec">按 agent 聚合${accTip?` · ${esc(accTip)}`:''}（轮数统一按**总轮 R 号**；消费按**调用方实记**——整理开销单列，不摊给任何 agent）</h3>
     <table class="tbl"><thead><tr>
@@ -4316,7 +4316,7 @@ function renderUsage(c){
         if(r.kind==='pending'){
           const x=r.x;
           return `<tr><td><span class="mono" style="color:${agentColor(x.id||x.name)}">${esc(x.id||'')}</span> <span class="mono" style="color:var(--tx3)">${esc(x.name||'')}</span></td>
-            <td class="mono" colspan="4" style="color:var(--tx3)">尚未接活（分裂产出，待路由到它才有轮次与用量）</td>
+            <td class="mono" colspan="4" style="color:var(--tx3)">尚未接活（分域产出，待路由到它才有轮次与用量）</td>
             <td class="mono" style="color:var(--acc)">${fmtN(x.tokens||0)}</td>
             <td class="mono">—</td><td class="mono">—</td><td class="mono">—</td></tr>`;
         }
@@ -4345,7 +4345,7 @@ function renderUsage(c){
         <span class="viz-bar"><i style="width:${share.toFixed(1)}%;background:${col}"></i></span>
         <span class="mono" style="color:var(--tx3);font-size:10px;flex-shrink:0">Σprompt ${fmtN(a.prompt||0)} · 输出 ${fmtN(a.completion||0)} · 命中 ${fmtP(a.cached||0,(a.cached||0)+(a.miss||0))} · 占比 ${share.toFixed(1)}%</span></div>`;
     }).join('')}</div>
-    <div style="font-size:11.5px;color:var(--tx3)">整理 / 压缩 / 分裂的开销**单列**（见下方维护开销账），不摊给任何 agent；老会话的落账行没有分账段，显示「未分账」。</div>`;
+    <div style="font-size:11.5px;color:var(--tx3)">整理 / 压缩 / 分域的开销**单列**（见下方维护开销账），不摊给任何 agent；老会话的落账行没有分账段，显示「未分账」。</div>`;
   c.innerHTML=
     stageBlock+
     agentTable+

@@ -61,7 +61,7 @@ def v4_enabled() -> bool:
 
     三件事一起生效：① **取消重组**（所有 agent 看同一份共享历史，不再按域重切）；
     ② **整理停用**（每轮的叙事由轮闭合处的 note 承担，org 那一路不再跑）；
-    ③ **分裂按活性文件画树**（不再带块地图/块归属）。
+    ③ **分域按活性文件画树**（不再带块地图/块归属）。
     `WOVRA_V4=0` 退回旧链路（对照与回滚用）。
     """
     return (os.environ.get("WOVRA_V4", "1") or "1").strip().lower() not in (
@@ -75,7 +75,7 @@ def compress_threshold() -> float:
 
 
 def org_watermark() -> int:
-    """整理水位（tok）：到线触发结算/分裂/折档。"""
+    """整理水位（tok）：到线触发结算/分域/折档。"""
     return _env_int("WOVRA_ORG_WATERMARK", 100000)
 
 
@@ -105,7 +105,7 @@ def fold_target() -> float:
 
 
 def org_maint_timeout() -> float:
-    """整理/分裂那一路的硬上限（秒）。"""
+    """整理/分域那一路的硬上限（秒）。"""
     return _env_float("WOVRA_MAINT_TIMEOUT", 900)
 
 

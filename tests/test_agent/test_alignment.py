@@ -1,6 +1,6 @@
 """③ 职责更新 / ④ 会合与传话线程 / ⑤ 用户 @ 与广播（worklog §65）。
 
-这三样都是"分裂之后怎么协作"，故测试都建在**已分裂**的任务上：
+这三样都是"分域之后怎么协作"，故测试都建在**已分域**的任务上：
 `工具层`(A) 管 src/a.py，`前端`(B) 管 webui/x.js。
 """
 
@@ -107,9 +107,9 @@ def test_thread_is_delivered_once_into_assembled_envelope(tmp_path, monkeypatch)
 
 
 def test_file_map_not_injected_before_any_split(tmp_path, monkeypatch):
-    """**还没分裂就不注入文件地图**（2026-09-13 用户口径）。
+    """**还没分域就不注入文件地图**（2026-09-13 用户口径）。
 
-    用户原话："现在还没有触发一次分裂，不需要路由，因此不需要这个东西。"
+    用户原话："现在还没有触发一次分域，不需要路由，因此不需要这个东西。"
     地图的用处是"谁维护哪些文件"（路由与权限的依据）；注册表里只有主 agent 时
     没有归属歧义、没有路由可走，注入纯属噪声，还白占一段前缀。
     """
@@ -121,18 +121,18 @@ def test_file_map_not_injected_before_any_split(tmp_path, monkeypatch):
     (tmp_path / "output").mkdir(exist_ok=True)
     (tmp_path / "output" / "tool_probe.txt").write_text(
         "# Wovra 工具连通性探针\n", encoding="utf-8")
-    task = Task.create(goal="未分裂")
+    task = Task.create(goal="未分域")
     agent = _agent(task, registry_module.MAIN_AGENT_ID)
-    # 分裂前主 agent 建的文件也会进它自己的清单（F5 谁创建谁拥有）——
+    # 分域前主 agent 建的文件也会进它自己的清单（F5 谁创建谁拥有）——
     # 用户看到的那条地图行正是这么来的
     agent._claim_new_file("output/tool_probe.txt")
     lines, sig = views_module.file_map_lines(agent.rounds, task.registry)
-    assert lines and sig, "地图本身算得出来——问题不在算，而在还没分裂就注入"
+    assert lines and sig, "地图本身算得出来——问题不在算，而在还没分域就注入"
     assert any("tool_probe" in ln for ln in lines)
 
     assert agent._inject_file_map_if_changed() is False
     assert agent.current_round["events"] == []
-    assert not task.file_map_sig, "没注入就不该盖章：分裂后第一张地图照样要进得来"
+    assert not task.file_map_sig, "没注入就不该盖章：分域后第一张地图照样要进得来"
 
 
 def test_persist_rebases_when_another_writer_touched_the_file(tmp_path, monkeypatch):
@@ -140,7 +140,7 @@ def test_persist_rebases_when_another_writer_touched_the_file(tmp_path, monkeypa
 
     整理改异步之后，后台维护线程（旧 agent）与下一轮的 agent 会**同时写同一份
     task.json**，而两边写的都是整份文件——后写的会把先写的盖掉。最坏的一种：
-    维护刚 promote 出来的分裂产物被下一轮的保存静默抹掉。
+    维护刚 promote 出来的分域产物被下一轮的保存静默抹掉。
 
     口径：保存前用一次 stat 判"盘上是不是别人写过"，是就重读 + **并集合并**；
     两边都这么做，于是谁最后写、写下去的都是双方的并集。
@@ -148,7 +148,7 @@ def test_persist_rebases_when_another_writer_touched_the_file(tmp_path, monkeypa
     import json as _json
     from wovra import task as task_module
 
-    task = _split_task(tmp_path, monkeypatch)          # 已分裂：Main/工具层/前端
+    task = _split_task(tmp_path, monkeypatch)          # 已分域：Main/工具层/前端
     agent = _agent(task, "工具层")
     agent.rounds[0]["org_state"] = "pending"
     agent._persist_rounds()
@@ -226,7 +226,7 @@ def test_file_map_injected_only_when_changed(tmp_path, monkeypatch):
 
 
 def test_file_notes_short_description_first_map_then_per_round(tmp_path, monkeypatch):
-    """文件的一句话描述（≤30 字）：**第一次由分裂产物自带，之后每轮 agent 自己改**。
+    """文件的一句话描述（≤30 字）：**第一次由分域产物自带，之后每轮 agent 自己改**。
 
     用户口径：不能"等好几回合才同步"——所以地图不是只在整理时刷新，而是
     干活的 agent 读/写/改文件时顺手把这句话改掉（`file_notes=路径=描述`），
@@ -235,7 +235,7 @@ def test_file_notes_short_description_first_map_then_per_round(tmp_path, monkeyp
     from wovra import views as views_module
 
     task = _split_task(tmp_path, monkeypatch)
-    # ① 第一次地图：分裂产物自带 file_notes
+    # ① 第一次地图：分域产物自带 file_notes
     registry_module.merge_into(task.registry, [
         {"name": "工具层", "files": ["src/a.py"],
          "file_notes": {"src/a.py": "工具层的边界判定与守卫——这一句写得特别长" * 3}},

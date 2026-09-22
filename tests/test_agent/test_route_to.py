@@ -280,7 +280,7 @@ def test_responsibility_table_shows_real_files_and_split_demands_boundaries():
 
     ① 全局职责表要给人**具体文件**：新口径是 `files`，此前只渲染 `file_domains`
        （新产物留空 → 表上写"未划定" → 主 agent 看不到各域管哪些文件，路由缺一半依据）；
-    ② 分裂指令与 `update_responsibility` 都要求写满三件：干什么/产出、**边界**、
+    ② 分域指令与 `update_responsibility` 都要求写满三件：干什么/产出、**边界**、
        **什么信号落到我这里**。
     """
     from wovra import routing

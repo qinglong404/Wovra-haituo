@@ -140,7 +140,7 @@ _PATCH_LIST_FIELDS = (
     "open_questions", "escalations", "experiments",
 )
 
-# 模型侧注入的节（2026-09-11 用户拍板：账本适配分裂的第一步）。
+# 模型侧注入的节（2026-09-11 用户拍板：账本适配分域的第一步）。
 #
 # `completed` **退出模型侧**，理由三条实测依据：
 # 1. 它是唯一无限增长的节——活会话实测 49 条 / 19,582 字符 / 14,005 tok，
@@ -153,7 +153,7 @@ _PATCH_LIST_FIELDS = (
 #    与 task.py 的报告渲染仍全量输出，本节不删数据、只不注入模型）。
 #
 # 留下的是"边界与待办"：目标/现状（render 的 head）+ 决策升级与待办实验
-# （**没有第二个注入点**，分裂后更是子 agent 唯一的升级通道）+ 其余台账。
+# （**没有第二个注入点**，分域后更是子 agent 唯一的升级通道）+ 其余台账。
 # decisions/known_issues/open_questions 暂留，待"装配按域分化"时按
 # file_domains 分片到各域视图（一并动装配，避免对同一段代码改两次）。
 _MODEL_SIDE_SECTIONS = (
@@ -164,7 +164,7 @@ _MODEL_SIDE_SECTIONS = (
 # 结案机制（2026-09-11 用户拍板）。状态账本此前**只增不减**——全链只有
 # 追加去重，没有任何删除/结案路径。实测代价：活会话 11 条 escalations 里
 # 8 条已结案仍挂着（400 已修并推送、幽灵误判已按 A 修完、v1/v3 双轨已废、
-# 分裂去留已拍板、旧定律清理已拍板、org 收窄已复议两次…），模型每轮都在
+# 分域去留已拍板、旧定律清理已拍板、org 收窄已复议两次…），模型每轮都在
 # 读它们，随时可能把已经做完的事重新拿来问一遍——**"现状账本"在缺结案
 # 机制时会退化成"没清理的收件箱"，化石会直接污染行动判断**。
 #
@@ -517,7 +517,7 @@ class Task:
     todo: dict = field(default_factory=dict)  # 阶段/工作项计划账本（深度恒 1）
     # agent 注册表（机制三）：路径 ID / 类别描述 / 所有权文件域 / 状态 /
     # 收件箱（单向通信的落信处）+ per-agent 运行时账（轮次/步数/上下文体量/
-    # 窗口，2026-09-12 3a）。默认只有主 agent；分裂执行时扩充
+    # 窗口，2026-09-12 3a）。默认只有主 agent；分域执行时扩充
     registry: list[dict] = field(default_factory=list)
     # ID 体系版本（2026-09-12）：1 = 旧（主 agent 占 `A`，顶层域 `A-1`…），
     # 2 = 新（主 agent = `Main`，顶层域 `A`、`B`、`C`…）。缺省按 1 读，
@@ -536,10 +536,10 @@ class Task:
     # `runtime_note` 事件**追加进历史**（于是它此后在前缀里，只付一次钱）。
     file_map_sig: str = ""
     # **公共文件**（2026-09-18 用户口径）：结构树里没被任何节点认领的活性文件
-    # 不再让整批分裂作废——它们进这里当"公共文件"，**所有 agent 都有全权**；
+    # 不再让整批分域作废——它们进这里当"公共文件"，**所有 agent 都有全权**；
     # 谁**第一次写/改**它，所有权就归谁（此后别人只能读）。
     # 于是"模型这次没写全"只是**欠一分**，不是**全盘作废**：每个环节都不卡死，
-    # 后面环节能修（下一批分裂仍可把它认给某个节点）。
+    # 后面环节能修（下一批分域仍可把它认给某个节点）。
     public_files: list = field(default_factory=list)
     created_at: str = ""
     updated_at: str = ""
@@ -674,9 +674,9 @@ class Task:
             goal=goal,
             requirements=list(requirements or []),
             workspace=str(tools_module.safety.workspace_root()),
-            # 注册表默认只有主 agent；分裂执行时扩充（机制三/四）。
+            # 注册表默认只有主 agent；分域执行时扩充（机制三/四）。
             # ID 体系 v2（2026-09-12 用户拍板）：主 agent = `Main`，第一次
-            # 分裂的顶层域取 `A`、`B`、`C`…，A 满了才在 A 内裂 `A-1`。
+            # 分域的顶层域取 `A`、`B`、`C`…，A 满了才在 A 内裂 `A-1`。
             registry=[{
                 "id": registry_module.MAIN_AGENT_ID, "name": "主agent",
                 "description": "全局协调与未归属事务",
@@ -759,7 +759,7 @@ class Task:
             )
             task.save()
         # 注册表回填（2026-09-11，Level 1 视图分化第一步的补网）：注册表
-        # 落实是本日才接上的下游，此前已 promote 的分裂产物不会再触发
+        # 落实是本日才接上的下游，此前已 promote 的分域产物不会再触发
         # promote——不补则历史会话的注册表永远只有主 agent。幂等，故可
         # 随加载进行（与下方块迁移同一模式）。
         reg_added, reg_updated = registry_module.backfill(
@@ -768,7 +768,7 @@ class Task:
         if reg_added or reg_updated:
             task.record(
                 "maintenance",
-                "registry：加载期回填分裂产物——"
+                "registry：加载期回填分域产物——"
                 + "，".join(
                     s for s in (
                         f"新增 {len(reg_added)}（{'、'.join(reg_added)}）"
@@ -798,14 +798,14 @@ class Task:
             )
             task.save()
         # goal 回填（2026-09-11，遗产整治）：Task.goal 与 TaskState.goal 长期
-        # 分裂（前者是 V1 时代"建任务时定死"的字段，后者是整理产出的权威目标），
+        # 分域（前者是 V1 时代"建任务时定死"的字段，后者是整理产出的权威目标），
         # 实测活会话前者为空、后者有值，人视图因此一直显示"（目标待明确）"。
         # 与上方两处同一模式：幂等，故可随加载进行；不再整理的旧会话也能治好。
         if not task.goal and (task.task_state or {}).get("goal"):
             task.goal = task.task_state["goal"]
             task.record(
                 "maintenance",
-                "state：Task.goal 与 TaskState.goal 分裂，已按后者回填"
+                "state：Task.goal 与 TaskState.goal 分域，已按后者回填"
                 "（人视图此前显示“目标待明确”）",
             )
             task.save()

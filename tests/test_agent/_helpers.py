@@ -11,7 +11,7 @@ from wovra.tools import read_file
 from wovra.task import Task, TaskState
 
 class _StubLLM:
-    """替身 LLM：按消息内容标记路由到整理/分裂/consult 三个响应池。
+    """替身 LLM：按消息内容标记路由到整理/分域/consult 三个响应池。
 
     池为空时先抛错再记 calls——失败路的空池不产生调用记录，既有
     断言（calls[0] 是整理路）保持确定性。
@@ -29,7 +29,7 @@ class _StubLLM:
 
     def chat(self, messages, tools=None, stream=False, **kwargs):
         texts = [str(m.get("content") or "") for m in messages]
-        if any("[分裂结构指令]" in t for t in texts):
+        if any("[分域结构指令]" in t for t in texts):
             pool, lane = self.split_responses, "split"
         elif any("主对话正就以下问题" in t for t in texts):
             pool, lane = self.consult_responses, "consult"

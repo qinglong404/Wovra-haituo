@@ -1,13 +1,13 @@
-"""分裂的经济判据：(B − B′) × N_future − C_split（机械公式，零 LLM）。
+"""分域的经济判据：(B − B′) × N_future − C_split（机械公式，零 LLM）。
 
 依据 `docs/split-assembly-plan.md` §13.3（对齐用户原始畅想）：
-「拆分本身也有成本，只有 Context 隔离的收益超过拆分成本时才值得拆」。
-`Benefit_split ≤ 0 → 不拆`。
+「拆分本身也有成本，只有 Context 隔离的收益超过拆分成本时才值得分」。
+`Benefit_split ≤ 0 → 不分`。
 
 ## 两动作分离（§13.3）
 
-**发现职责**（把一类工作记进职责表）与**创建 Agent**（真拆出一份视图）是两个
-动作。故本模块只**算与记**，不自动拆：先记录类别，等真出现「base 很大 + 该类
+**发现职责**（把一类工作记进职责表）与**创建 Agent**（真分出一份视图）是两个
+动作。故本模块只**算与记**，不自动分：先记录类别，等真出现「base 很大 + 该类
 占比高 + 未来还会继续干」时才 split。参数（N_future 怎么估、阈值定多少）在
 有真实数据前不硬化。
 
@@ -53,7 +53,7 @@ def split_benefit(
         "c_split": cost,
         "benefit": benefit,
         "split": benefit > 0,
-        "verdict": "值得拆" if benefit > 0 else "不拆（收益不抵成本）",
+        "verdict": "值得分" if benefit > 0 else "不分（收益不抵成本）",
         "formula": f"({before:,} − {after:,}) × {calls} − {cost:,} = {benefit:,}",
     }
 
@@ -93,7 +93,7 @@ def format_lines(assessed: dict, limit: int = 6) -> list[str]:
         return []
     overall = assessed.get("overall") or {}
     lines = [
-        f"分裂经济判据：{overall.get('formula')} → {overall.get('verdict')}"
+        f"分域经济判据：{overall.get('formula')} → {overall.get('verdict')}"
         "（B=当前装配体量，B′=最大视图体量，N_future=该域活跃轮数，"
         f"C_split=一次前缀断裂 {PREFIX_BREAK_TOKENS:,} tok 等效输入）"
     ]

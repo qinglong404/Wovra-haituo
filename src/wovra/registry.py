@@ -2,7 +2,7 @@
 
 **为什么是纯函数、零 LLM**：`context-differentiation-runtime.md` 定调
 "不是先有 Agent 再分配上下文，而是先有真实工作，从上下文的自然分化中
-产生 Agent"。分裂分析（`_split_rounds`）已经在做语义判断并产出域树
+产生 Agent"。分域分析（`_split_rounds`）已经在做语义判断并产出域树
 （`domains`）；把它们变成注册表条目是**机械翻译**——语义归模型、体量
 归机制，同一条原则在组织层的落点。
 
@@ -10,14 +10,14 @@
 
 路径 ID 是**职责路径，不是管理树**：管理关系永远只有"主 agent 直管所有
 子 agent"这一层，ID 只表达职责粒度。旧体系把主 agent 占成 `A`，于是第一次
-分裂产出的是 `A-1`、`A-2`…（看起来像"主 agent 的子目录"），再裂一层成
+分域产出的是 `A-1`、`A-2`…（看起来像"主 agent 的子目录"），再分一层成
 `A-1-1` —— 与 `docs/思考内容与AI对话.md` §五（"A = 大类、A-1 = 子类"）正好
 差一级。新体系：
 
 ```text
 Main                     主 agent（不再占字母）
-├── A   ← 第一次分裂的顶层域（A、B、C…）
-│    └── A-1、A-2          A 满了以后在 A 内部再裂一层
+├── A   ← 第一次分域的顶层域（A、B、C…）
+│    └── A-1、A-2          A 满了以后在 A 内部再分一层
 └── B
      └── B-1
 ```
@@ -26,7 +26,7 @@ Main                     主 agent（不再占字母）
 父 ID 后接 `-序号`。旧会话由 `migrate_legacy_id` + `Task.load` 的加载期迁移
 一次性搬过来（见 `AGENT_ID_SCHEME`）。
 
-幂等：同一批分裂产物重复 promote（崩溃补做、重启重放）只更新既有
+幂等：同一批分域产物重复 promote（崩溃补做、重启重放）只更新既有
 条目，不重复追加——注册表是"现状的投影"，不是事件流水。
 """
 import hashlib
@@ -114,7 +114,7 @@ def entry_files(entry: dict) -> list[str]:
 
 
 def entry_prefixes(entry: dict) -> list[str]:
-    """条目上的**历史路径前缀**（老分裂产物只有 file_domains，按前缀匹配）。"""
+    """条目上的**历史路径前缀**（老分域产物只有 file_domains，按前缀匹配）。"""
     out: list[str] = []
     for f in entry.get("file_domains") or []:
         rel = str(f).strip().strip("/")
@@ -124,7 +124,7 @@ def entry_prefixes(entry: dict) -> list[str]:
 
 
 def entry_history(entry: dict) -> list[str]:
-    """条目下的**历史文件**（被重构替代/只读/已删）——不是分裂单元。
+    """条目下的**历史文件**（被重构替代/只读/已删）——不是分域单元。
 
     它们挂在最相关 LIVE 文件所属的域下面当记录；对权限而言**只读**
     （谁都不写历史），但**有主**（不该报"没有任何域认领"）。
@@ -195,7 +195,7 @@ PUBLIC_FILE_LABEL = "公共"
 def is_public_file(public_files: Iterable[str] | None, rel: str) -> bool:
     """这个文件是不是**公共文件**（还没被任何节点认领，谁都能先动手）。
 
-    用户口径（2026-09-18）：结构树漏认的活性文件不再让整批分裂作废，而是进
+    用户口径（2026-09-18）：结构树漏认的活性文件不再让整批分域作废，而是进
     "公共文件"区——**所有 agent 都有全权**；谁第一次写/改它，所有权就归谁。
 
     匹配认两种写法（与节点范围声明同口径）：**具体文件**（`docs/notes.md`，
@@ -253,14 +253,14 @@ def split_defects(
     files: Iterable[str] | None,
     history_files: Iterable[str] | None = None,
 ) -> list[str]:
-    """分裂产物的**机械缺陷**（F2 互斥 / F3 完备）——有缺陷就拒收，不静默兜底。
+    """分域产物的**机械缺陷**（F2 互斥 / F3 完备）——有缺陷就拒收，不静默兜底。
 
     用户口径（2026-09-12，worklog §62）：
 
     * **F2**：一个文件不可能两个子 agent 共同维护——任意两个域命中同一个文件
       就是缺陷（按文件清单与历史前缀两种表达都查，前缀重叠如 `src/` 与
       `src/wovra/` 也算）；
-    * **F3**：被分裂者名下的文件必须 **100% 分完**——每个现有文件都得恰好一个归宿；
+    * **F3**：被分域者名下的文件必须 **100% 分完**——每个现有文件都得恰好一个归宿；
     * **结构**：域必须给出它维护的文件（空域 = 没说要管什么）。
 
     返回缺陷描述列表（空 = 通过）。调用方（promote 入口）据此**拒收 + 停 + 报错**
@@ -275,7 +275,7 @@ def split_defects(
                if isinstance(d, dict) and not d.get("main_agent")]
     all_files = [str(f).strip().strip("/") for f in (files or []) if str(f).strip()]
     # 纯分组节点（自己没有文件、但子节点有）是**合法**的语义层：2026-09-15
-    # 用户口径"分裂只需要写结构树和每个 agent 的职责"之后，分组节点本来就不该
+    # 用户口径"分域只需要写结构树和每个 agent 的职责"之后，分组节点本来就不该
     # 管文件——旧规则把它判"空域"整批拒收，正是"树写细一点就失败"的来源。
     has_children = {str(e.get("parent") or "") for e in entries if e.get("parent")}
     for entry in entries:
@@ -301,7 +301,7 @@ def split_defects(
         # 还"没人认领"只可能是把产物喂给校验器的调用方没走绑定，报出来只
         # 会让整批白算（用户口径："我只要效果"）。
     # **非 LIVE（历史）文件的落点不再由这里判定**（2026-09-15 用户报障：
-    # "分裂又失败了"——实测会话 20260915-155432-b13727 整批产物只因两个历史
+    # "分域又失败了"——实测会话 20260915-155432-b13727 整批产物只因两个历史
     # 文件落点缺陷被拒收，4 轮全 rejected、注册表只剩 Main，一个 agent 都没
     # 长出来）。非 LIVE 文件是**结论的载体**，不是谁写谁读的冲突源：Runtime
     # 在 `_bind_files_by_path` 后按"最近的活性兄弟/同目录"机械挂载，挂不上
@@ -312,18 +312,18 @@ def split_defects(
 def build_entries(
     domains: Iterable[dict] | None, parent_id: str = ""
 ) -> list[dict]:
-    """把分裂产物翻译成注册表条目（纯函数，零 LLM）。
+    """把分域产物翻译成注册表条目（纯函数，零 LLM）。
 
-    **两级、分裂层登记**（2026-09-12 用户拍板，worklog §63）：
+    **两级、分域层登记**（2026-09-12 用户拍板，worklog §63）：
     产物是一棵**架构**（LIVE 文件按相关性合并成小域→大域，叶子是文件块）。
-    注册的 agent = **能形成有效分裂的那一层**的节点，**平级**登记；被分裂的
-    那个域（`parent_id`）随之**消失**（两级替换：A 分裂 → A-1、A-2，A 不再存在）。
+    注册的 agent = **能形成有效分域的那一层**的节点，**平级**登记；被分域的
+    那个域（`parent_id`）随之**消失**（两级替换：A 分域 → A-1、A-2，A 不再存在）。
 
-    层的取法：主 agent 分裂（`parent_id=""`）时，顶层 1 个节点**也裂**（裂 1 个
-    子 agent，把文件活全搬出主 agent）；子 agent 再分裂时，顶层只有 1 个节点就
+    层的取法：主 agent 分域（`parent_id=""`）时，顶层 1 个节点**也裂**（裂 1 个
+    子 agent，把文件活全搬出主 agent）；子 agent 再分域时，顶层只有 1 个节点就
     **往下钻**，直到出现 ≥2 个节点；**最细到一个 LIVE 文件为止**（不再拆到块）。
 
-    ID：主 agent 分裂出的域取 `A`、`B`、`C`…（`top_id`）；A 再分裂则产物是
+    ID：主 agent 分域出的域取 `A`、`B`、`C`…（`top_id`）；A 再分域则产物是
     `A-1`、`A-2`…（名字留血缘，层级仍平级）。
 
     每个条目的 `files` = 该节点**子树**里全部 LIVE 文件（精确清单）；
@@ -336,8 +336,8 @@ def build_entries(
     # "没人认领的文件"按目录先接住的机械桶（`runtime_auto=True`），语义上还不是
     # 一条工作线。让它们参与选层会**凭空多出几个子 agent**（实测一次瘦身实验里
     # 4 个「cpp（Runtime 自动归类）」之类的桶各占一个 agent，直接破坏用户满意的
-    # "不过分分裂"）。它们的文件仍在覆盖之内（覆盖检查按 domains 算，与 entries
-    # 无关），下一批分裂里模型把文件认领进语义节点时自然接手。
+    # "不过分分域"）。它们的文件仍在覆盖之内（覆盖检查按 domains 算，与 entries
+    # 无关），下一批分域里模型把文件认领进语义节点时自然接手。
     if any(d.get("runtime_auto") for d in domains):
         domains = [d for d in domains if not d.get("runtime_auto")]
         if not domains:
@@ -355,8 +355,8 @@ def build_entries(
         # 吞成空——"信息不切开、不丢块"比树形好看重要。
         roots = domains[:1]
     level = list(roots)
-    # **选层规则（2026-09-14 用户拍板，代码定分裂）**：
-    # 顶层 >1 → 就在顶层分裂；顶层 ==1 → 往下取第一个 >1 的层分裂；
+    # **选层规则（2026-09-14 用户拍板，代码定分域）**：
+    # 顶层 >1 → 就在顶层分域；顶层 ==1 → 往下取第一个 >1 的层分域；
     # 最低到 LIVE 层（叶子 = 单个活性文件；链到底仍只有 1 个叶子就按它收口）。
     # 注：主 agent 的"闲聊/未归属"桶由 Runtime 物化成顶层节点（`main_agent`
     # 标记）——它让顶层计数 +1，但**不生成子 agent**（归主 agent 自己）。
@@ -433,10 +433,10 @@ def build_entries(
             "files": files,
             "file_domains": [str(f) for f in (node.get("file_domains") or [])],
             "history_files": hist,
-            # 文件的一句话描述（≤30 字）：**第一次地图由分裂产物自带**，之后每轮
+            # 文件的一句话描述（≤30 字）：**第一次地图由分域产物自带**，之后每轮
             # 由干活的 agent 自己改（`update_responsibility(file_notes=…)`）
             "file_notes": notes,
-            # 休眠是默认态（不对话即零成本），分裂产生的节点初始即休眠
+            # 休眠是默认态（不对话即零成本），分域产生的节点初始即休眠
             "status": "dormant",
             "inbox": [],
             # ---- 观测字段（不落"账"，见模块 docstring）----
@@ -450,7 +450,7 @@ def build_entries(
 # 曾经的 `runtime_stats()`（写入式 per-agent 账）已删除：账本改为**派生**
 # ——见 `views.agent_ledger`（承载轮/答复轮/步数/转出从轮与事件流现场算）。
 # 这里不再提供同名函数，是为了让"读存下来的账"这条路彻底断掉：留着它，
-# 早晚有人接回去，然后又一次在第一次分裂之后读到过期的数。
+# 早晚有人接回去，然后又一次在第一次分域之后读到过期的数。
 
 
 
@@ -523,9 +523,9 @@ def migrate_agent_ids(
 
 
 def latest_domains(rounds: Iterable[dict] | None) -> list[dict]:
-    """取**最近一次**已生效的分裂产物（域树）。
+    """取**最近一次**已生效的分域产物（域树）。
 
-    分裂是对"全体现状"做归属分析，故最新一次即最完整的现状投影
+    分域是对"全体现状"做归属分析，故最新一次即最完整的现状投影
     （对齐 `context-differentiation-runtime.md` 的"决定只认已生效
     状态 / 提案新鲜度"）。旧批次的域树被取代，不作并集——并集会
     把已消失的域复活成僵尸条目。
@@ -558,10 +558,10 @@ def domains_digest(domains: Iterable[dict] | None) -> str:
 def backfill(
     registry: list[dict] | None, rounds: Iterable[dict] | None
 ) -> tuple[list[str], list[str]]:
-    """加载期回填：把历史上已生效的分裂产物补进注册表（幂等）。
+    """加载期回填：把历史上已生效的分域产物补进注册表（幂等）。
 
     为什么需要：注册表落实是 2026-09-11 才接上的下游，此前 promote 过
-    的分裂产物（`r["domains"]` 已进正式字段）不会再走 promote 路径，
+    的分域产物（`r["domains"]` 已进正式字段）不会再走 promote 路径，
     注册表就永远补不上——同 v1→v3 块迁移，属"历史数据没被新机制覆盖"。
     """
     return merge_into(registry, latest_domains(rounds))
@@ -641,9 +641,9 @@ def merge_same_name_entries(registry: list[dict] | None) -> list[str]:
 def settle_ownership(registry: list[dict] | None, entries: list[dict]) -> list[str]:
     """**归属结算**：产物认领的文件，从其他条目的清单里减掉（原地改，返回明细）。
 
-    为什么必须有这一步（2026-09-13 实测缺陷，worklog §78）：分裂产物是
+    为什么必须有这一步（2026-09-13 实测缺陷，worklog §78）：分域产物是
     **全体 LIVE 文件的完全划分**（F3 强制每个 LIVE 文件恰好落一个域），可
-    `merge_into` 原先只写新条目、只更新同 id 条目——**分裂方（主 agent）自己
+    `merge_into` 原先只写新条目、只更新同 id 条目——**分域方（主 agent）自己
     的清单谁也不碰**。于是主 agent 从创建时累积的清单（F5 谁创建谁拥有）会
     与子域清单**重叠**：实测会话 `20260913-125849-2963df` 里 `Main.files`(17)
     ∩ `D.files`(17) = 16 个文件，另有一个 `output/_verify_state.py` 一边在
@@ -651,7 +651,7 @@ def settle_ownership(registry: list[dict] | None, entries: list[dict]) -> list[s
     后果不是"页面难看"：`_file_permission` 先看 `mine`，两家 `file_owned_by`
     都返回 True → **两个 agent 都能写同一批文件**，F2 互斥事实上失效。
 
-    口径来源是分裂指令自己写的那句「把**全部文件活**搬进它，主 agent 只剩
+    口径来源是分域指令自己写的那句「把**全部文件活**搬进它，主 agent 只剩
     闲聊 + 环境块」——写在提示词里不算数，机制负责执行（用户口径：机制机械
     强制，不靠提示词纪律）。所以：
 
@@ -706,7 +706,7 @@ def reinstate_claims(
     """**既有认领不因重建而丢**：重建后没有条目据着的文件，贴回原主（原地改）。
 
     用户口径（2026-09-20）："公共文件……后面第一次写/改的 agent 获得其所有权……
-    有人认领就摘，跟分裂没关系"——树管结构，认领管归属。一批产物**没声明**某个
+    有人认领就摘，跟分域没关系"——树管结构，认领管归属。一批产物**没声明**某个
     已认领的文件（范围没盖到它）时，那是"这批没盖到"，不是"变回无主"。
 
     只贴"重建后没有任何条目据着"的文件 → 构造上不可能造成 F2 重叠（一个文件
@@ -768,7 +768,7 @@ def project_merge(
     parent_id: str = "",
     retire_id: str = "",
 ) -> tuple[list[dict], list[str], list[str], list[str]]:
-    """**预演**一次分裂合并（纯函数，不改传入的注册表）。
+    """**预演**一次分域合并（纯函数，不改传入的注册表）。
 
     返回 `(合并后的注册表, 新增 id, 更新 id, 归属结算明细)`。存在的理由：合并
     必须**先看结果再落地**——`registry_defects` 要在写入之前跑，不通过就整批
@@ -780,7 +780,7 @@ def project_merge(
     if not entries:
         return merged, [], [], []
     # 归属重建前的快照：产物没声明到的**已认领**文件，重建后要贴回原主
-    # （见 `reinstate_claims`——认领由"第一次写/改"决定，与分裂无关）。
+    # （见 `reinstate_claims`——认领由"第一次写/改"决定，与分域无关）。
     before = ownership_snapshot(merged)
     gone = str(retire_id or parent_id or "")
     retired: list[str] = []
@@ -806,7 +806,7 @@ def project_merge(
                 existing[key] = entry[key]
                 changed = True
         # 文件描述**合并**而不是覆盖：产物带的是"第一次地图"，而 agent 每轮自己
-        # 改的那几条要活过下一次分裂（否则辛苦写的描述每次分裂都被抹掉）
+        # 改的那几条要活过下一次分域（否则辛苦写的描述每次分域都被抹掉）
         notes = dict(existing.get("file_notes") or {})
         notes.update(entry.get("file_notes") or {})
         if existing.get("file_notes") != notes:
@@ -849,17 +849,17 @@ def merge_into(
     retire_id: str = "",
     settle_lines: list[str] | None = None,
 ) -> tuple[list[str], list[str]]:
-    """把分裂产物幂等并入注册表，返回 (新增 id 列表, 更新 id 列表)。
+    """把分域产物幂等并入注册表，返回 (新增 id 列表, 更新 id 列表)。
 
     已存在的 id 只更新职责描述/文件清单/目标（现状变了就跟着变），
     **不动 status 与 inbox**——那是运行时状态，重放产物不该把它抹掉。
 
-    **两级替换**（2026-09-12 用户口径，worklog §63）：`parent_id` = 正在分裂的
-    那个域；它的产物平级登记为 `parent_id-1`、`parent_id-2`…，被分裂的域
+    **两级替换**（2026-09-12 用户口径，worklog §63）：`parent_id` = 正在分域的
+    那个域；它的产物平级登记为 `parent_id-1`、`parent_id-2`…，被分域的域
     自己**随之消失**（`retire_id`，默认同 `parent_id`）。故注册表里永远是
     "主 agent + 一排平级子域"，不会长出三层。
 
-    **归属结算**（2026-09-13，worklog §78）：产物认领的文件从其他条目（含分裂
+    **归属结算**（2026-09-13，worklog §78）：产物认领的文件从其他条目（含分域
     方主 agent）的清单里减掉——否则一个文件会同时挂在两个 agent 名下。传
     `settle_lines` 可以取回结算明细（给维护流水记账用）。
     """

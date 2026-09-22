@@ -13,7 +13,7 @@
 - **probe_serve_latency.py** —— 在跑 serve 各接口响应时间（"一直加载中"判据）。常驻。
 - **probe_live_chunks.py** —— 在跑 serve 的真实直播分片流（直播 bug 取证）。常驻。
 - **probe_cache_hits.py** —— 缓存命中审计：哪些 miss 是浪费的（零 LLM）。常驻。
-- **probe_claim_durability.py** —— 公共文件认领能否活过「下一批分裂/下一次加载」。常驻。
+- **probe_claim_durability.py** —— 公共文件认领能否活过「下一批分域/下一次加载」。常驻。
 - **route_replay.py** —— 路由规则在历史轮上离线回放（命中率/误转）。常驻。
 
 ## 二、webui 前端六件套（每批前端改动收尾必跑）
@@ -38,24 +38,24 @@
 - **synthetic_heavy_replay.py** —— 合成数百轮长会话，三种上下文策略逐轮回放累计账目。
 - **realdata_three_mechanisms.py** —— 真实生产轨迹（29轮/606步）× 四种策略账目对照。
 
-## 四、整理 / 分裂 / 路由管线
+## 四、整理 / 分域 / 路由管线
 
 - **file_block_structure.py** —— 按文件分块 + 生命周期标签 → 结构化格式（辅助整理）。
 - **label_blocks.py** —— 对真实会话块做 LLM 语义标注（路由式摘要 + 大类归类）。
 - **render_blocks.py** —— 历史会话按 Block 结构化渲染（机制一离线检查）。
 - **migrate_blocks_v3.py** —— v1 粗分块刷成 v3（默认预演，`--apply` 落盘）。
 - **org_test_28.py** —— 181052 会话前 28 轮真实整理测试（`--dry` 只生成不调 LLM）。
-- **split_test.py** —— R1–R28 跑 org → split 串行的分裂管线真实测试。
-- **split_rehearsal.py** —— 会话副本上真跑一次维护（整理+分裂）看产物落地。
-- **resplit_session.py** —— 重跑某会话的分裂并替换结果（`--drop-round N` 删轮重测出口）。
+- **split_test.py** —— R1–R28 跑 org → split 串行的分域管线真实测试。
+- **split_rehearsal.py** —— 会话副本上真跑一次维护（整理+分域）看产物落地。
+- **resplit_session.py** —— 重跑某会话的分域并替换结果（`--drop-round N` 删轮重测出口）。
 - **requeue_split_batch.py** —— 已整理但产物被拒/过期的批次回入水位（卡死会话恢复）。
-- **reassemble_test.py** —— 分裂产物按 domains 重组验证（拼子 agent 上下文）。
-- **rehearse_split_live_files.py** —— V4 分裂演练：只按活性文件画结构树。
-- **rehearse_subagent_append.py** —— 分裂后子 agent 追加式压缩演练。
+- **reassemble_test.py** —— 分域产物按 domains 重组验证（拼子 agent 上下文）。
+- **rehearse_split_live_files.py** —— V4 分域演练：只按活性文件画结构树。
+- **rehearse_subagent_append.py** —— 分域后子 agent 追加式压缩演练。
 - **rehearse_round_notes.py** —— 新整理契约（V4）在会话副本真跑一次"写"。
 - **probe_v4_live.py** —— V4 成品验证：副本上真跑一轮，打印新链路动作。
 - **probe_split_watermark_indexerror.py** —— promote 时吞掉的 IndexError 复现。
-- **probe_context_after_split.py** —— 分裂后重组上下文（走与仪器同一条调用）。
+- **probe_context_after_split.py** —— 分域后重组上下文（走与仪器同一条调用）。
 - **probe_agent_ledger_divergence.py** —— 轮/步归属账本对账（只读）。
 - **probe_round_vs_file_ownership.py** —— 文件块归属 vs 轮归属关系（只读）。
 - **probe_round_note_live.py** —— 水位处攒批结算真跑（一批轮一次调用）。

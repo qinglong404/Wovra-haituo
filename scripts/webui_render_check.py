@@ -416,7 +416,7 @@ function check(label, html, expectCells){
   if (prose.length) problems.push(`${label}: 正文里出现机制说明词 ${prose.join('、')}`);
 }
 
-console.log('场景 A｜已分裂 + 4 个域从未运行（投影可得，实测为 0）');
+console.log('场景 A｜已分域 + 4 个域从未运行（投影可得，实测为 0）');
 META = { id:'s1', registry:[
   {id:'Main', name:'主agent', status:'active', ctx_cur:235398, ctx_peak:235398, window:1000000, rounds:0, steps:208},
   {id:'A', name:'域甲', status:'dormant', ctx_cur:0, ctx_peak:0, window:0, rounds:0, steps:0},
@@ -1617,9 +1617,9 @@ META.round_list = [{seq:7, active_view:'Main', events:4, steps_used:2}];
 
 function DOC_HAS_LIVEBOX(){ return !!DOM.content.querySelector('.livebox'); }
 
-console.log('场景 AR｜分裂状态落到轮头：待生效 / 已回入水位都要看得见');
+console.log('场景 AR｜分域状态落到轮头：待生效 / 已回入水位都要看得见');
 // 2026-09-15：维护状态原先只写 history（并发写时会被覆盖），现在落到轮的
-// `split_state` 并由 serve 透出——轮头要有 chip，否则用户只能看到"分裂没结束"。
+// `split_state` 并由 serve 透出——轮头要有 chip，否则用户只能看到"分域没结束"。
 resetLive();
 CONV = {session:'s1', seqs:[7], cache:{7:{seq:7, blocks:[], events:[
   {id:'R7-E01', type:'user', role:'user', content:'干活', time:''},
@@ -1629,7 +1629,7 @@ META.round_list = [{seq:7, active_view:'Main', events:2, steps_used:1,
 drawConv(DOM.content, false);
 {
   const html = String(DOM.content.innerHTML || '');
-  if (!/分裂待生效/.test(html)) problems.push('AR: split_state=deferred 没显示"分裂待生效"');
+  if (!/分域待生效/.test(html)) problems.push('AR: split_state=deferred 没显示"分域待生效"');
   META.round_list = [{seq:7, active_view:'Main', events:2, steps_used:1,
                       org_state:'done', split_state:'stale'}];
   drawConv(DOM.content, false);
@@ -1639,8 +1639,8 @@ drawConv(DOM.content, false);
                       org_state:'done', split_state:'done'}];
   drawConv(DOM.content, false);
   const html3 = String(DOM.content.innerHTML || '');
-  if (/分裂/.test(html3)) problems.push('AR: split_state=done 不该再显示分裂 chip');
-  console.log(`   AR deferred=${/分裂待生效/.test(html)} stale=${/已回入水位/.test(html2)} done静默=${!/分裂/.test(html3)}`);
+  if (/分域/.test(html3)) problems.push('AR: split_state=done 不该再显示分域 chip');
+  console.log(`   AR deferred=${/分域待生效/.test(html)} stale=${/已回入水位/.test(html2)} done静默=${!/分域/.test(html3)}`);
 }
 
 console.log('场景 AM｜续轮：直播块必须挂在"最后一段"，不许跑到用户消息上面');
@@ -1779,7 +1779,7 @@ renderLive();
 }
 
 console.log('场景 AH｜一轮里多名 agent：临时块的上下顺序必须与创建（=时间）序一致');
-// 用户审计（2026-09-14）："分裂后运行中，下面的消息块老是跑到上面 Main 中"。
+// 用户审计（2026-09-14）："分域后运行中，下面的消息块老是跑到上面 Main 中"。
 // 根因：drawConv 保活后 renderLive 按 `who`（**当前 actor 排第一**）逐个挂回，
 // 接手方的块被 append 在主 agent 块之后又轮到主 agent 追加 → 顺序颠倒。
 resetLive();
@@ -2033,8 +2033,8 @@ resetLive();
   }
 }
 
-console.log('场景 AY｜维护进度条：整理/分裂在后台跑，界面要有进度与结果');
-// 用户报（2026-09-15）："分裂又失败了，且没有UI进度提示"。维护（整理+分裂）跑在
+console.log('场景 AY｜维护进度条：整理/分域在后台跑，界面要有进度与结果');
+// 用户报（2026-09-15）："分域又失败了，且没有UI进度提示"。维护（整理+分域）跑在
 // **后台线程**里、轮一闭合作业就结束了——旧前端的 `/plan` 轮询以"有作业在跑"为前提，
 // 于是那 1~2 分钟页面毫无反馈（实测一批 89s）。`/plan` 现在带 `maint` 现算态。
 resetLive();
@@ -2048,32 +2048,32 @@ resetLive();
     let txt = String(bar.textContent || '');
     if (!bar.classList.contains('show')) problems.push('AY: 维护在跑却没显示进度条');
     if (!/整理中/.test(txt) || !/12s/.test(txt)) problems.push('AY: 整理中没写阶段与已耗时：' + txt);
-    // ② 分裂中
-    applyMaint({active:true, phase:'分裂', elapsed:45});
+    // ② 分域中
+    applyMaint({active:true, phase:'分域', elapsed:45});
     txt = String(bar.textContent || '');
-    if (!/分裂中/.test(txt) || !/45s/.test(txt)) problems.push('AY: 分裂中没写阶段与已耗时：' + txt);
+    if (!/分域中/.test(txt) || !/45s/.test(txt)) problems.push('AY: 分域中没写阶段与已耗时：' + txt);
     // ③ 结束且被拒收 → 原因必须看得见（以前只落在 history 里）
-    applyMaint({active:false, last_defect:'分裂产物被拒收（根基缺陷）：历史未落点：x.md'});
+    applyMaint({active:false, last_defect:'分域产物被拒收（根基缺陷）：历史未落点：x.md'});
     txt = String(bar.textContent || '');
     if (!/拒收/.test(txt) || !/历史未落点/.test(txt)) problems.push('AY: 拒收原因没显示：' + txt);
     if (!bar.classList.contains('bad')) problems.push('AY: 拒收没标成异常色');
-    // ③b **失败常驻**（2026-09-18 用户："分裂炸了，前端也没有提示"）：以前只在
+    // ③b **失败常驻**（2026-09-18 用户："分域炸了，前端也没有提示"）：以前只在
     //    "从活动变结束"那一次弹 notice、还被 15s 尾部窗口限制——页面刷过一次或
     //    晚看一眼就再也看不到。现在每一 tick 都带着 last_defect 来，就该一直挂着。
-    applyMaint({active:false, last_defect:'分裂失败：ValueError: list.remove(x): x not in list'});
-    if (!bar.classList.contains('show')) problems.push('AY: 分裂失败的提示没常驻（刷新后就没了）');
+    applyMaint({active:false, last_defect:'分域失败：ValueError: list.remove(x): x not in list'});
+    if (!bar.classList.contains('show')) problems.push('AY: 分域失败的提示没常驻（刷新后就没了）');
     if (!/ValueError/.test(String(bar.textContent||''))) problems.push('AY: 失败原因没显示');
     // ③c 用户点 ✕ 之后**同一条**不再重复弹，但新的一条要能弹
     dismissMaint();
-    applyMaint({active:false, last_defect:'分裂失败：ValueError: list.remove(x): x not in list'});
+    applyMaint({active:false, last_defect:'分域失败：ValueError: list.remove(x): x not in list'});
     if (bar.classList.contains('show')) problems.push('AY: 用户已收起，同一条失败不该再弹');
-    applyMaint({active:false, last_defect:'分裂失败：另一种错'});
+    applyMaint({active:false, last_defect:'分域失败：另一种错'});
     if (!bar.classList.contains('show')) problems.push('AY: 新的失败消息要能弹出来');
     // ④ 收起
     dismissMaint();
     if (bar.classList.contains('show')) problems.push('AY: 收起后进度条还在');
     // ⑤ 非对话页签不显示（与未闭合条同一策略：别的页签有各自的进度语义）
-    applyMaint({active:true, phase:'分裂', elapsed:3});
+    applyMaint({active:true, phase:'分域', elapsed:3});
     TAB = 'ledger'; renderMaintBar();
     if (bar.classList.contains('show')) problems.push('AY: 非对话页签也在显示维护条');
     TAB = 'conv'; dismissMaint();
@@ -2088,9 +2088,9 @@ resetLive();
 {
   const bar = document.getElementById('maintbar');
   TAB = 'conv';
-  // ① 会话 A：挂着一条分裂失败提示 + 维护进度 + 投影缓存 + 附件 + 各种签名
+  // ① 会话 A：挂着一条分域失败提示 + 维护进度 + 投影缓存 + 附件 + 各种签名
   CUR = 'A'; META = {id:'A', round_list:[]};
-  applyMaint({active:false, last_defect:'分裂失败：A 会话的错'});
+  applyMaint({active:false, last_defect:'分域失败：A 会话的错'});
   if (!bar.classList.contains('show')) problems.push('AZ: 前置失败（A 的提示没上屏）');
   window._pv = {agents:[{id:'Main'}]};
   VIEWSIZES = {sig:'A', agents:[{tokens:1}], window:1, shared:true};
@@ -2113,7 +2113,7 @@ resetLive();
 
   // ③ **同会话重选不清**（否则维护结果落地后的 select(CUR) 会把自己刚设的提示清掉）
   CUR = 'A'; META = {id:'A', round_list:[]};
-  applyMaint({active:false, last_defect:'分裂失败：A 会话的错'});
+  applyMaint({active:false, last_defect:'分域失败：A 会话的错'});
   resetSessionView('A');
   if (!bar.classList.contains('show')) problems.push('AZ: 同会话重选把失败提示清掉了（维护结果落地后会自己清自己）');
   dismissMaint();
@@ -2301,7 +2301,7 @@ __deferred.push((async () => {
 console.log('场景 AZ｜顶部六格按步更新（跑轮期间随 /plan 重画，不再只等轮闭合）');
 // 用户口径（2026-09-15）："改成按步更新，不要再按轮更新"；同日两条口径修正：
 // ① "总步数"换成**工具调用**（步 = 一次 LLM 交互，与"LLM 调用"重复；工具调用数看并行度）；
-// ② "TTFT 均值"只统计**干活轮**（ttft_work_*）——整理/分裂的批量调用输入 8–20 万 tok、
+// ② "TTFT 均值"只统计**干活轮**（ttft_work_*）——整理/分域的批量调用输入 8–20 万 tok、
 //    首字本来就有 15–123s，混进均值就"虚大"（用户报的就是这个）。
 // `/plan` 除计划账本还带 usage/rounds/tools 的现算值，pollPlan 每 tick 拉一次 →
 // `applyPlanKpis` 独立签名比对，一变就只重画六格。
@@ -2475,18 +2475,18 @@ console.log('场景 AU｜时间线卡片要带上**与对话流轮头同一套**
   check('AU 时间线', html);
   for (const [need, why] of [
     ['已整理', '折叠状态没以"已整理"进时间线'],
-    ['分裂失败', '分裂状态没进时间线'],
+    ['分域失败', '分域状态没进时间线'],
     ['Σ 12K', '轮级 tok 用量没进时间线'],
     ['命中', '缓存命中率没进时间线'],
     ['⬤ A', '落点 agent 没进时间线'],
     ['Main → ', '轮内转交没进时间线'],
-    ['分裂前', '阶段徽标没进时间线'],
+    ['分域前', '阶段徽标没进时间线'],
     ['◆', '段落（一句话）没进时间线'],
   ]) {
     if (!html.includes(need)) problems.push('AU: ' + why + '（缺 ' + need + '）');
   }
   if (!html.includes('产物里的 R2 不在这批轮里'))
-    problems.push('AU: 分裂失败的原因没挂进 title');
+    problems.push('AU: 分域失败的原因没挂进 title');
   if (html.includes('已折叠'))
     problems.push('AU: 又冒出"已折叠"——折叠要并进整理状态，不单列（用户口径）');
   console.log('   AU 时间线徽标：' + brief.slice(0, 150));
@@ -2517,7 +2517,7 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
        value:'gpt-4o-mini', masked:'', set:true, default:'gpt-4o-mini', hint:''},
       {key:'WOVRA_ORG_WATERMARK', label:'水位 tok', group:'ctx', kind:'int',
        scope:'live', value:'100000', masked:'', set:true, default:'100000',
-       hint:'到线触发结算/分裂/折档；下一轮生效', lo:1000, hi:100000000},
+       hint:'到线触发结算/分域/折档；下一轮生效', lo:1000, hi:100000000},
       {key:'WOVRA_TASKS_ROOT', label:'会话数据目录', group:'misc', kind:'str',
        scope:'restart', value:'', masked:'', set:false, default:'',
        hint:'改了等于换一份数据目录，需重启服务'},
@@ -2869,9 +2869,9 @@ resetLive();
     problems.push('BF: 已进 public_files 的文件没在公共卡片里');
   if (/>⛔/.test(html) || /没有任何归属/.test(html))
     problems.push('BF: 已进公共区的文件仍被报成⛔没人管');
-  // ④ 公共区的**摘牌时机**写的是"第一次写/改那一刻"，不许写成"下一批分裂"——
-  // 用户口径（2026-09-20）：认领与分裂无关，分裂只是能重新划范围。
-  if (/下一批分裂/.test(html)) problems.push('BF: 公共区还在说"下一批分裂才摘牌"');
+  // ④ 公共区的**摘牌时机**写的是"第一次写/改那一刻"，不许写成"下一批分域"——
+  // 用户口径（2026-09-20）：认领与分域无关，分域只是能重新划范围。
+  if (/下一批分域/.test(html)) problems.push('BF: 公共区还在说"下一批分域才摘牌"');
   if (!/第一次写\/改/.test(html)) problems.push('BF: 公共区没写清"第一次写/改就归谁"');
   // ⑤ 两个"没人认领"的面必须写得**互斥**（用户问"（Runtime 自动归类）和公共文件
   // 不是一类吗，新旧机制又打架了？"）：公共区只收**活性**文件；只读/已删的挂树上。
@@ -2979,7 +2979,7 @@ console.log('场景 BJ｜项目结构树：层级由 ID 定（一级 A、B…；
     + ' 颜色=' + cols.size + '种');
 }
 
-console.log('场景 BK｜真数据（20260918-165925-fe2e72）：两个分裂的树 + fork 上下文按**现算**显示');
+console.log('场景 BK｜真数据（20260918-165925-fe2e72）：两个分域的树 + fork 上下文按**现算**显示');
 // 用户报的那屏：状态栏 `Main 9.7K / A 113.6K / B 未激活（零成本待命）`＋结构树只有一个
 // 三段名节点。真因两条：① fork 支路把 `ctx_cur`（上次真跑的观测）当主数——整理把段落档
 // 折到 7.8K 了它还写 113.6K；② 机械归并把两条工作线拼成一个名字、注册表留下同名空壳。

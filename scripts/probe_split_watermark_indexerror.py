@@ -52,7 +52,7 @@ def main() -> None:
     # 用例 0：开新轮瞬间——promote 的真实现场（新轮只有 user_input，events 空）
     fresh = {
         "seq": len(t.rounds) + 1,
-        "user_input": {"original": "现在分裂是什么情况？", "normalized": ""},
+        "user_input": {"original": "现在分域是什么情况？", "normalized": ""},
         "events": [], "refined_index": {}, "end_state": "open",
         "org_state": "", "active_view": "", "route_hops": 0,
     }

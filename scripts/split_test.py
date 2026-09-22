@@ -1,4 +1,4 @@
-"""分裂管线真实测试：R1-R28（第一次水位触发点）跑 org → split 串行。
+"""分域管线真实测试：R1-R28（第一次水位触发点）跑 org → split 串行。
 
 用法：.venv/bin/python scripts/split_test.py
 观察点：

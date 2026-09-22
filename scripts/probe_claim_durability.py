@@ -1,9 +1,9 @@
-"""探针：**公共文件的认领能不能活过"下一批分裂 / 下一次加载"**（2026-09-20 用户口径）。
+"""探针：**公共文件的认领能不能活过"下一批分域 / 下一次加载"**（2026-09-20 用户口径）。
 
 用户口径：「公共文件是后面第一次写/改的 agent 得所有权……有人认领来就摘，不管是否
-下次分裂结果，其和分裂没有关系。」——测两条独立的重建路径会不会把认领吃掉：
+下次分域结果，其和分域没有关系。」——测两条独立的重建路径会不会把认领吃掉：
 
-1. **下一批分裂**：产物按 `path` 重建各节点 `files`，认领的文件没被任何范围命中时，
+1. **下一批分域**：产物按 `path` 重建各节点 `files`，认领的文件没被任何范围命中时，
    它还算谁的吗？
 2. **下一次加载**（`Task.load` → `registry.backfill`）：树是权威，回填用树重建
    `files`，运行时写进注册表的那份认领还在吗？
@@ -56,9 +56,9 @@ def _claim_survives_load(tmp: pathlib.Path) -> bool:
 
 
 def _claim_survives_split(tmp: pathlib.Path) -> bool:
-    """写认领 → 下一批分裂（产物范围盖不到它）：认领还在不在。"""
+    """写认领 → 下一批分域（产物范围盖不到它）：认领还在不在。"""
     task_module.TASKS_ROOT = tmp
-    task = Task.create(goal="分裂探针")
+    task = Task.create(goal="分域探针")
     (tmp / "output").mkdir(exist_ok=True)
     (tmp / "output" / "x.txt").write_text("甲写的\n", encoding="utf-8")
     task.rounds = [_write_round(1, ["output/x.txt", "src/a.py"])]
@@ -107,9 +107,9 @@ def main() -> int:
     survives_split = _claim_survives_split(tmp / "split")
     print("认领耐久性（公共文件：第一次写/改的 agent 得所有权）")
     print(f"  · 活过下一次加载（Task.load 的树回填）：{'在' if survives_load else '没了'}")
-    print(f"  · 活过下一批分裂（产物范围没盖到它）：{'在' if survives_split else '没了'}")
+    print(f"  · 活过下一批分域（产物范围没盖到它）：{'在' if survives_split else '没了'}")
     ok = survives_load and survives_split
-    print("结论：" + ("认领与分裂无关——两条重建路径都不吃掉它"
+    print("结论：" + ("认领与分域无关——两条重建路径都不吃掉它"
                     if ok else "认领会被重建吃掉（上面标了'没了'的那条）"))
     return 0 if ok else 1
 

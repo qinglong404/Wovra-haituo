@@ -96,7 +96,7 @@ BOOT = {
                    " models:['%s','deepseek-chat','deepseek-reasoner']}]};"
                    " CUR = DATA.meta.id; renderHeader(); }, 80);" % (_LONG_MODEL, _LONG_MODEL)),
     # **项目页（真会话数据，配合 --session）**：TAB 切到 project，喂真 registry/round_list
-    # 与真文件树——"分裂结构树的世代分块"这类改动光看渲染桩的字串判不出来，要真看。
+    # 与真文件树——"分域结构树的世代分块"这类改动光看渲染桩的字串判不出来，要真看。
     "project": ("setTimeout(function(){ META = DATA.meta; CUR = DATA.meta.id;"
                 " TREE = DATA.tree; VIEWSIZES = DATA.views || null;"
                 " buildReg(); renderHeader(); setTab('project'); }, 80);"),
@@ -107,8 +107,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--view", choices=sorted(BOOT), default="config")
     ap.add_argument("--session", default="", metavar="会话ID",
-                    help="用**真会话数据**渲染（含真注册表/真文件树/真分裂产物；"
-                         "配 --view project 看分裂结构树）")
+                    help="用**真会话数据**渲染（含真注册表/真文件树/真分域产物；"
+                         "配 --view project 看分域结构树）")
     ap.add_argument("--theme", choices=["dark", "light"], default="dark",
                     help="生成的预览页用哪个主题（light 会在 <html> 上挂 data-theme）")
     args = ap.parse_args()

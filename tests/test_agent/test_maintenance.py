@@ -57,7 +57,7 @@ def test_organization_updates_state_and_block_summaries(monkeypatch, tmp_path):
     answer = agent.run("把活干完")
 
     assert answer == "干完了"
-    # 轮闭合即生效（§50 用户口径：「分裂之后、下一轮对话之前」就该落地）——
+    # 轮闭合即生效（§50 用户口径：「分域之后、下一轮对话之前」就该落地）——
     # 故这里直接读**正式字段**；暂存区只在"有开放轮"时才留东西。
     assert task.rounds[-1]["user_input"]["normalized"] == "用户想搞清楚项目的测试覆盖情况"
     assert task.rounds[-1]["user_input"]["key_constraints"] == "不得修改现有测试用例"
@@ -433,7 +433,7 @@ def test_organization_retries_once_with_diagnosis(monkeypatch, tmp_path):
     assert task.rounds[-1]["org_state"] == "done"
     assert task.rounds[-1]["user_input"]["normalized"] == "修正后的意图"
 
-    # 注意：StubLLM 的 lane 只是"非分裂/非咨询"的默认值，干活调用也是 org——
+    # 注意：StubLLM 的 lane 只是"非分域/非咨询"的默认值，干活调用也是 org——
     # 真正的整理调用按"消息里带 [整理指令]"识别
     org_calls = [
         c for c in agent.llm.calls
@@ -606,7 +606,7 @@ def test_org_failure_records_evidence(monkeypatch, tmp_path):
     """整理失败必须留现场（worklog-20260911.md §11）。
 
     19:43 那次失败只留下 `org=False` 一行：产物与原因都没留，事后定位
-    真因只能重跑一次 213K token 的输入。分裂阶段早有同类留痕，整理路
+    真因只能重跑一次 213K token 的输入。分域阶段早有同类留痕，整理路
     漏了——这里钉住"失败必须写清为什么"。
     """
     monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
@@ -743,7 +743,7 @@ def test_protection_grace_and_cooldown(monkeypatch, tmp_path):
 
 
 def test_split_lane_stages_domains_in_parallel(monkeypatch, tmp_path):
-    """水位维护双路并行：整理 + 分裂分析同一快照、同 tools；分裂产物
+    """水位维护双路并行：整理 + 分域分析同一快照、同 tools；分域产物
     （现状清单/归属/可分性）暂存批首轮，promote 后落正式字段。"""
     monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
     domains_args = json.dumps({
@@ -791,8 +791,8 @@ def test_split_lane_stages_domains_in_parallel(monkeypatch, tmp_path):
     r1 = task.rounds[0]
     assert r1["org_state"] == "done"
     assert r1["pending_org"]["domains"][0]["name"] == "web 演示项目"
-    # **分裂主体**在提单时落笔（worklog §64）：异步维护跨轮完成时，promote
-    # 那一刻的"本轮视图"早已换人，不能拿它当分裂主体
+    # **分域主体**在提单时落笔（worklog §64）：异步维护跨轮完成时，promote
+    # 那一刻的"本轮视图"早已换人，不能拿它当分域主体
     assert "split_parent" in r1["pending_org"]
     # A 步（2026-09-15）：展示类字段（split_assessment）产物就绪即落到轮上
     assert (r1.get("split_assessment")
@@ -803,7 +803,7 @@ def test_split_lane_stages_domains_in_parallel(monkeypatch, tmp_path):
 
 
 def test_split_lane_failure_independent(monkeypatch, tmp_path):
-    """分裂路挂了（无预备响应 → 异常）：整理产物照常落地，无 domains 残留。"""
+    """分域路挂了（无预备响应 → 异常）：整理产物照常落地，无 domains 残留。"""
     monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
     org_json = json.dumps({
         "rounds": [{"seq": 1, "normalized_user_input": "意图",
@@ -822,11 +822,11 @@ def test_split_lane_failure_independent(monkeypatch, tmp_path):
     r1 = task.rounds[0]
     assert r1["org_state"] == "done"
     assert r1["pending_org"]["normalized"] == "意图"   # 整理产物在
-    assert "domains" not in r1["pending_org"]           # 分裂路无残留
+    assert "domains" not in r1["pending_org"]           # 分域路无残留
 
 
 def test_split_instruction_carries_chat_share_fact(monkeypatch, tmp_path):
-    """分裂指令带残留桶占比事实（零 LLM 体量）：模型据此执行
+    """分域指令带残留桶占比事实（零 LLM 体量）：模型据此执行
     15% 门槛——纯对话块 ≤15% 不构成顶层节点、不拆出。"""
     agent, task = _split_fixture(
         monkeypatch, tmp_path,
@@ -885,7 +885,7 @@ def test_chat_block_share_counts_fallback_only():
 
 def test_extract_domains_accepts_empty_domains():
     """判不可分时空 domains 是合法结果，不能被当无产物丢弃（2026-09-11
-    实测：合法的"不可分"响应被当失败，分裂静默落空）。"""
+    实测：合法的"不可分"响应被当失败，分域静默落空）。"""
     agent = Agent(llm=_StubLLM(), tools=[])
     args = json.dumps({
         "domains": [],
@@ -934,7 +934,7 @@ def test_split_degraded_fallback_when_product_unusable(monkeypatch, tmp_path):
 
 
 def test_split_retries_once_with_diagnosis(monkeypatch, tmp_path):
-    """分裂阶段的带诊断重发（与 org 对称，2026-09-11）：首次产物不可用 →
+    """分域阶段的带诊断重发（与 org 对称，2026-09-11）：首次产物不可用 →
     尾部追加失败现场重发一次；成功则分析继续，且**只重发一次**。
 
     重发输入必须是首次输入的**严格追加**（前缀逐字一致）——否则这次调用
@@ -999,7 +999,7 @@ def test_org_instruction_carries_format_discipline(monkeypatch, tmp_path):
 
     agent.run("问")
 
-    # 注意：替身 LLM 的 lane 字段只是"非分裂非咨询"的默认值，不能当整理
+    # 注意：替身 LLM 的 lane 字段只是"非分域非咨询"的默认值，不能当整理
     # 调用的判据——必须按消息内容（[整理指令]）识别。
     org_calls = [
         c for c in agent.llm.calls
@@ -1067,7 +1067,7 @@ def test_split_incomplete_coverage_goes_to_public_files(monkeypatch, tmp_path):
     agent 都有其所有操作权，但后面第一次操作写/改的 agent 获得其所有权……这样，每个
     环节都不卡死，同时确保后面环节可以修，不要求一次做完美。"
 
-    此前的口径是**整批闭锁不分裂**（2026-09-15："错误分裂不如不分裂"）——那条的目标是
+    此前的口径是**整批闭锁不分域**（2026-09-15："错误分域不如不分域"）——那条的目标是
     防"残树长出错的 agent"，但实测形状是"树是好的、只是没盖全"（39 个文件里 36 个没被
     声明覆盖），整批作废的代价是一个 agent 都没长出来。现在：漏认进公共区、
     `split_state='ready'`、注册表照常长 agent。
@@ -1105,7 +1105,7 @@ def test_split_incomplete_coverage_goes_to_public_files(monkeypatch, tmp_path):
     assert not any("中止" in x for x in entries)
     r1 = task.rounds[0]
     assert r1["org_state"] == "done", "整理结果必须保留"
-    assert r1["split_state"] == "ready", "漏认文件不该让整批分裂作废"
+    assert r1["split_state"] == "ready", "漏认文件不该让整批分域作废"
     assert "src/a.py" in (task.public_files or []), "漏认的文件进公共区"
     # 产物**照常暂存**（落地仍在轮边界，见 `_promote_org_results`）——旧口径下这里
     # 是被整个丢掉的（`pending_org` 清空），现在树还在
@@ -1139,7 +1139,7 @@ def test_runtime_auto_buckets_do_not_become_agents(monkeypatch, tmp_path):
     它们是"没人认领的文件按目录先接住"的机械桶（`_auto_claim` 建的、带
     `runtime_auto=True`）。让它们参与 `build_entries` 的选层会凭空多出几个
     子 agent——实测一次瘦身实验里 4 个「cpp（Runtime 自动归类）」之类的桶各占
-    一个 agent，把用户满意的"不过分分裂"直接破坏。文件覆盖不受影响（覆盖检查
+    一个 agent，把用户满意的"不过分分域"直接破坏。文件覆盖不受影响（覆盖检查
     按 domains 算，与 entries 无关）。
     """
     from wovra import registry as registry_module
@@ -1163,8 +1163,8 @@ def test_runtime_auto_buckets_do_not_become_agents(monkeypatch, tmp_path):
 def test_extract_domains_rejects_truncated_product(monkeypatch, tmp_path):
     """产物被**截断** → 不落产物（残树不可信），只留痕；整理结果不受影响。
 
-    2026-09-15 用户拍板："错误分裂不如不分裂"。旧行为是抠出写完的部分照落
-    （"抢救出 22 个完整节点"），那是**残树**——用户判定它比不分裂更坏。
+    2026-09-15 用户拍板："错误分域不如不分域"。旧行为是抠出写完的部分照落
+    （"抢救出 22 个完整节点"），那是**残树**——用户判定它比不分域更坏。
     """
     monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
     task = Task.create(goal="g")
@@ -1181,7 +1181,7 @@ def test_extract_domains_rejects_truncated_product(monkeypatch, tmp_path):
     assert got is None, "截断的产物不许落地"
     rec = [str(e.get("detail")) for e in task.history
            if e.get("kind") == "split_skipped"]
-    assert rec and "不分裂" in rec[-1] and "截断" in rec[-1]
+    assert rec and "不分域" in rec[-1] and "截断" in rec[-1]
 
 
 def test_stream_call_retries_on_endpoint_throttle(monkeypatch):
@@ -1285,7 +1285,7 @@ def test_split_instruction_marks_rounds_for_descriptions(monkeypatch, tmp_path):
     assert n == 2
     assert "src/a.py" in joined and "轮 2" in joined     # 多轮文件有轮数
     assert "src/b.py" in joined and "轮 1" in joined     # 单轮文件也有（叶子据此省描述）
-    # 指令里写明新口径（2026-09-15 用户："分裂只需要写结构树和每个 agent 的
+    # 指令里写明新口径（2026-09-15 用户："分域只需要写结构树和每个 agent 的
     # 职责，其它都不需要搞了"）：节点用 path 声明范围、不逐文件列清单、
     # 文件描述由 Runtime 取文件开头
     from wovra.agent import prompts as prompts_module
@@ -1300,7 +1300,7 @@ def test_split_normalizes_prefixless_path_refs(monkeypatch, tmp_path):
     `cpp/src/a.cpp` —— 唯一后缀命中就补成全路径，不靠模型把前缀写对。
 
     实测（2026-09-15 会话 20260915-131130-010611）：工作区里混着 Python 版、
-    `cpp/`、文档，两批分裂都因为"27/29 个文件没有域认领"整批中止；根因之一
+    `cpp/`、文档，两批分域都因为"27/29 个文件没有域认领"整批中止；根因之一
     就是这种缺前缀/带反引号的路径引用**原样放行**、在覆盖检查里全军覆没。
     """
     monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
@@ -1325,7 +1325,7 @@ def test_split_incomplete_coverage_does_not_abort_or_land(monkeypatch, tmp_path)
     """「本轮已归某域」不再需要特判：漏认的文件进**公共区**（不抛错、不中止）。
 
     历史背景：会话 20260913-175945-533c5d 里 R5 已归某域，旧检查把它的文件块
-    当成"漏认领"报错中止。闭锁时代按"覆盖不全 → 本次不分裂"处置；2026-09-18 用户
+    当成"漏认领"报错中止。闭锁时代按"覆盖不全 → 本次不分域"处置；2026-09-18 用户
     口径改成**公共区**（谁都能先动，首次写者得所有权）——既不中止，也不整批作废。
     """
     monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
@@ -1452,8 +1452,8 @@ def test_org_generation_counter_continues_across_restart():
 
 
 def test_split_appends_to_org_conversation(monkeypatch, tmp_path):
-    """分裂输入 = 整理对话的纯追加（缓存友好）：split messages 以 org
-    messages 为前缀 + assistant(提交调用) + tool 结果 + 分裂指令。"""
+    """分域输入 = 整理对话的纯追加（缓存友好）：split messages 以 org
+    messages 为前缀 + assistant(提交调用) + tool 结果 + 分域指令。"""
     agent, task = _split_fixture(
         monkeypatch, tmp_path,
         [[_chunk(_delta(content=_org_json()))]], [[_domains_chunk()]],
@@ -1471,11 +1471,11 @@ def test_split_appends_to_org_conversation(monkeypatch, tmp_path):
     if appended[0].get("tool_calls"):
         assert appended[0]["tool_calls"][0]["function"]["name"] == "submit_organization"
         assert appended[1]["role"] == "tool"               # 提交结果
-        assert "[分裂结构指令]" in str(appended[2]["content"])  # 分裂指令
+        assert "[分域结构指令]" in str(appended[2]["content"])  # 分域指令
     else:
-        # 正文 JSON fallback：assistant 原文 + 分裂指令
+        # 正文 JSON fallback：assistant 原文 + 分域指令
         assert appended[0]["role"] == "assistant"
-        assert "[分裂结构指令]" in str(appended[1]["content"])
+        assert "[分域结构指令]" in str(appended[1]["content"])
     # 开思考（不传 thinking disabled）：语义判断需要推理（用户拍板）
     assert "extra_body" not in split_calls[0] or not split_calls[0].get("extra_body")
     # 产物：thoughts 与 domains 都落暂存
@@ -1487,7 +1487,7 @@ def test_split_appends_to_org_conversation(monkeypatch, tmp_path):
 
 
 def test_promote_materializes_registry_entries(monkeypatch, tmp_path):
-    """Level 1 视图分化第一步（2026-09-11 用户拍板 A）：分裂产物生效时
+    """Level 1 视图分化第一步（2026-09-11 用户拍板 A）：分域产物生效时
     机械翻译成注册表条目——此前注册表永远只有主 agent A，域树落档后
     没有任何下游消费者。
 
@@ -1528,7 +1528,7 @@ def test_promote_materializes_registry_entries(monkeypatch, tmp_path):
 
 
 def _files_domains_chunk():
-    """分裂产物：显式给出 files 清单（走归属结算那条路）。"""
+    """分域产物：显式给出 files 清单（走归属结算那条路）。"""
     args = json.dumps({
         "thoughts": [],
         "domains": [{
@@ -1545,13 +1545,13 @@ def _files_domains_chunk():
 
 
 def test_promote_settles_ownership_out_of_main_agent(monkeypatch, tmp_path):
-    """**归属结算**（2026-09-13，worklog §78）：分裂产物认领的文件，promote 时
+    """**归属结算**（2026-09-13，worklog §78）：分域产物认领的文件，promote 时
     从主 agent 的清单里减掉——否则一个文件同时挂在两个 agent 名下，而
     `_file_permission` 先看 mine，两家都会放行，F2 互斥事实上失效。
 
     实测缺陷：会话 20260913-125849-2963df 里 `Main.files`(17) ∩ `D.files`(17)
     = 16 个文件（`output/` 下的一堆 `_` 探针），页面就成了"主 agent 挂着一堆
-    临时测试脚本"。口径来源是分裂指令自己那句"把**全部文件活**搬进它，主
+    临时测试脚本"。口径来源是分域指令自己那句"把**全部文件活**搬进它，主
     agent 只剩闲聊 + 环境块"——写在提示词里不算数，机制负责执行。
     """
     agent, task = _split_fixture(
@@ -1611,7 +1611,7 @@ def test_promote_rejects_product_that_would_break_cross_entry_f2(monkeypatch, tm
 
 
 def test_maintenance_reports_stage_progress(monkeypatch, tmp_path):
-    """整理/分裂两个阶段都要往**直播流**报状态（2026-09-13 用户报"卡到回答中了"）。
+    """整理/分域两个阶段都要往**直播流**报状态（2026-09-13 用户报"卡到回答中了"）。
 
     实测一批维护 = org 75s + split 31s（共 **106 秒**），而这期间**一个分片都不推**
     —— 界面就停在最后一段流留下的"回答中…"不动，看着像卡死。阶段名推出去，
@@ -1628,12 +1628,12 @@ def test_maintenance_reports_stage_progress(monkeypatch, tmp_path):
 
     assert seen, "维护必须报阶段状态，否则这一个多钟头界面是死的"
     assert any("整理上下文" in s for s in seen), seen
-    assert any("分裂分析" in s for s in seen), seen
+    assert any("分域分析" in s for s in seen), seen
     assert any("整理完成" in s for s in seen), seen
 
 
 def test_split_skipped_when_org_fails(monkeypatch, tmp_path):
-    """org 失败则 split 跳过（分裂依赖整理质量，失败批次不产出）。"""
+    """org 失败则 split 跳过（分域依赖整理质量，失败批次不产出）。"""
     agent, task = _split_fixture(
         monkeypatch, tmp_path, [], [[_domains_chunk()]],  # org 池空 → 失败
     )
@@ -1644,7 +1644,7 @@ def test_split_skipped_when_org_fails(monkeypatch, tmp_path):
 
 
 def test_split_instruction_carries_view_watermarks(monkeypatch, tmp_path):
-    """逐层分裂硬数据（零 LLM）：分裂指令带上各视图自身体量与「是否到自身水位」。
+    """逐层分域硬数据（零 LLM）：分域指令带上各视图自身体量与「是否到自身水位」。
 
     判据归机制（Runtime 给体量事实）、语义归模型（这一摊活是否真已分成互不
     相干的两条线）——plan §13.1。水位按**视图各自**计量，故判据只能由 Runtime
@@ -1660,7 +1660,7 @@ def test_split_instruction_carries_view_watermarks(monkeypatch, tmp_path):
          "file_domains": ["src/wovra/tools/"]},
     ]
     # 注意：Agent 构造时会复制一份 rounds（agent.rounds 与 task.rounds 不同
-    # 对象）——分裂硬数据读的是 agent.rounds，故 domains 必须落在它上面。
+    # 对象）——分域硬数据读的是 agent.rounds，故 domains 必须落在它上面。
     agent.rounds[0]["domains"] = task.rounds[0]["domains"]
     agent._maybe_organize_batch()
 
@@ -1671,18 +1671,18 @@ def test_split_instruction_carries_view_watermarks(monkeypatch, tmp_path):
     )
     assert "各视图自身体量" in prompt            # 硬数据行（体量事实仍给）
     assert "工具层" in prompt
-    assert "考虑在其内部再裂一层" in prompt      # 到没到水位的机械结论仍给（体量事实）
-    assert "你的**唯一任务**" in prompt          # 只写树 + 职责，不做分裂判定
+    assert "考虑在其内部再分一层" in prompt      # 到没到水位的机械结论仍给（体量事实）
+    assert "你的**唯一任务**" in prompt          # 只写树 + 职责，不做分域判定
     assert "每个节点填 name + parent + path" in prompt   # 2026-09-15：节点用路径声明范围
     assert "最后一节" in prompt and "responsibilities" in prompt   # 职责放末节（截断只丢描述）
     assert "不要逐文件列清单" in prompt          # 文件归属由代码算
 
 
 def test_split_view_watermarks_skips_main_agent_and_empty_domains(monkeypatch, tmp_path):
-    """主 agent 是兜底桶（不参与"拆不拆自己"）；无域时不产生硬数据行。"""
+    """主 agent 是兜底桶（不参与"分不分自己"）；无域时不产生硬数据行。"""
     agent = Agent(llm=_StubLLM(), tools=[])
     agent.rounds = [_mk_file_round(1, "写文件", ["a.txt"])]
-    assert agent._split_view_watermarks() == []          # 无分裂产物 → 无行
+    assert agent._split_view_watermarks() == []          # 无分域产物 → 无行
 
     agent.rounds[0]["domains"] = [{"name": "甲", "file_domains": ["a.txt"]}]
     lines = agent._split_view_watermarks()
@@ -1695,7 +1695,7 @@ def test_promote_records_economics_and_lifecycle(monkeypatch, tmp_path):
     """promote 通路（步 3 接线）：产物生效时把经济判据与生命周期动作记进账本。
 
     「发现职责 ≠ 创建 Agent」必须体现在留痕里：视图不由这里创建（装配层按
-    domains 机械派生），这里只算与记——判据为负者只记录不拆（plan §13.3）。
+    domains 机械派生），这里只算与记——判据为负者只记录不分（plan §13.3）。
     """
     agent, task = _split_fixture(
         monkeypatch, tmp_path,
@@ -1708,7 +1708,7 @@ def test_promote_records_economics_and_lifecycle(monkeypatch, tmp_path):
     details = "\n".join(
         str(h.get("detail")) for h in task.history if h.get("kind") == "maintenance"
     )
-    assert "分裂经济判据" in details          # (B − B′) × N_future − C_split
+    assert "分域经济判据" in details          # (B − B′) × N_future − C_split
     assert "生命周期动作" in details
     assert "发现职责≠创建 Agent" in details
     assert "C_split" in details and "18,830" in details
@@ -1730,7 +1730,7 @@ def test_split_hard_data_lists_live_files(monkeypatch, tmp_path):
 def test_split_hard_data_lists_non_live_files_as_history(monkeypatch, tmp_path):
     """非 LIVE 文件单独列一段、**逐条列出且必须挂满**（2026-09-14 用户口径：
     磁盘上没了不等于没用——它们的结论后面要装配进上下文）：
-    不占分裂单元、不计入上限。"""
+    不占分域单元、不计入上限。"""
     agent = Agent(llm=_StubLLM(), tools=[])
     agent.rounds = [
         _mk_file_round(1, "写文件", ["a.txt"]),
@@ -2013,9 +2013,9 @@ def test_organize_backlog_respects_watermark_unless_forced(monkeypatch, tmp_path
 
 
 def test_product_settles_at_round_close_before_next_round(monkeypatch, tmp_path):
-    """§50：产物在「分裂之后、下一轮对话之前」生效。
+    """§50：产物在「分域之后、下一轮对话之前」生效。
 
-    用户口径：「把重组上下文、子 agent 都放到分裂后面、下一轮对话前面……
+    用户口径：「把重组上下文、子 agent 都放到分域后面、下一轮对话前面……
     下一轮对话开始，基本就只需要追求对话」。故轮闭合时（同步维护已经跑完、
     没有开放轮）就把产物落地——注册表长出子 agent、历史轮补判归位，下一轮
     开场不必再建账。
@@ -2039,7 +2039,7 @@ def test_product_settles_at_round_close_before_next_round(monkeypatch, tmp_path)
     # 注册表可能已由 A 步提前落实（"提前落实"/"落实…注册表条目"两可），但必须有账
     assert any(
         "registry：" in str(h.get("detail")) and "子 agent" in str(h.get("detail"))
-        or "registry：分裂产物落实为注册表条目" in str(h.get("detail"))
+        or "registry：分域产物落实为注册表条目" in str(h.get("detail"))
         for h in task.history if h.get("kind") == "maintenance"
     )
 
@@ -2130,7 +2130,7 @@ def test_maint_snapshot_uses_full_material_not_active_view(monkeypatch, tmp_path
     现场：域产物一生效，`_maint_snapshot` 复用的 `_assemble_messages` 就成了
     "当前视图那一桶"——同一会话实测 333 条 → **9 条**，整理模型看不到料，
     R7-R13 连续两次交不出产物（org=False split=False），7 轮 185,787 tok 原文
-    永远未整理。整理/分裂面对的是所有未整理轮的全部材料，故快照走全量装配。
+    永远未整理。整理/分域面对的是所有未整理轮的全部材料，故快照走全量装配。
     """
     agent, task = _two_domain_task(monkeypatch, tmp_path)
     full = agent._assemble_full_messages()
@@ -2155,7 +2155,7 @@ def test_view_assembly_watermarks_uses_assembly_caliber(monkeypatch, tmp_path):
     """体量口径订正：水位与经济判据用**装配口径**，材料口径只作对照。
 
     同一域实测 材料 5,144 tok vs 装配 90,979 tok（17.7×，worklog §44.3-2/3）；
-    混用会让 `(B − B′) × N − C` 得出与事实相反的符号（仪器报"值得拆"而按
+    混用会让 `(B − B′) × N − C` 得出与事实相反的符号（仪器报"值得分"而按
     装配口径应为负）。故运行时以装配口径为准，并把材料口径一并留下。
     """
     agent, _task = _two_domain_task(monkeypatch, tmp_path)
@@ -2182,7 +2182,7 @@ def test_view_assembly_watermarks_uses_shared_bytes_under_v4(monkeypatch, tmp_pa
     V4 取消了重组：每个 agent 拿到的是**同一份共享历史**（未 fork）或自己的
     fork 基线（已 fork）。此前这里仍调 `_assemble_view_messages`（旧的按域重切），
     于是 `B′` 比 `B` 还大——实测会话 20260918-165925-fe2e72：`B=32,287` 而
-    `B′=134,510`，经济判据恒报"拆了更亏"，嵌套分裂永远不可能发生。
+    `B′=134,510`，经济判据恒报"拆了更亏"，嵌套分域永远不可能发生。
     """
     monkeypatch.setenv("WOVRA_V4", "1")
     agent, _task = _two_domain_task(monkeypatch, tmp_path)
@@ -2205,7 +2205,7 @@ def test_view_assembly_watermarks_uses_shared_bytes_under_v4(monkeypatch, tmp_pa
 
 
 def test_split_coverage_lines_feed_gap_and_overlap(monkeypatch, tmp_path):
-    """覆盖缺口硬数据进分裂分析（2026-09-12，§40.4 待办乙 + §44.3-5）：
+    """覆盖缺口硬数据进分域分析（2026-09-12，§40.4 待办乙 + §44.3-5）：
 
     未覆盖文件 = 本批分域的漏项（掉主 agent 兜底桶）；多域共命轮 = 父子域语义
     重叠/分域过细的信号（抬高视图切换频率、压低粘滞率）。两条都由 Runtime
@@ -2227,7 +2227,7 @@ def test_split_coverage_lines_feed_gap_and_overlap(monkeypatch, tmp_path):
     ]
 
     joined = "\n".join(agent._split_coverage_lines(agent.rounds))
-    assert "分裂覆盖缺口：1 个文件" in joined and "c.txt" in joined
+    assert "分域覆盖缺口：1 个文件" in joined and "c.txt" in joined
     assert "多域共命轮：1 轮" in joined and "R1（2 域）" in joined
 
 
@@ -2627,7 +2627,7 @@ def test_early_publish_applies_attribution_on_full_path_only(monkeypatch, tmp_pa
 
 
 def test_split_binds_files_by_declared_path_scopes(monkeypatch, tmp_path):
-    """**文件归属由代码算**（2026-09-15 用户："分裂只需要写结构树和每个 agent 的
+    """**文件归属由代码算**（2026-09-15 用户："分域只需要写结构树和每个 agent 的
     职责，其它都不需要搞了"）：节点用 `path`/`paths` 声明范围 → 每个活性文件按
     **最深前缀**机械归属；精确文件优先于目录前缀；没声明到的走 `_auto_claim`
     （同目录/最近/机械桶），**绝不落主 agent**。
@@ -2655,7 +2655,7 @@ def test_split_binds_files_by_declared_path_scopes(monkeypatch, tmp_path):
     assert by_name["运行时"]["files"] == ["src/wovra/agent/core.py"]
     assert by_name["文档"]["files"] == ["docs/a.md"]
     # `README.md` 没有任何范围命中 → 只**报告**、不补救：
-    # 覆盖不全就是"本次不分裂"（2026-09-15 用户拍板"错误分裂不如不分裂"）——
+    # 覆盖不全就是"本次不分域"（2026-09-15 用户拍板"错误分域不如不分域"）——
     # 旧行为会新建"Runtime 自动归类"桶再照常落地，那等于拿一棵残树去长 agent。
     assert uncovered == ["README.md"]
     assert not [d for d in doms if d.get("runtime_auto")], "不许再造机械桶兜底"

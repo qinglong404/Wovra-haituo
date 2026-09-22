@@ -1,4 +1,4 @@
-"""分裂生命周期动作：split / no split（机械判定，零 LLM）。
+"""分域生命周期动作：split / no split（机械判定，零 LLM）。
 
 依据 `docs/split-assembly-plan.md` §13.2：`split` / `no split` / `merge` /
 `dissolve` 都是**运行时行为**，不是架构铁律；第一版只做前两个——
@@ -6,10 +6,10 @@ merge / dissolve 等真出现「Agent 垃圾堆」的实证再说（不给未发
 
 ## 两个动作分离（§13.3）
 
-**发现职责**（把一类工作写进职责表）与**创建 Agent**（真拆出一份视图）不是
+**发现职责**（把一类工作写进职责表）与**创建 Agent**（真分出一份视图）不是
 一回事。本模块只回答「这批产物的每个域，相对现状是新建、还是延续」，并把
 经济判据的裁定一并记下；视图仍由装配层按 domains 机械派生（零 LLM、毫秒级），
-故「no split」在机制上的含义是「**不把它当新的分裂单元记账、不为它切路由**」，
+故「no split」在机制上的含义是「**不把它当新的分域单元记账、不为它切路由**」，
 不是把已派生的视图删掉——删视图会让它名下的块失去归宿，与「不丢块」冲突。
 
 ## status 语义（本次补齐）
@@ -127,7 +127,7 @@ def summary_lines(actions: Iterable[dict] | None, limit: int = 6) -> list[str]:
         f"生命周期动作：{len(items)} 域——{split_action_count(items, SPLIT)} 个 "
         f"{SPLIT}（本批新发现职责）、{split_action_count(items, NO_SPLIT)} 个 "
         f"{NO_SPLIT}（已知域延续）；发现职责≠创建 Agent，"
-        "经济判据为负者只记录不拆（plan §13.3）"
+        "经济判据为负者只记录不分（plan §13.3）"
     )
     lines = [head]
     for a in items[:limit]:

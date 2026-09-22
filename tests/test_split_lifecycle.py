@@ -1,8 +1,8 @@
-"""分裂生命周期与经济判据测试（步 3）。
+"""分域生命周期与经济判据测试（步 3）。
 
 钉住三件事（用户口径 / plan §13.2/§13.3）：
 1. **经济判据是机械算式** `(B − B′) × N_future − C_split`，两侧同单位
-   （token 等效输入）；`≤ 0 → 不拆`；
+   （token 等效输入）；`≤ 0 → 不分`；
 2. **发现职责 ≠ 创建 Agent**：注册表里没有这个域 = `split`（本批发现），
    已有 = `no split`（延续，重放幂等）；视图本就不由这里创建；
 3. **status 是材料事实**：该域名下有命中轮 → `active`，否则 `dormant`——
@@ -21,14 +21,14 @@ def test_split_benefit_formula_both_directions():
     # (100000 − 20000) × 5 − 18830 = 381170
     assert worth["saved_per_call"] == 80_000
     assert worth["benefit"] == 80_000 * 5 - economics_module.PREFIX_BREAK_TOKENS
-    assert worth["split"] is True and worth["verdict"] == "值得拆"
+    assert worth["split"] is True and worth["verdict"] == "值得分"
     assert "18830" in worth["formula"].replace(",", "")
 
     cheap = economics_module.split_benefit(100_000, 99_000, 1)
     # (100000 − 99000) × 1 − 18830 < 0 → 不值得拆
     assert cheap["benefit"] < 0
     assert cheap["split"] is False
-    assert cheap["verdict"].startswith("不拆")
+    assert cheap["verdict"].startswith("不分")
 
 
 def test_split_benefit_clamps_negative_inputs():
@@ -51,7 +51,7 @@ def test_assess_uses_max_view_as_conservative_lower_bound():
     assert overall["n_future"] == 8                # 取最活跃域的轮数
     assert len(assessed["per_domain"]) == 2
     lines = economics_module.format_lines(assessed)
-    assert lines and "分裂经济判据" in lines[0]
+    assert lines and "分域经济判据" in lines[0]
     # 明细按收益降序（先看最值得拆的）：大域省得多、轮次多 → 排前
     assert "大域" in lines[1]
     assert "小域" in lines[2]
@@ -88,7 +88,7 @@ def test_plan_separates_discovery_from_creation():
 
 
 def test_plan_status_follows_material_fact_not_declaration():
-    """没命中轮的域仍是 dormant——status 由材料事实决定，与拆不拆无关。"""
+    """没命中轮的域仍是 dormant——status 由材料事实决定，与分不分无关。"""
     actions = split_lifecycle_module.plan(
         [{"name": "刚发现域"}], [], {"刚发现域": {"tokens": 3_000, "rounds": 0}},
         b_before=100_000,
@@ -132,7 +132,7 @@ def test_summary_lines_reports_counts_and_verdicts():
     assert "1 个 split" in lines[0] and "1 个 no split" in lines[0]
     joined = "\n".join(lines)
     assert "甲：no split／active" in joined
-    assert "值得拆" in joined                      # 甲省得多、轮次多
+    assert "值得分" in joined                      # 甲省得多、轮次多
 
 
 def test_split_lifecycle_is_json_serializable():

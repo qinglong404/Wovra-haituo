@@ -49,13 +49,13 @@ class _LedgerMixin:
         unassigned: Optional[dict] = None,
         split_assessment: Optional[dict] = None,
     ) -> str:
-        """[守卫] 分裂分析的提交工具。
+        """[守卫] 分域分析的提交工具。
 
         整理阶段（_split_rounds）捕获其 tool_call 参数直接解析，不经
         工具执行；工作对话误调用只返回说明文本，无副作用。
         """
         return (
-            "submit_domains 仅由后台分裂分析消费（分析阶段捕获其调用参数，"
+            "submit_domains 仅由后台分域分析消费（分析阶段捕获其调用参数，"
             "不经过工具执行）。当前处于工作对话，本次调用被忽略，无副作用。"
         )
 
@@ -372,7 +372,7 @@ class _LedgerMixin:
 
         lines = responsibility_lines(self.task.registry)
         if not lines:
-            return "注册表为空（尚未分裂）。当前只有主 agent 承担全部工作。"
+            return "注册表为空（尚未分域）。当前只有主 agent 承担全部工作。"
         return "[agent 职责表]\n" + "\n".join(lines)
 
     def route_to(self, agent: str, reason: str) -> str:
@@ -451,7 +451,7 @@ class _LedgerMixin:
     def _spawn_agent(self, note_hint: str = "") -> str:
         """**就地新建一个 agent**（2026-09-17 用户口径：无主的活当场起一个）。
 
-        与"分裂"的区别：**不跑全量分裂分析**（那是一次 20–30 秒、重扫全部活性文件的调用），
+        与"分域"的区别：**不跑全量分域分析**（那是一次 20–30 秒、重扫全部活性文件的调用），
         也不重排注册表——只发一个新 id、建一条空条目，就把本回合交给它。它做完那一轮，
         在整理里补上自己的职责与活性文件（新建/改过的文件按 F5 自动记在它名下）。
 
@@ -502,9 +502,9 @@ class _LedgerMixin:
                               file_notes: str = "", note: str = "") -> str:
         """更新**自己**的职责与文件清单——**干完立马生效**（2026-09-12 用户口径）。
 
-        为什么要它：分裂时写下的职责是**当时的现状**；活干着干着就长出新的文件
+        为什么要它：分域时写下的职责是**当时的现状**；活干着干着就长出新的文件
         与新的产出目标（用户口径：「写完记得更新新增的自己的职责，以及其所属
-        文件，同时这个文件说明」）。没有它，新文件在**下一次分裂批次**之前不属
+        文件，同时这个文件说明」）。没有它，新文件在**下一次分域批次**之前不属
         于任何域——路由匹配不到、材料归属也认不出。
 
         约束是**机械守卫**不是纪律：只能改自己那条；`add_files` 不许抢别人的
@@ -543,7 +543,7 @@ class _LedgerMixin:
                 files.remove(rel)
                 changed.append(f"-{rel}")
         entry["files"] = files
-        # **文件一句话描述**（≤30 字）：第一次由分裂产物自带，之后**每轮由干活的
+        # **文件一句话描述**（≤30 字）：第一次由分域产物自带，之后**每轮由干活的
         # agent 自己改**（用户口径：不然职责/文件变化要等好几回合才同步，那是
         # "省一点小 token、造成更大的祸患"）。硬截断 30 字——光写"请写短"没用。
         notes = dict(entry.get("file_notes") or {})

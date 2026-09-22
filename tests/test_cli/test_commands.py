@@ -348,7 +348,7 @@ def test_local_command_bg_stop_numeric_id(monkeypatch, tmp_path, capsys):
         tools_module.background._BACKGROUND_TASKS.clear()
 
 
-# ---- wovra maint：整理/分裂进度视图 -----------------------------------------
+# ---- wovra maint：整理/分域进度视图 -----------------------------------------
 
 
 def test_maint_renders_org_distribution(monkeypatch, tmp_path, capsys):
@@ -385,7 +385,7 @@ def test_maint_renders_org_distribution(monkeypatch, tmp_path, capsys):
 
 
 def test_maint_shows_split_product_and_batches(monkeypatch, tmp_path, capsys):
-    """maint：分裂产物（可分裂性/域/未归属）+ 维护批次记账。"""
+    """maint：分域产物（可分域性/域/未归属）+ 维护批次记账。"""
     from types import SimpleNamespace
 
     from wovra.cli import cmd_maint
@@ -396,7 +396,7 @@ def test_maint_shows_split_product_and_batches(monkeypatch, tmp_path, capsys):
         "seq": 1, "org_state": "done",
         "split_assessment": {
             "splittable": True,
-            "reason": "顶层有 2 个独立域，可分裂",
+            "reason": "顶层有 2 个独立域，可分域",
             "proposal": {"units": [{"name": "框架自改进域"}, {"name": "web 演示前端"}]},
         },
         "domains": [{"name": "框架自改进域"}, {"name": "web 演示前端"}],
@@ -419,7 +419,7 @@ def test_maint_shows_split_product_and_batches(monkeypatch, tmp_path, capsys):
 
 
 def test_maint_empty_rounds_friendly(monkeypatch, tmp_path, capsys):
-    """maint：空任务（无轮次/无分裂/无批次）也给出友好占位。"""
+    """maint：空任务（无轮次/无分域/无批次）也给出友好占位。"""
     from types import SimpleNamespace
 
     from wovra.cli import cmd_maint
@@ -431,7 +431,7 @@ def test_maint_empty_rounds_friendly(monkeypatch, tmp_path, capsys):
     cmd_maint(SimpleNamespace(task_id=task.id))
     out = capsys.readouterr().out
     assert "尚无轮次" in out
-    assert "尚无分裂分析产物" in out
+    assert "尚无分域分析产物" in out
     assert "无维护批次记录" in out
 
 
@@ -474,7 +474,7 @@ def test_maint_missing_task_fails_friendly(monkeypatch, tmp_path):
 
 
 def test_local_command_maint_renders_progress(monkeypatch, tmp_path, capsys):
-    """会话内 \\maint（与 \\report/\\todo 同类本地命令）：渲染整理/分裂进度。
+    """会话内 \\maint（与 \\report/\\todo 同类本地命令）：渲染整理/分域进度。
 
     与独立 `wovra maint` 共用 ui.maint_view——同一份机械渲染，零模型成本。
     """
@@ -500,7 +500,7 @@ def test_local_command_maint_renders_progress(monkeypatch, tmp_path, capsys):
 
 
 def test_local_command_maint_slash_prefix_and_empty(monkeypatch, tmp_path, capsys):
-    """/maint 斜杠前缀等价；空任务（无轮次/无分裂/无批次）友好占位。"""
+    """/maint 斜杠前缀等价；空任务（无轮次/无分域/无批次）友好占位。"""
     from wovra.cli import _local_command
 
     _use_tmp_root(monkeypatch, tmp_path)
@@ -518,4 +518,4 @@ def test_local_help_mentions_maint():
     from wovra.cli import _LOCAL_HELP
 
     assert "maint" in _LOCAL_HELP
-    assert "整理/分裂进度" in _LOCAL_HELP
+    assert "整理/分域进度" in _LOCAL_HELP

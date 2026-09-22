@@ -19,7 +19,7 @@ def _use_tmp_root(monkeypatch, tmp_path):
 def test_load_migrates_legacy_agent_ids_exactly_once(monkeypatch, tmp_path):
     """加载期把 v1 的 Agent ID 迁到 v2（主 agent `A` → `Main`），且**只迁一次**。
 
-    v1：主 agent 占 `A`，第一次分裂的顶层域只能叫 `A-1`；v2：主 agent = `Main`，
+    v1：主 agent 占 `A`，第一次分域的顶层域只能叫 `A-1`；v2：主 agent = `Main`，
     顶层域取 `A`、`B`、`C`…。迁移**非幂等**（v2 里 `A-1` 已是"域 A 的子域 1"），
     故靠 `agent_id_scheme` 把住——第二次加载必须原样，否则子域会被读成顶层域。
     """
@@ -745,7 +745,7 @@ def test_workspace_binding_is_thread_local(monkeypatch, tmp_path):
 def test_apply_state_patch_syncs_goal_to_task(monkeypatch, tmp_path):
     """回归（2026-09-11 遗产整治）：TaskState.goal 变化同步到 Task.goal。
 
-    两处 goal 长期分裂：`Task.goal` 是 V1 时代"建任务时定死"的字段（人视图
+    两处 goal 长期分域：`Task.goal` 是 V1 时代"建任务时定死"的字段（人视图
     显示它——`wovra list`、report head、启动横幅），`TaskState.goal` 是整理
     产出的权威当前目标（模型侧 render 用它）。实测活会话前者为空、后者写满
     了整段真实目标，于是**终端与报告一直显示"（目标待明确）"，模型侧却看得
@@ -762,7 +762,7 @@ def test_apply_state_patch_syncs_goal_to_task(monkeypatch, tmp_path):
 
 
 def test_load_backfills_goal_from_state(monkeypatch, tmp_path):
-    """回归：旧会话的 goal 分裂在加载期自愈（不整理的会话也能治好）。
+    """回归：旧会话的 goal 分域在加载期自愈（不整理的会话也能治好）。
 
     与 v1→v3 块迁移、注册表回填同一模式：幂等，故可随加载进行。
     """

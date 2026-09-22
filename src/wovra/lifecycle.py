@@ -6,8 +6,8 @@
 本模块把确定性部分先落地：
 
     * update(round)：扫一轮事件，登记每个文件的读/写/改/删与版本；
-    * state_of / live_files / live_count：状态查询（分裂上限 =
-      live 文件数，规则在分裂模块，账本只提供事实）；
+    * state_of / live_files / live_count：状态查询（分域上限 =
+      live 文件数，规则在分域模块，账本只提供事实）；
     * sync_disk(exists)：可选磁盘对账——被 run_command rm 掉而
       没有 delete_file 事件的文件，据此翻成 dead。
 
@@ -109,7 +109,7 @@ class FileLedger:
         """扫一轮事件，登记文件交互；返回本轮触及的文件路径列表。
 
         blocks 可选：segment_round_by_file 的产物，用于登记 block_refs
-        （文件 → 块 的跨轮索引，分裂拼装时直接用）。
+        （文件 → 块 的跨轮索引，分域拼装时直接用）。
         读/删按结果判定（`op_failed`，只看首行）：文件不存在、越界拦截、
         被拒绝、目标是目录时不算成功——幽灵文件（从未存在的 nope.txt）
         不产生 read_only/dead 状态；而**读取成功**（哪怕正文里含"不存在"
@@ -197,7 +197,7 @@ class FileLedger:
         return entry["state"] if entry else STATE_READ_ONLY
 
     def live_files(self) -> list[str]:
-        """当前 LIVE 文件（按首次出现顺序）——分裂子 agent 数量上限的输入。"""
+        """当前 LIVE 文件（按首次出现顺序）——分域子 agent 数量上限的输入。"""
         return [p for p, e in self._by_path.items() if e["state"] == STATE_LIVE]
 
     def live_count(self) -> int:

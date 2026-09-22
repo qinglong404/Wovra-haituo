@@ -62,7 +62,7 @@ if _env_ws:
 # 线程绑定的有效工作区（模块头有完整背景）。用 thread-local 而不是进程全局：
 # serve 的一轮、一次预览、一个请求各在自己的线程里跑，谁都不该把别人的文件
 # 世界换掉。注意 thread-local **不随新建线程继承**——派生线程要干活（后台
-# 整理/分裂要走工作区读文件），用 `workspace_bound_target` 把父线程那份带进去。
+# 整理/分域要走工作区读文件），用 `workspace_bound_target` 把父线程那份带进去。
 _WORKSPACE = threading.local()
 
 # 当前正在执行工具的 agent（视图名）。观察记录（读过什么、内容快照）要**按 agent 分开**：
@@ -116,7 +116,7 @@ def unbind_workspace() -> None:
 def workspace_bound_target(fn):
     """线程入口包装：把**父线程**的有效工作区带进新建的线程。
 
-    thread-local 不随线程继承，而后台整理/分裂线程要走工作区读文件
+    thread-local 不随线程继承，而后台整理/分域线程要走工作区读文件
     （`_guess_file_note` 等）——不带过去就会退回进程默认、读错目录。
     """
     root = workspace_root()

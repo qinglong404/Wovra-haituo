@@ -71,7 +71,7 @@ class _AssemblyMixin:
     def _assemble_full_messages(self) -> list[dict]:
         """**全量材料装配**（不看 active_view）：维护管线专用（2026-09-12）。
 
-        整理/分裂是**全局**作业——它要处理的正是"所有未整理轮的全部材料"，
+        整理/分域是**全局**作业——它要处理的正是"所有未整理轮的全部材料"，
         而视图装配（`_assemble_view_messages`）只给得出某一个域那一份料。
         §41 让主 agent 也走视图装配之后，`_maint_snapshot` 继续复用
         `_assemble_messages()` 就等于把维护输入换成了"主 agent 那一桶"：实测
@@ -88,7 +88,7 @@ class _AssemblyMixin:
         if v4_enabled():
             # 视图分化关掉之后，`_assemble_messages()` 与 force_full 版本走同一段代码
             # （同一个分支）——但**主 agent 的路由裁剪必须让路**（见 `full_material`）：
-            # 整理/分裂要的是"所有轮的全部材料"，裁过的输入会让维护看不到料（§44 的老病）。
+            # 整理/分域要的是"所有轮的全部材料"，裁过的输入会让维护看不到料（§44 的老病）。
             # `deliver=False`：维护调用不是"某人的回合"，**不许取件**（取件是破坏性的
             # ——`inbox` 送达即清；在维护提示词里清掉等于把传话丢了，见下面信封处）。
             return self._assemble_messages(deliver=False, full_material=True)
@@ -209,7 +209,7 @@ class _AssemblyMixin:
         # 写成了 note 就按段落渲染**（没写成 note 的轮仍给原文——fail-safe，存在性不丢）。
         # 实测会话 20260918-165925-fe2e72 的 R7 起手：现状 81,955 tok（其中 63,186 是
         # R6 的工具输出）→ 裁剪后 7,167 tok。
-        # **维护/预览不受影响**（`full_material=True`）：整理与分裂要的是全量材料，
+        # **维护/预览不受影响**（`full_material=True`）：整理与分域要的是全量材料，
         # 裁过的输入会让它们看不到料（§44 的老病）。
         router_only = (not full_material and v4_enabled()
                        and str(view_name or "") == views_module.MAIN_AGENT_ID)
@@ -286,24 +286,24 @@ class _AssemblyMixin:
 
         # **身份卡 ＋ 全局职责表 ＋ 执行者索引**（2026-09-18 修，V4 断线）。
         # 这三样原先只由 `_assemble_view_messages`（按域视图那条路）注入，而 V4
-        # **取消了重组**、装配根本不走那条路——于是分裂落地后，主 agent 手里
+        # **取消了重组**、装配根本不走那条路——于是分域落地后，主 agent 手里
         # 既没有"你只做路由、不干活"的身份卡，也没有可查的职责表，**它只能自己干**
-        # （实测会话 20260918-165925-fe2e72：R5 分裂已生效、A/B 都在注册表里，
+        # （实测会话 20260918-165925-fe2e72：R5 分域已生效、A/B 都在注册表里，
         # 用户只回了「A」一个字母，主 agent 自己跑了 9 步去改 B 名下的
         # `docs/worklog-20260911.md` 并提交，`route_to` 一次没调）。
         # 三者与视图路径**同源**（同一个 `identity_card` / `responsibility_lines`
         # / `executor_index_lines`），只是挂到这里；放**尾部信封**——它们是随文件
         # 认领与归属落地而变的状态，动它们只作废信封，不连累历史与当前轮（同下面的
         # 缓存布局注释）。
-        # **只在"分裂落过地"时注入**（2026-09-21 修，用户问"现在没有分裂，哪来的
+        # **只在"分域落过地"时注入**（2026-09-21 修，用户问"现在没有分域，哪来的
         # 职责和分别？"）：这三样都是**多 agent 才有意义**的东西——没有别的 agent，
         # 职责表只有 Main 一条（`responsibility_lines` 只要注册表非空就返回）、
         # 执行者索引也只有 Main 自己、身份卡那套"只做路由不干活"的纪律更是无的放矢。
-        # 原先只要 `v4_enabled()` 就注入，于是**未分裂的会话每轮都收到**"[全局职责表]
+        # 原先只要 `v4_enabled()` 就注入，于是**未分域的会话每轮都收到**"[全局职责表]
         # [执行者索引]"和路由纪律，模型被迫回"收到执行者索引——本会话就是 Main"
         # （实测会话 20260921-153950-afe98d 续跑时反复出现）。
         # 判据 = **有子 agent 条目 或 有域树**（见 `_split_happened`）：注册表条目是
-        # 分裂落地，域树是分裂产物生效——两者任一成立都说明"已经有分工可言"。
+        # 分域落地，域树是分域产物生效——两者任一成立都说明"已经有分工可言"。
         # **只在 V4 注入**：旧链路（`WOVRA_V4=0`）仍走视图装配，身份/职责表在那里
         # 已经由 `_assemble_view_messages` 给过；这里再加会重复、且破坏"开关关掉 =
         # 字节与旧版一致"的退路契约（test_active_view_off_uses_legacy_assembly）。
@@ -443,15 +443,15 @@ class _AssemblyMixin:
         return cur, None
 
     def _split_happened(self) -> bool:
-        """**分裂是否真的发生过**——决定"身份卡 / 职责表 / 执行者索引"注不注入。
+        """**分域是否真的发生过**——决定"身份卡 / 职责表 / 执行者索引"注不注入。
 
         两个机械信号任一成立即算（2026-09-21）：
-        * **有子 agent 条目**：分裂落地过（`_has_sub_agents`，与身份工具广告、
+        * **有子 agent 条目**：分域落地过（`_has_sub_agents`，与身份工具广告、
           `_note_per_round` 同一个信号）；
-        * **有域树**：分裂分析出了产物并生效（`latest_domains`）——此时装配可能
+        * **有域树**：分域分析出了产物并生效（`latest_domains`）——此时装配可能
           已按域分流，职责表就该在（否则"用域视图装配、却不给职责表"是不一致的）。
 
-        为什么要有这个判据：这三样都是**多 agent 才需要**的东西。未分裂时职责表
+        为什么要有这个判据：这三样都是**多 agent 才需要**的东西。未分域时职责表
         只有 Main 一条、索引只有它自己，身份卡那套"只做路由不干活"更是无的放矢——
         注入了只会让模型回"收到执行者索引——本会话就是 Main"这种被机制噪声逼出来的话。
         """
@@ -489,7 +489,7 @@ class _AssemblyMixin:
             return None
         domains = views_module.latest_domains(past)
         if not domains:
-            return None  # 还没有分裂产物：无机可用，降级回全量装配
+            return None  # 还没有分域产物：无机可用，降级回全量装配
         index = views_module.block_index(past)
         owners = views_module.ownership(domains, index)
         hits = views_module.view_blocks_by_round(past, domains, view_name, index, owners)
@@ -545,7 +545,7 @@ class _AssemblyMixin:
         # 放信封里而不是系统提示词——它是**高频变化状态**（每个域的文件清单/
         # 计数/状态随轮内文件认领与归属落地随时变），信封不在历史里，改它只
         # 作废信封本身（~1-2K），不会连累历史与当前轮（见系统段处的注释）。
-        # **分裂后才注入**（2026-09-21）：没有别的 agent 时职责表只有 Main 一条、
+        # **分域后才注入**（2026-09-21）：没有别的 agent 时职责表只有 Main 一条、
         # 索引只有 Main 自己——那是噪音，还会让模型以为有分工（见 V4 分支处的注释）。
         resp = (routing_module.responsibility_lines(self.task.registry)
                 if self._split_happened() else [])
@@ -901,11 +901,11 @@ class _AssemblyMixin:
         return lines
 
     def _milestone_map_lines(self, rounds: list[dict]) -> list[str]:
-        """轮 ↔ 阶段映射（整理/分裂指令的现状归属辅助）。
+        """轮 ↔ 阶段映射（整理/分域指令的现状归属辅助）。
 
         阶段 = 可验收单元（`todo.history` 已验收 + 进行中的 `milestone`），
         带 M{n} 编号与 `{round, event, block}` 锚点。同一阶段的轮通常同属一个
-        功能域，映射帮整理/分裂分析判断现状归属；历史条目缺 started_seq
+        功能域，映射帮整理/分域分析判断现状归属；历史条目缺 started_seq
         （迁移前的旧数据）时按"上一阶段闭合轮 +1"推断，保证区间无重叠。
         无阶段记录返回空列表。
         """

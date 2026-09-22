@@ -1,4 +1,4 @@
-"""V4 行为开关（`WOVRA_V4`，默认开）：取消重组 ＋ 整理停用 ＋ 分裂按活性文件。
+"""V4 行为开关（`WOVRA_V4`，默认开）：取消重组 ＋ 整理停用 ＋ 分域按活性文件。
 
 本套测试**显式打开**它（conftest 默认关，让其余测试跑旧链路）。
 """
@@ -78,7 +78,7 @@ def test_v4_does_not_run_organization_but_does_split(monkeypatch, tmp_path):
 
 
 def test_v4_split_reads_live_files_not_block_map(monkeypatch, tmp_path):
-    """分裂的输入只有活性文件（路径 + 首行）；没有块地图、没有块归属。"""
+    """分域的输入只有活性文件（路径 + 首行）；没有块地图、没有块归属。"""
     agent, task = _agent(
         monkeypatch, tmp_path,
         # 两个文件在**不同轮**动过 → 同轮共现分两簇（代码的『拆不拆』判据要求 ≥2 簇）
@@ -104,17 +104,17 @@ def test_v4_split_reads_live_files_not_block_map(monkeypatch, tmp_path):
     assert "[活性文件]" in seen["text"]
     assert "gaia_bench/run.py" in seen["text"]          # 活性文件进了输入
     assert "gaia_bench/report.md" in seen["text"]
-    assert "[分块地图]" not in seen["text"]              # 块地图不再进分裂输入
+    assert "[分块地图]" not in seen["text"]              # 块地图不再进分域输入
     assert task.rounds[0]["split_state"] == "ready"      # 批次标记
     assert any(str(e.get("name")) == "A" for e in (task.registry or []))   # 产物落注册表
 
 
 def test_split_is_refused_by_code_when_nobody_is_full(monkeypatch, tmp_path):
-    """**拆不拆由代码判**：一条线都没到水位 → 记"不拆"、标 skipped、**不调模型**。
+    """**分不分由代码判**：一条线都没到水位 → 记"不分"、标 skipped、**不调模型**。
 
-    用户口径（2026-09-20）："假如第一次分裂出来 A B C，而第二次是 A 满了，其就需要判断
-    是否需要将 A 的工作量继续往下分。而且现在分裂是由代码决定的，LLM 画的是结构树。
-    不是其说拆不拆的。"
+    用户口径（2026-09-20）："假如第一次分域出来 A B C，而第二次是 A 满了，其就需要判断
+    是否需要将 A 的工作量继续往下分。而且现在分域是由代码决定的，LLM 画的是结构树。
+    不是其说分不分的。"
     """
     rounds = [_round_writing(1, "a/one.py"), _round_writing(2, "b/two.py")]
     rounds[0]["domains"] = [{"name": "甲", "files": ["a/one.py"]},
@@ -131,11 +131,11 @@ def test_split_is_refused_by_code_when_nobody_is_full(monkeypatch, tmp_path):
 
     assert [str(r.get("split_state")) for r in task.rounds] == ["skipped", "skipped"]
     notes = "\n".join(str(h.get("detail")) for h in task.history)
-    assert "不拆" in notes and "没有到水位的域" in notes
+    assert "不分" in notes and "没有到水位的域" in notes
 
 
 def test_first_split_also_waits_for_the_watermark(monkeypatch, tmp_path):
-    """第一次分裂同样**没到水位就不拆**（代码判据，与后续分裂同一条线）。"""
+    """第一次分域同样**没到水位就不拆**（代码判据，与后续分域同一条线）。"""
     rounds = [_round_writing(1, "a/one.py"), _round_writing(2, "b/two.py")]
     agent, task = _agent(monkeypatch, tmp_path, rounds)      # 默认水位 100,000
     monkeypatch.setattr(agent, "_stream_call",
@@ -150,7 +150,7 @@ def test_first_split_also_waits_for_the_watermark(monkeypatch, tmp_path):
 
 
 def test_split_is_refused_when_the_line_cannot_be_divided(monkeypatch, tmp_path):
-    """文件**总是同轮一起动** = 一摊活 → 不拆（分不开，拆了也是瞎猜）。"""
+    """文件**总是同轮一起动** = 一摊活 → 不分（分不开，拆了也是瞎猜）。"""
     rounds = [_round_writing(1, "a/one.py", "a/two.py")]        # 同轮 → 连成一簇
     agent, task = _agent(monkeypatch, tmp_path, rounds, org_watermark=0,
                          org_grace_rounds=0)
@@ -166,7 +166,7 @@ def test_split_is_refused_when_the_line_cannot_be_divided(monkeypatch, tmp_path)
 
 
 def test_split_focuses_the_line_that_is_full(monkeypatch, tmp_path):
-    """判"要拆"时，指令里点明**哪条线**要往下分（模型只画那一条的树）。"""
+    """判"要分"时，指令里点明**哪条线**要往下分（模型只画那一条的树）。"""
     rounds = [_round_writing(1, "a/one.py"), _round_writing(2, "a/two.py"),
               _round_writing(3, "b/three.py"), _round_writing(4, "b/four.py")]
     rounds[0]["domains"] = [{"name": "甲", "files": ["a/one.py", "a/two.py"]},
@@ -196,7 +196,13 @@ def test_split_focuses_the_line_that_is_full(monkeypatch, tmp_path):
 
     assert "[这一批往下分的线]" in seen["text"], "没告诉模型这一批要往下分哪条线"
     assert ("甲" in seen["text"]) or ("乙" in seen["text"])
-    assert any("分裂：聚焦" in str(h.get("detail")) for h in task.history)
+    assert any("分域：聚焦" in str(h.get("detail")) for h in task.history)
+    # **原样留档**（用户 2026-09-22："第二次调用画的新节点呢？"）：模型画的树与"新节点"
+    # 必须能在轮上查到，否则再问一次又答不出来（机械后处理会改写那份树）
+    drawn = task.rounds[0].get("split_drawn") or {}
+    assert "甲-1" in drawn.get("nodes", []), drawn
+    assert "甲-1" in drawn.get("new", []), drawn
+    assert any("这一批画出" in str(h.get("detail")) for h in task.history)
 
 
 def test_same_name_nodes_merge_into_one_agent(monkeypatch, tmp_path):
@@ -242,7 +248,7 @@ def test_same_name_merge_reaches_registry_as_one_agent(monkeypatch, tmp_path):
 
 
 def test_split_failure_leaves_reason_on_round(monkeypatch, tmp_path):
-    """分裂失败必留痕：原因同时写**轮字段**（抗并发写丢 history）与 history。"""
+    """分域失败必留痕：原因同时写**轮字段**（抗并发写丢 history）与 history。"""
     agent, task = _agent(monkeypatch, tmp_path,
                          _rounds_with_file("a.py")
                          + _rounds_with_file("b.py", seq=2),
@@ -251,8 +257,8 @@ def test_split_failure_leaves_reason_on_round(monkeypatch, tmp_path):
     agent._maybe_split_v4()
 
     assert task.rounds[0]["split_state"] == "failed"
-    assert "分裂未返回可用产物" in task.rounds[0]["split_note"]
-    assert any(h.get("kind") == "split" and "V4 分裂失败" in str(h.get("detail"))
+    assert "分域未返回可用产物" in task.rounds[0]["split_note"]
+    assert any(h.get("kind") == "split" and "V4 分域失败" in str(h.get("detail"))
                for h in task.history)
 
 
@@ -288,7 +294,7 @@ def test_split_instruction_forbids_duplicate_names():
     assert "别写成两个同名节点" in text
 
 
-# ---- 过分裂的机械兜底（2026-09-17：用户"A-F 有些过分分裂了"）----
+# ---- 过分域的机械兜底（2026-09-17：用户"A-F 有些过分分域了"）----
 
 
 def _round_writing(seq: int, *paths: str) -> dict:
@@ -317,8 +323,8 @@ def test_domains_never_apart_chain_does_not_remove_twice(monkeypatch, tmp_path):
 
     会话 `20260918-104931-987e97`：三个顶层域里"文件少"的那个先后与两个"文件多"的
     都满足合并——第一次把它从 domains 里 remove 掉，第二次再 remove 同一个对象就抛
-    `ValueError: list.remove(x): x not in list`，整批分裂失败（history 里只有一句
-    "V4 分裂失败（R1–R4）：ValueError…"）。书签必须记在**被并掉**那方的索引上。
+    `ValueError: list.remove(x): x not in list`，整批分域失败（history 里只有一句
+    "V4 分域失败（R1–R4）：ValueError…"）。书签必须记在**被并掉**那方的索引上。
     """
     rounds = [_round_writing(7, "a.py", "b.py", "c.py"),
               _round_writing(8, "a.py", "b.py", "c.py")]
@@ -362,7 +368,7 @@ def test_mechanical_steps_failure_does_not_kill_the_batch(monkeypatch, tmp_path)
     """机械后处理单步出错，**产物照常落地**（2026-09-18 用户："以后如何杜绝"）。
 
     `_merge_same_name_domains` / `_bind_files_by_path` / `_merge_never_apart_domains`
-    / `_auto_claim` 是纯代码的结构性整理，产出是"更干净的 domains"，**不是**分裂
+    / `_auto_claim` 是纯代码的结构性整理，产出是"更干净的 domains"，**不是**分域
     成立的前提。任一步抛异常就整批 failed，代价是"模型已经算出正确的树，却被我们
     自己的整理步骤葬掉"（实测 §193：四轮全 failed、一个 agent 都没长出来）。
     护栏：跳过 + 留痕，产物继续落地。
@@ -389,7 +395,7 @@ def test_mechanical_steps_failure_does_not_kill_the_batch(monkeypatch, tmp_path)
     agent._maybe_split_v4()
 
     assert all(str(r.get("split_state")) == "ready" for r in task.rounds), \
-        "机械步骤出错不该让整批分裂失败"
+        "机械步骤出错不该让整批分域失败"
     notes = "\n".join(str(h.get("detail")) for h in task.history
                       if h.get("kind") == "maintenance")
     assert "同名节点归并 出错已跳过" in notes and "ValueError" in notes
@@ -424,7 +430,7 @@ def test_domains_with_identical_active_rounds_merge(monkeypatch, tmp_path):
 
     口径改动（2026-09-20 用户报障后）：原先"只有一轮证据时也算"。一轮共现里，
     凡是那轮碰过的域两两都"从未分开"——那不是证据，是一个样本。实测会话
-    `20260918-165925-fe2e72` 的两次分裂各按这条吞掉一条工作线（batch R1-R4 时
+    `20260918-165925-fe2e72` 的两次分域各按这条吞掉一条工作线（batch R1-R4 时
     「视觉眼睛」与「工作日志」活跃集合都是 {R3}；batch 只剩 R6 时更多域都是 {R6}），
     最后拼出「视觉眼睛与看图预算＋项目说明与工作日志＋webui 前端页面」三段名，
     注册表留下同名空壳（界面写"B 未激活（零成本待命）"）。
@@ -452,7 +458,7 @@ def test_domains_with_identical_active_rounds_merge(monkeypatch, tmp_path):
 def test_two_existing_agents_are_never_fused_by_the_mechanical_merge(monkeypatch, tmp_path):
     """**既有 agent 不许被"从未分开"吞掉**（2026-09-20 实测：名字即身份）。
 
-    会话 `20260918-165925-fe2e72`：两次分裂各把两条既有工作线拼成一个名字，
+    会话 `20260918-165925-fe2e72`：两次分域各把两条既有工作线拼成一个名字，
     注册表里留下同名空壳（界面写"B 未激活（零成本待命）"）。判据只该给**新提出来的
     节点**瘦身，不该重划老身份。
     """
@@ -541,7 +547,7 @@ def test_owned_live_file_is_quiet(monkeypatch, tmp_path):
 
 
 def test_identity_tools_only_advertised_after_split(monkeypatch, tmp_path):
-    """**分裂前不广告身份类工具**（转交/咨询/会合/通知/名册/改职责）——省掉"我是谁"的思考。
+    """**分域前不广告身份类工具**（转交/咨询/会合/通知/名册/改职责）——省掉"我是谁"的思考。
 
     只影响"广告"（请求里的 tools 数组）；工具方法本身照旧注册着（直接调用可用）。
     """
@@ -559,19 +565,19 @@ def test_identity_tools_only_advertised_after_split(monkeypatch, tmp_path):
 
 
 def test_system_prompt_is_staged_for_the_split(monkeypatch):
-    """提示词分期：分裂前不写职责域/路由那套；分裂后追加（用户口径）。"""
+    """提示词分期：分域前不写职责域/路由那套；分域后追加（用户口径）。"""
     from wovra.cli.prompt import _system_prompt
 
     pre = _system_prompt("managed", "pre")
     post = _system_prompt("managed", "post")
     for word in ("route_to", "join_with", "update_responsibility", "职责域"):
-        assert word not in pre, f"分裂前的提示词里不该出现 {word}"
+        assert word not in pre, f"分域前的提示词里不该出现 {word}"
         assert word in post
     assert "只有你一个 agent" in pre
 
 
 def test_main_cannot_read_others_files_after_split(monkeypatch, tmp_path):
-    """分裂后主 agent **连读也不干**：读别人文件 → 指路（交给主人，省一次读）。"""
+    """分域后主 agent **连读也不干**：读别人文件 → 指路（交给主人，省一次读）。"""
     agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("a.py"))
     task.registry.append({"id": "A", "name": "附件", "files": ["src/wovra/attachments.py"]})
     agent.current_round = {"seq": 1, "active_view": "Main"}
@@ -579,7 +585,7 @@ def test_main_cannot_read_others_files_after_split(monkeypatch, tmp_path):
 
     blocked = agent._file_permission("read", "src/wovra/attachments.py")
     assert blocked and "读也算它的活" in blocked and "route_to" in blocked
-    # 自己的文件照读；分裂前（P4）也照读
+    # 自己的文件照读；分域前（P4）也照读
     assert agent._file_permission("read", "src/wovra/attachments.py") is not None
     task.registry[:] = [{"id": "Main", "name": "主agent"}]
     assert agent._file_permission("read", "src/wovra/attachments.py") is None
@@ -612,7 +618,7 @@ def test_finalize_round_respects_end_state(monkeypatch, tmp_path):
 def test_spawn_creates_an_agent_in_place(monkeypatch, tmp_path):
     """**就地新建**（无主的活）：`route_to(agent="new")` 建一条空条目并把本回合交给它。
 
-    不跑分裂分析、不重排注册表；名字先给占位（身份证不能空）。
+    不跑分域分析、不重排注册表；名字先给占位（身份证不能空）。
     """
     agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("a.py"))
     agent.context_mode = "managed"
@@ -639,7 +645,7 @@ def test_tools_array_is_frozen_within_a_round(monkeypatch, tmp_path):
     round_ = {"seq": 9, "active_view": "Main", "events": [], "route_hops": 0}
     agent.rounds = [round_]
     agent.current_round = round_
-    agent._round_schemas = agent._compute_stage_schemas()      # 开轮时冻结（分裂前）
+    agent._round_schemas = agent._compute_stage_schemas()      # 开轮时冻结（分域前）
     before = [s["function"]["name"] for s in agent._stage_schemas()]
     assert "route_to" not in before
 
@@ -654,7 +660,7 @@ def test_tools_array_is_frozen_within_a_round(monkeypatch, tmp_path):
 
 
 def test_incremental_landing_keeps_identity_and_only_adds(monkeypatch, tmp_path):
-    """再分裂时：**同名就地更新（id 不变）**、新名字发新 id、**没提到的既有条目不退休**。"""
+    """再分域时：**同名就地更新（id 不变）**、新名字发新 id、**没提到的既有条目不退休**。"""
     agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("a/x.py"))
     task.registry.append({"id": "A", "name": "附件通道", "description": "旧描述",
                           "files": ["a/x.py"], "history_files": []})
@@ -696,7 +702,7 @@ def test_incremental_landing_keeps_claims_this_batch_did_not_cover(monkeypatch, 
     """**已认领的文件不因"这批产物没盖到它"而丢**（2026-09-20 用户口径）。
 
     用户原话："公共文件是后面第一次写/改的 agent 得所有权……有人认领来就摘，不管
-    是否下次分裂结果，其和分裂没有关系。"——实测（探针）原先这条不成立：产物按
+    是否下次分域结果，其和分域没有关系。"——实测（探针）原先这条不成立：产物按
     `path` 重建各节点 `files`，甲的 `output/x.txt` 没被任何范围命中就从甲的清单里
     消失，再被记进公共区（谁都能改）。这里钉住"仍归原主"，同时确认**没人认领的**
     照旧进公共区。
@@ -1030,7 +1036,7 @@ def test_domain_name_carrying_main_agent_identity_is_renamed(monkeypatch, tmp_pa
 
 
 def test_no_identity_blocks_before_split(monkeypatch, tmp_path):
-    """**分裂前不注入**职责表/执行者索引/身份卡（2026-09-21 用户："现在没有分裂，
+    """**分域前不注入**职责表/执行者索引/身份卡（2026-09-21 用户："现在没有分域，
     哪来的职责和分别？"）。
 
     这三样都是**多 agent 才有意义**的东西：注册表只有 Main 时，职责表只有它一条、
@@ -1046,11 +1052,11 @@ def test_no_identity_blocks_before_split(monkeypatch, tmp_path):
     agent.messages = [e["message"] for e in agent.current_round["events"]]
     blob = _json.dumps(agent._assemble_messages(), ensure_ascii=False)
     for tag in ("[全局职责表]", "[执行者索引]", "[当前身份]"):
-        assert tag not in blob, f"分裂前不该注入 {tag}"
+        assert tag not in blob, f"分域前不该注入 {tag}"
 
 
 def test_identity_blocks_appear_after_split(monkeypatch, tmp_path):
-    """分裂之后照旧注入（别把功能改没）：有别的 agent 才需要职责表/索引/路由纪律。"""
+    """分域之后照旧注入（别把功能改没）：有别的 agent 才需要职责表/索引/路由纪律。"""
     import json as _json
 
     agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("src/wovra/serve.py"))
@@ -1061,7 +1067,7 @@ def test_identity_blocks_appear_after_split(monkeypatch, tmp_path):
     agent.messages = [e["message"] for e in agent.current_round["events"]]
     blob = _json.dumps(agent._assemble_messages(), ensure_ascii=False)
     for tag in ("[全局职责表]", "[执行者索引]", "[当前身份]"):
-        assert tag in blob, f"分裂后必须注入 {tag}"
+        assert tag in blob, f"分域后必须注入 {tag}"
 
 
 def test_route_hint_is_injected_under_v4(monkeypatch, tmp_path):
@@ -1149,10 +1155,10 @@ def test_main_router_sees_paragraphs_not_raw_work(monkeypatch, tmp_path):
     assert "R1 一句话结论" in router and "R2 一句话结论" in router   # 段落进了
     assert "write_file" not in router, "主 agent 不该拿到别人工作的原文（工具调用）"
 
-    # **维护快照必须仍是全量材料**：整理/分裂要拿原文干活（§44 的老病：裁过的输入
+    # **维护快照必须仍是全量材料**：整理/分域要拿原文干活（§44 的老病：裁过的输入
     # 会让维护看不到料）
     full = _json.dumps(agent._assemble_full_messages(), ensure_ascii=False)
-    assert "write_file" in full, "维护快照被裁了——整理/分裂会看不到料"
+    assert "write_file" in full, "维护快照被裁了——整理/分域会看不到料"
 
     # 干活的 agent 照旧：自己干的轮全量（fork 基线）
     agent._open_or_reuse_round("接着干")
