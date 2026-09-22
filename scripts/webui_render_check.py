@@ -2892,24 +2892,28 @@ resetLive();
     chat:[], public_files:[] };
   renderProject(byId('content'));
   html = byId('content').innerHTML;
-  const autoCount = (html.match(/（Runtime 自动归类）/g) || []).length;
-  // 合并后只剩节点名 1 处（public_files 为空 → 公共区说明文案不渲染）；不合并会是 3 处
-  if (autoCount !== 1) problems.push('BF: 多个 Runtime 自动归类桶没合并显示（出现 ' + autoCount + ' 处）');
+  // **判据改成数"框"**：画布上同一个名字会出现两次（框里 + 悬停说明），数字符串次数不再等于"几个节点"。
+  const boxNames = [...html.matchAll(/<div class="dbt"[^>]*>([\s\S]*?)<\/div>/g)]
+    .map(m => m[1].replace(/<[^>]+>/g, ''));
+  const autoBoxes = boxNames.filter(n => /（Runtime 自动归类）/.test(n)).length;
+  if (autoBoxes !== 1)
+    problems.push('BF: 多个 Runtime 自动归类桶没合并成一个框（框数 ' + autoBoxes + '）');
+  for (const gone of ['docs（Runtime 自动归类）','src（Runtime 自动归类）','tests（Runtime 自动归类）'])
+    if (html.includes(gone)) problems.push('BF: 被并掉的桶名还在（' + gone + '）');
   if (!/只读\/已删文件（Runtime 自动归类）/.test(html))
     problems.push('BF: 合并后的节点名不对');
   for (const f of ['docs/one.md','src/x.py','tests/y.py'])
     if (!html.includes(f)) problems.push('BF: 合并节点没带全各桶的历史文件（缺 ' + f + '）');
-  console.log('   BF 合并归类=' + autoCount + '处 历史文件齐全');
+  console.log('   BF 合并归类=' + autoBoxes + '个框 历史文件齐全');
   console.log('   BF 有主不报=true 没人管要报=true 公共区不报=true 摘牌时机=写/改那刻'
     + ' 两个面=活性↔只读/已删');
 }
 
-console.log('场景 BJ｜分裂结构树 = 一棵"长出来的"树，文字按归属 agent 上色（2026-09-21 用户口径）');
-// 用户原话："就按树的效果来：一个倒着的二/多叉树，写好分类就可以，然后将某一段文字
-// 变色，表示归哪个 agent 所有。agent 会变，职责会变，但是项目结构树不会变，其是一次次
-// 生长出来的。" 于是判据四条：①真是一棵树（有嵌套层级）②历次分类**累加**（不覆盖）
-// ③合并出来的分类把被并的几支收成子节点（生长看得见）④文字颜色 = 当前归属，
-// **合并名按"＋"分段各自上色**；另外活性文件仍不在树上逐条列。
+console.log('场景 BJ｜项目结构树 = 画布式（一个分类一个框 + 折线），颜色是另一层（2026-09-21 用户口径）');
+// 用户原话："就像他们画流程图那样的，一个框一个框的……和画布一样的可视化。" 加上既有的
+// 两条口径：①历次产物**累加**（同一分类名只出现一次，第一次出现的位置就定了它）
+// ②颜色是**另一层**——方框按"当前"归属的 agent 上色（agent 与职责会变，树只长不改）。
+// 判据：画布容器 + 方框数 + 折线数 + 坐标算出来了 + 分类累加 + 合并名分段上色 + 不列活性文件。
 {
   META = { id:'s1', workspace:'/repo/proj', round_list:[
       {seq:1, split:{domains:[
@@ -2929,30 +2933,31 @@ console.log('场景 BJ｜分裂结构树 = 一棵"长出来的"树，文字按�
   TREE = { files:[], root:'/x', truncated:false, cur:'s1' };
   TREESEL = new Set(); VIEWSIZES = null;
   renderProject(byId('content'));
-  const viz = ctxViz();
-  // ① 真是一棵树：根 + 至少一层嵌套
-  if (!viz.includes('class="dtree"')) problems.push('BJ: 没画成树（缺 .dtree）');
-  const uls = (viz.match(/<ul>/g) || []).length;
-  if (uls < 2) problems.push('BJ: 只有一层，不是多叉树（ul ' + uls + ' 个）');
-  // ② 历次分类**累加**：R1 的甲域/乙域与 R5 的甲域＋乙域都在（不是被后一版盖掉）
+  const page = byId('content').innerHTML;
+  const cv = splitTreeHtml();
+  // ① 画布式：方框 + 折线
+  if (!cv.includes('class="dcv"')) problems.push('BJ: 没画成画布（缺 .dcv）');
+  const boxes = (cv.match(/class="dbox/g) || []).length;
+  const edges = (cv.match(/<path d="/g) || []).length;
+  if (boxes !== 4) problems.push('BJ: 方框数不对（' + boxes + '，应 根+合并+甲域+乙域 = 4）');
+  if (edges !== 3) problems.push('BJ: 折线数不对（' + edges + '，应是 3 条父子边）');
+  const pos = (cv.match(/left:[\d.]+px;top:[\d.]+px/g) || []).length;
+  if (pos !== 4) problems.push('BJ: 方框没写坐标（算出来 ' + pos + ' 个，布局没跑）');
+  // ② 历次分类**累加**（R1 的两支 + R5 的合并分类都在，后者没把前者盖掉）
   for (const nm of ['甲域','乙域','甲域＋乙域'])
-    if (!viz.includes(nm)) problems.push('BJ: 分类没累加（缺 ' + nm + '）');
-  if (!viz.includes('生长于')) problems.push('BJ: 没说明它是长出来的');
-  // ③ 合并出来的分类把被并的两支收成子节点：li 数 = 根 + 合并 + 甲域 + 乙域 = 4
-  const lis = (viz.match(/<li>/g) || []).length;
-  if (lis !== 4) problems.push('BJ: 被并的两支没收到合并分类下面（li ' + lis + ' 个，应 4）');
-  // ④ 文字按归属上色；**合并名按"＋"分段**，两段各染各的
-  if (!viz.includes('＋</span>')) problems.push('BJ: 合并名没按"＋"分段上色（用户要的"某一段文字变色"）');
-  // 归属色来自 `agentColor()`（PALETTE 是 CSS 变量 `var(--pal-N)`，不是 hex）
-  const cols = new Set(viz.match(/var\(--pal-\d\)/g) || []);
-  if (cols.size < 3) problems.push('BJ: 归属颜色没上到文字上（只出现 ' + cols.size + ' 种颜色）');
-  if (!viz.includes('→') && !/<span class="chip"[^>]*>A</.test(viz))
-    problems.push('BJ: 没标出每个分类归哪个 agent');
-  // ⑤ 活性文件仍不逐条列（只剩历史文件那 1 个 chip）
-  const fds = (viz.match(/class="fd"/g) || []).length;
-  if (fds !== 1) problems.push('BJ: 树上还列着活性文件（.fd ' + fds + ' 个，应只剩历史文件）');
-  console.log('   BJ 树=ul' + uls + '/li' + lis + ' 分类累加=3 分段上色=' + (viz.includes('＋</span>'))
-    + ' 颜色=' + cols.size + '种 活性chip=' + fds);
+    if (!cv.includes(nm)) problems.push('BJ: 分类没累加（缺 ' + nm + '）');
+  if (!cv.includes('生长于')) problems.push('BJ: 没说明它是长出来的');
+  // ③ 合并名按"＋"分段各自上色（用户要的"某一段文字变色"）
+  if (!cv.includes('＋</span>')) problems.push('BJ: 合并名没按"＋"分段上色');
+  const cols = new Set(cv.match(/var\(--pal-\d\)/g) || []);
+  if (cols.size < 3) problems.push('BJ: 归属颜色没上到方框上（只 ' + cols.size + ' 种）');
+  // ④ 活性文件仍不逐条列（历史文件走悬停说明，不占画布）
+  const fds = (cv.match(/class="fd"/g) || []).length;
+  if (fds !== 0) problems.push('BJ: 树上还列着活性文件（.fd ' + fds + ' 个）');
+  if (!cv.includes('docs/old.md')) problems.push('BJ: 历史文件丢了（悬停说明里该有）');
+  // ⑤ 它已搬到**整行画布**（文件树与职责卡下面），不再挤在右侧卡片里
+  if (!page.includes('class="proj-canvas"')) problems.push('BJ: 结构树没放到整行（缺 .proj-canvas）');
+  console.log('   BJ 画布 框=' + boxes + ' 折线=' + edges + ' 坐标=' + pos + ' 颜色=' + cols.size + '种');
 }
 
 Promise.all(__deferred).then(()=>{
