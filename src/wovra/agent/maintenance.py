@@ -305,19 +305,6 @@ def _json_candidates(raw: str):
 
 
 class _MaintenanceMixin:
-    def _unorganized_rounds(self) -> list[dict]:
-        """已闭合且尚未整理完成的轮次（按时间正序）。
-
-        org_state ∈ ""（从未整理）/ "pending"（排队或上次崩溃遗留）/
-        "failed"（上次解析失败）都算未整理；整理中（inflight）的不算，
-        防止批量排队期间被下一次触发重复收编。
-        """
-        return [
-            r for r in self.rounds
-            if r.get("end_state") == "completed"
-            and r.get("org_state") != "done"
-            and r["seq"] not in self._org_inflight
-        ]
 
     def _maybe_organize_batch(self) -> None:
         """水位检查：当前上下文窗口体量达阈值且本轮已闭合时，批量入队整理。
@@ -365,79 +352,41 @@ class _MaintenanceMixin:
             # 过，挡掉本次会话第一次补整理（F 组实证：6 轮 pending 续跑，
             # R7/R8 闭合被连挡，压缩迟迟不开始）。
             return  # 两次维护之间至少安静 _org_cooldown 轮，防高频
-        if True:      # 对照组已删：只剩"水位处攒批结算"这一条路
-            # 写＝水位处**攒批结算**（一批轮一次调用，§6.1），水位只驱动这两件事
-            # ＋ 结构树——不再跑整理那一路（org 那套成为历史）。换档在同一次轮闭合里
-            # 由 `close_round` 的 `_advance_fold_line` 接手，读的就是刚写下的产物。
-            #
-            # **异步**（2026-09-17 用户口径："异步吧"）：触发那一刻**批次冻结**、交给后台
-            # 线程，用户不必在轮闭合处干等 20–60 秒；跑完后由后台**阻塞补齐**维护期间
-            # 聊过的新轮（见 `_catch_up_after_maintenance`）。
-            snapshot = self._maint_snapshot()
-            if snapshot is None:
-                self._maint_deferred = True
-                return
-            batch = self._note_pending_rounds()
-            if self.task is not None:
-                # 与旧链路同格式的"启动/结束"对（serve.maint_state 靠它算"在跑/
-                # 跑了多久/收没收尾"）——V4 之前不写，前端维护进度条在 V4 下
-                # 从不亮起（2026-09-18 实测："分域炸了，前端也没有提示"）。
-                self.task.record(
-                    "maintenance",
-                    ("启动：批次 R%d-R%d" % (batch[0]["seq"], batch[-1]["seq"]))
-                    if batch else "启动：批次（空）",
-                )
-            if self.async_organization:
-                for r in batch:
-                    self._org_inflight.add(int(r["seq"]))
-                self._org_queue.put(("v4", batch, snapshot))
-                self._ensure_worker()
-                return
-            self._settle_round_notes(batch=batch)
-            self._maybe_split_v4()
-            if self.task is not None:
-                self.task.record(
-                    "maintenance",
-                    f"结束：v4 批次（同步，结算 {len(batch)} 轮）",
-                )
-            return
-        unorganized = self._unorganized_rounds()
-        if not unorganized:
-            return
-        # 快照先取、且必须在改 org_state 之前：快照就是"活前缀"，维护调用
-        # 原样追加指令，生产环境里这次调用的输入端骑满前缀缓存。
-        # 协议不完整（以悬空 tool_calls 收尾）时不取：追加的 user 指令会
-        # 成为非法序列，严格端点直接 400。里程碑闭合发生在工具方法体内部
-        # 时正是这个形状——推迟到该调用的 tool 结果落盘后补做
-        # （core.py::_finish_tool_result 认领 _maint_deferred）。
+        # 写＝水位处**攒批结算**（一批轮一次调用，§6.1），水位只驱动这两件事
+        # ＋ 结构树——不再跑整理那一路（org 那套成为历史）。换档在同一次轮闭合里
+        # 由 `close_round` 的 `_advance_fold_line` 接手，读的就是刚写下的产物。
+        #
+        # **异步**（2026-09-17 用户口径："异步吧"）：触发那一刻**批次冻结**、交给后台
+        # 线程，用户不必在轮闭合处干等 20–60 秒；跑完后由后台**阻塞补齐**维护期间
+        # 聊过的新轮（见 `_catch_up_after_maintenance`）。
         snapshot = self._maint_snapshot()
         if snapshot is None:
             self._maint_deferred = True
-            if self.task is not None:
-                self.task.record(
-                    "maintenance",
-                    "水位检查推迟：调用方 tool 结果尚未落盘，装配尾部是未回复的 "
-                    "tool_calls（追加整理指令会破坏协议）。结果落盘后自动补做。",
-                )
             return
-        batch = unorganized
-        for r in batch:
-            r["org_state"] = "pending"
-            self._org_inflight.add(r["seq"])
+        batch = self._note_pending_rounds()
+        if self.task is not None:
+            # 与旧链路同格式的"启动/结束"对（serve.maint_state 靠它算"在跑/
+            # 跑了多久/收没收尾"）——V4 之前不写，前端维护进度条在 V4 下
+            # 从不亮起（2026-09-18 实测："分域炸了，前端也没有提示"）。
+            self.task.record(
+                "maintenance",
+                ("启动：批次 R%d-R%d" % (batch[0]["seq"], batch[-1]["seq"]))
+                if batch else "启动：批次（空）",
+            )
         if self.async_organization:
-            self._org_queue.put((batch, snapshot))
+            for r in batch:
+                self._org_inflight.add(int(r["seq"]))
+            self._org_queue.put(("v4", batch, snapshot))
             self._ensure_worker()
-        else:
-            # 同步模式（run 命令/测试）：立即整理，结果随轮次落盘
-            try:
-                self._parallel_maintenance(batch, snapshot)
-            finally:
-                for r in batch:
-                    self._org_inflight.discard(r["seq"])
-            # 注：这里**不**顺手 promote——生效点是 `close_round` 边界（见
-            # `_settle_after_maintenance`）：语义上"轮闭合 → 产物即时生效 →
-            # 下一轮开场可直接对话"，而本函数只负责"把产物算出来并暂存"。
-
+            return
+        self._settle_round_notes(batch=batch)
+        self._maybe_split_v4()
+        if self.task is not None:
+            self.task.record(
+                "maintenance",
+                f"结束：v4 批次（同步，结算 {len(batch)} 轮）",
+            )
+        return
     def organize_backlog(self, *, force: bool = False) -> None:
         """整理未整理轮（同步）。
 
@@ -463,54 +412,12 @@ class _MaintenanceMixin:
             # 故不复制一份条件，直接委托——两处口径不可能再走岔。
             self._maybe_organize_batch()
             return
-        if True:      # 对照组已删：只剩"V4 收尾"这一条路
-            # 绕开水位闸门，把还没结算的轮一次补齐 ＋ 补一次分域分析。
-            # 仍走追加式调用（不动历史字节、不断前缀）。
-            self._settle_round_notes()
-            self._maybe_split_v4()
-            self._settle_after_maintenance()
-            return
-        try:
-            while True:
-                unorganized = self._unorganized_rounds()
-                if not unorganized:
-                    return
-                # 收尾整理同走协议闸门：装配不完整（悬空 tool_calls）时宁可不整理，
-                # 也不能发出一条必然 400 的请求（run 模式退出路径，轮多已闭合，
-                # 正常情况下这里一定是干净快照）
-                snapshot = self._maint_snapshot()
-                if snapshot is None:
-                    return
-                batch = unorganized
-                for r in batch:
-                    r["org_state"] = "pending"
-                    self._org_inflight.add(r["seq"])
-                try:
-                    org_ok, _split_ok = self._parallel_maintenance(batch, snapshot)
-                except Exception as error:  # noqa: BLE001——收尾整理失败不阻塞任务退出
-                    # **把异常原文记下来**（2026-09-13 用户口径："直接给我报错"）：
-                    # 原先只把轮标成 failed、异常本身一声不响——必须让人看见的失败
-                    # （如"文件块没有域认领"）就沉进状态里了。
-                    if self.task is not None:
-                        self.task.record(
-                            "maintenance",
-                            f"整理管线异常中止：{type(error).__name__}: {str(error)[:180]}",
-                        )
-                        r.pop("pending_org", None)
-                    for r in batch:
-                        r["org_state"] = "failed"
-                    self._persist_rounds()
-                    return
-                finally:
-                    for r in batch:
-                        self._org_inflight.discard(r["seq"])
-                if not org_ok:
-                    return
-        finally:
-            # 退出前把产物落到位（§50）：run 模式下一次自主推进开局就直接是
-            # "有子 agent、有归属"的状态，不必再等一次轮开启。
-            self._settle_after_maintenance()
-
+        # 绕开水位闸门，把还没结算的轮一次补齐 ＋ 补一次分域分析。
+        # 仍走追加式调用（不动历史字节、不断前缀）。
+        self._settle_round_notes()
+        self._maybe_split_v4()
+        self._settle_after_maintenance()
+        return
     def _round_note_enabled(self) -> bool:
         """每轮一段话（V4 §3.2 第一步）是否开启：managed ＋ 有 task ＋ 开关未关。"""
         if self.context_mode != MODE_MANAGED or self.task is None:
@@ -1089,10 +996,7 @@ class _MaintenanceMixin:
                 item if len(item) == 3 else ("org", item[0], item[1])
             )
             try:
-                if kind == "v4":
-                    self._run_v4_maintenance(batch)
-                else:
-                    self._parallel_maintenance(batch, base_messages)
+                self._run_v4_maintenance(batch)      # 队列里只剩 "v4"（对照组已删）
             except Exception:  # noqa: BLE001——整理失败不影响主对话
                 if kind != "v4":
                     for r in batch:
@@ -1309,24 +1213,23 @@ class _MaintenanceMixin:
                     )
                     landed += 1
                 continue
-            if True:      # 对照组已删：只剩"增量演进"这一条路
-                # **增量演进**（2026-09-17 用户口径："只有后面不得不分时才分这么细……名字即身份"）：
-                # V4 不再"重划 + 两级替换"——按**名字**匹配既有条目就地更新（保留 id 与身份），
-                # 新名字才发新 id（发最小空闲字母，不用位置），**不退休任何既有条目**。
-                # 于是反复分域不会把 `A` 的名字/文件悄悄换给别人（路由、账本、执行者索引都认名字）。
-                added, updated, settle_lines = self._land_domains_incremental(domains)
-                if settle_lines:
-                    self.task.record(
-                        "maintenance",
-                        f"归属结算：{len(settle_lines)} 个文件的清单移到新域（"
-                        + "；".join(settle_lines[:6]) + ("…" if len(settle_lines) > 6 else "") + "）",
-                    )
-                self._publish_landing_notes(added, updated)
-                # 落地后把无主活性文件并入公共区（2026-09-20 口径：无主 = 待认领，不是机制问题）
-                self._absorb_ownerless_live_files(self.task.registry)
-                pending["registry_landed"] = True
-                landed += 1
-                continue
+            # **增量演进**（2026-09-17 用户口径："只有后面不得不分时才分这么细……名字即身份"）：
+            # V4 不再"重划 + 两级替换"——按**名字**匹配既有条目就地更新（保留 id 与身份），
+            # 新名字才发新 id（发最小空闲字母，不用位置），**不退休任何既有条目**。
+            # 于是反复分域不会把 `A` 的名字/文件悄悄换给别人（路由、账本、执行者索引都认名字）。
+            added, updated, settle_lines = self._land_domains_incremental(domains)
+            if settle_lines:
+                self.task.record(
+                    "maintenance",
+                    f"归属结算：{len(settle_lines)} 个文件的清单移到新域（"
+                    + "；".join(settle_lines[:6]) + ("…" if len(settle_lines) > 6 else "") + "）",
+                )
+            self._publish_landing_notes(added, updated)
+            # 落地后把无主活性文件并入公共区（2026-09-20 口径：无主 = 待认领，不是机制问题）
+            self._absorb_ownerless_live_files(self.task.registry)
+            pending["registry_landed"] = True
+            landed += 1
+            continue
             parent_id = self._product_parent_id(
                 str(pending.get("split_parent") or "")
             )
@@ -1585,274 +1488,6 @@ class _MaintenanceMixin:
             time.sleep(0.1)
         return self._org_queue.unfinished_tasks == 0
 
-    def _block_map_lines(
-        self, rounds: list[dict]
-    ) -> tuple[dict[int, list[dict]], list[str], list[dict]]:
-        """分块地图（v3 按文件分块 + 标签行，零 LLM），供整理/分域指令用。
-
-        现场重算——不信轮上持久化的 blocks（181052 等旧会话存的是
-        kind=work 旧结构）；FileLedger 按批内轮序推演，用每轮开始时的
-        版本数判定 创建 vs 重构（与 scripts/file_block_structure.py 的
-        build 同流程，标签行即分辨率指令）。
-
-        连续纯聊天轮（单保底块且无工具）合并为一组（2026-09-10 用户
-        拍板：组内只输出一个结果）：地图显示 R1-2（2 轮·纯聊天合并），
-        合成块 ID R1-2-B1；merged_groups 携带组信息，供 _stage_org_state
-        落地时广播到组内每轮。
-        """
-        ledger = lifecycle_module.FileLedger()
-        round_blocks: dict[int, list[dict]] = {}
-        merged_groups: list[dict] = []
-        map_lines: list[str] = []
-        i = 0
-        n = len(rounds)
-        while i < n:
-            r = rounds[i]
-            blocks = blocks_module.segment_round_by_file(r)
-            round_blocks[r["seq"]] = blocks
-            versions_before = {
-                p: len(e["versions"]) for p, e in ledger.entries().items()
-            }
-            is_chat = (
-                len(blocks) == 1 and blocks[0]["kind"] == "fallback"
-                and not blocks_module.round_has_tool_calls(r)
-            )
-            if not is_chat:
-                if blocks:
-                    orig = (r.get("user_input") or {}).get("original") or ""
-                    sub = [
-                        f"R{r['seq']}（{len(blocks)} 块）· 👤 {_clip_quote(orig)}"
-                    ]
-                    round_tools = blocks_module.round_has_tool_calls(r)
-                    for b in blocks:
-                        if b["kind"] == "file":
-                            state = blocks_module.state_label(
-                                blocks_module.block_end_state(
-                                    ledger.state_of(b["file"]), b
-                                )
-                            )
-                        else:
-                            state = ""
-                        label = blocks_module.label_line(
-                            b, versions_before, state, round_tools
-                        )
-                        extra = ""
-                        if b["kind"] == "user":
-                            # 用户块：附补充输入原话锚点（轮头之后的用户事件）
-                            bevs = set(b.get("events") or [])
-                            texts = [
-                                e["message"].get("content") or ""
-                                for e in r["events"]
-                                if e.get("type") == "user" and e.get("id") in bevs
-                            ]
-                            if texts:
-                                extra = f" · 👤 {_clip_quote('；'.join(texts))}"
-                        sub.append(
-                            f"  {b['id']} {label}{extra}"
-                            f"（{b['start_event']}~{b['end_event']}）"
-                        )
-                    map_lines.append("\n".join(sub))
-                else:
-                    map_lines.append(
-                        f"R{r['seq']}：无分块结构（改用 refined_index 事件摘要）"
-                    )
-                ledger.update(r, blocks=blocks)
-                i += 1
-                continue
-            # 连续纯聊天轮 → 合并组（组内只输出一个结果）
-            group = [r]
-            j = i + 1
-            while j < n:
-                rj = rounds[j]
-                bj = blocks_module.segment_round_by_file(rj)
-                if (
-                    len(bj) == 1 and bj[0]["kind"] == "fallback"
-                    and not blocks_module.round_has_tool_calls(rj)
-                ):
-                    group.append(rj)
-                    j += 1
-                else:
-                    break
-            first_seq, last_seq = group[0]["seq"], group[-1]["seq"]
-            anchor = (
-                f"R{first_seq}" if first_seq == last_seq
-                else f"R{first_seq}-{last_seq}"
-            )
-            bid = f"{anchor}-B1"
-            first_ev = group[0]["events"][0].get("id") or ""
-            last_ev = group[-1]["events"][-1].get("id") or ""
-            merged_groups.append({
-                "bid": bid,
-                "anchor": anchor,
-                "seqs": [g["seq"] for g in group],
-                "first_seq": first_seq,
-            })
-            sub = [f"{anchor}（{len(group)} 轮·纯聊天合并）"]
-            for g in group:
-                go = (g.get("user_input") or {}).get("original") or ""
-                sub.append(f"  👤 {_clip_quote(go)}")
-            sub.append(f"  {bid} 【保底块】：（{first_ev}~{last_ev}）")
-            map_lines.append("\n".join(sub))
-            for g in group:
-                round_blocks[g["seq"]] = [{
-                    "id": bid,
-                    "kind": "fallback",
-                    "start_event": first_ev,
-                    "end_event": last_ev,
-                }]
-                ledger.update(
-                    g, blocks=blocks_module.segment_round_by_file(g)
-                )
-            i = j
-        return round_blocks, map_lines, merged_groups
-
-    def _organize_rounds(
-        self, rounds: list[dict], base_messages: Optional[list[dict]] = None
-    ) -> tuple:
-        """批量整理已闭合的 Round 们（维护管线的工作单元，V3 §4 机制）。
-
-        2026-09-08 用户拍板：**整理 = 一次追加式对话**。输入 = 触发时刻
-        的装配原文快照（base_messages 一字不动——纯追加才骑得住前缀缓存，
-        任何内联改写都会把缓存从插入点打断）+ 尾部追加"分块地图 + 整理
-        指令"。全部工具禁用、单次生成：read_full 退役（原文本来就在眼前，
-        截断索引再造一遍反而丢了细节还多付一遍生成）。
-        输出 = 各轮 Normalized 意图 + 关键约束 + 逐块信息量自适应描述 + 合并
-        State Patch，经常驻工具 submit_organization 提交（与工作对话同一
-        tools 数组——序列化恒定，前缀缓存常骑；字段语义以 schema 描述为
-        唯一事实源），**全部写入 pending_org 暂存区**：本轮装配必须纹丝
-        不动（连贯性 + 缓存前缀稳定），下一轮开启时由 _promote_org_results
-        生效。产物对应不上批次轮（seq 缺失等畸形，GLM 实测会整字段省略）
-        时整批 org_state=failed 回入水位，原始层永远不受影响——**不重试**
-        （2026-09-10 用户拍板：重试只是再付一遍完整生成，不能确定解决
-        失败）。返回 (是否成功, 交换记录或 None)——交换记录供分域阶段
-        纯追加（(messages, content, ordered)）。
-        """
-        round_blocks, map_lines, merged_groups = self._block_map_lines(rounds)
-
-        seq_list = "、R".join(str(r["seq"]) for r in rounds)
-        ms_lines = self._milestone_map_lines(rounds)
-        instruction = (
-            "[整理指令]\n"
-            "以上是本会话的完整上下文。请把其中这些轮次整理成结构化档案："
-            f"R{seq_list}。其余轮次不要输出。\n\n"
-            + _ORG_META_INFO.format(seq_list=seq_list)
-            + "\n"
-            "[分块地图]（块由 Runtime 按工作对象确定性划分并打了标签；"
-            "标签 = 写多细、写什么的指令，按标签执行，不需要判断哪些"
-            "内容重要）\n"
-            + "\n".join(map_lines)
-            + "\n\n"
-            + ("\n".join(ms_lines) + "\n\n" if ms_lines else "")
-            + _ORG_FORMAT_DISCIPLINE
-            + _ORG_TAG_INSTRUCTIONS
-            + "\n完成后调用 submit_organization 工具提交结果（唯一出口，不要"
-            "在正文中输出 JSON）。字段语义以工具定义为准；块 ID 逐字取自"
-            "[分块地图]，每个块一条、一个不落、与地图同序。"
-        )
-        messages = list(base_messages or self._org_fallback_base(rounds))
-        messages.append({"role": "user", "content": instruction})
-
-        # tools 数组：默认与工作调用完全相同（缓存复议结论，2026-09-11）。
-        # 缘起：09-10 曾收窄为只留 submit_organization（防模型把整理指令
-        # 当工作对话乱调工具），代价是整个前缀缓存失效（实测命中 0.4%，
-        # 约 0.6 元/批）。复议实测表明这笔交易不划算——维护调用**从不执行
-        # 工具**（只捕获提交参数），漂移只导致"这批没产物"，而失败已有
-        # 带诊断重发兜底；且当时工具已只剩一个出口，模型照样调了不存在的
-        # 工具（幻觉），收窄并未真正防住。故改为恒定数组骑满缓存，
-        # WOVRA_MAINT_NARROW_TOOLS=1 可切回收窄（见 support.maint_tools）。
-        org_tools = maint_tools(self._stage_schemas(), _ORG_SUBMIT_TOOL)
-        content, ordered, _usage = self._stream_call(
-            messages, tools=org_tools, purpose="organization",
-        )
-        foreign = self._foreign_tool_calls(ordered, _ORG_SUBMIT_TOOL)
-        if foreign and self.task is not None:
-            # 漂移的观测口径：恒定数组下模型偶尔会调工作工具（无害——
-            # 不执行，产物仍从 submit_organization 取），留痕供复议取数
-            self.task.record(
-                "maintenance",
-                f"org：模型调用了非出口工具 {foreign[:4]}，已忽略",
-            )
-        state, strategy = self._extract_org_state(content, ordered)
-        staged = self._stage_org_state(
-            state, rounds, round_blocks, merged_groups
-        )
-        retried = False
-        if staged and strategy not in ("", "原样", "正文 JSON") and self.task:
-            # 自动修复成功也留痕：模型产物有多脏、哪种修复在起作用，是
-            # "要不要加提示词护栏"的决策依据（§11.6）
-            self.task.record(
-                "maintenance", f"org：模型产物畸形，已自动修复（{strategy}）"
-            )
-        if staged == 0:
-            # 失败即"查因 → 调整 → 再试一次"（2026-09-11 用户澄清：当初的
-            # "不重试"是测试期用来逼出原因的手段，不是机制）。但重试**必须
-            # 带诊断**——把"JSON 第 N 字符处不合法"回给模型让它就地修正，
-            # 而不是原封不动重发整份产物（那才是 09-10 被否掉的做法，实测
-            # 同因失败）。messages 一字不动、只在尾部追加失败现场，所以
-            # 这次调用骑满前缀缓存，比重新整理便宜得多。
-            evidence = self._org_failure_evidence(content, ordered)
-            repair = self._org_repair_messages(messages, content, ordered, evidence)
-            if repair is not None:
-                retried = True
-                if self.task is not None:
-                    self.task.record(
-                        "maintenance",
-                        f"org：产物不可用，带诊断重发一次（{evidence}）",
-                    )
-                content, ordered, _usage = self._stream_call(
-                    repair, tools=org_tools, purpose="organization",
-                )
-                state, strategy = self._extract_org_state(content, ordered)
-                staged = self._stage_org_state(
-                    state, rounds, round_blocks, merged_groups
-                )
-                if staged and strategy not in ("", "原样", "正文 JSON") and self.task:
-                    self.task.record(
-                        "maintenance",
-                        f"org：重发产物畸形，已自动修复（{strategy}）",
-                    )
-        if staged == 0:
-            # 无可用产物：保持 Runtime 视图（org_state=failed，回入水位
-            # 等下次触发），原始层永远不受影响。失败现场必须留痕——原先
-            # 只留 org=False，事后查因要重跑 213K token 的输入（见 §11）。
-            evidence = self._org_failure_evidence(content, ordered)
-            if self.task is not None:
-                self.task.record(
-                    "maintenance",
-                    f"org：无可用产物（{len(rounds)} 轮批次；"
-                    f"{'已带诊断重发一次仍失败；' if retried else ''}{evidence}）",
-                )
-            for r in rounds:
-                r.pop("pending_org", None)
-                r["org_state"] = "failed"
-            self._persist_rounds()
-            return False, None
-        # 逐轮判定（2026-09-11 实测修复）：只有**真拿到产物**的轮才算 done。
-        # 原先无条件对全批打 done —— 模型少输出一轮时（seq 匹配不上、位置
-        # 兜底又要求项数相等），那一轮既无描述又被标 done，视图降级渲染成
-        # 事件索引，且因 org_state=done 永不再整理：静默的质量损失，账面上
-        # 看不出来。实测：批次 3 轮、模型只回 2 项 → ok=True，R3 被标 done
-        # 但无任何块描述。现在缺产物的轮判 failed 回入水位（下批重做），
-        # 原始层不受影响。
-        staged_rounds = [r for r in rounds if r.get("pending_org")]
-        missing = [r["seq"] for r in rounds if not r.get("pending_org")]
-        for r in rounds:
-            r["org_state"] = "done" if r.get("pending_org") else "failed"
-        if missing and self.task is not None:
-            self.task.record(
-                "maintenance",
-                f"org：产物只覆盖 {len(staged_rounds)}/{len(rounds)} 轮，"
-                f"R{missing} 未收到产物（判 failed，回入水位下批重做）",
-            )
-        # 代次打标：最近 3 批视图保留，更早的按文件状态折叠（2026-09-10）
-        self._org_generation += 1
-        for r in staged_rounds:
-            r["org_generation"] = self._org_generation
-        self._persist_rounds()
-        # 交换记录（2026-09-10）：split 阶段纯追加这段对话——org 刚跑完
-        # KV 全热，分域白得整理产物（12K+），只付自己的指令 ~1.5K
-        exchange = (messages, content or "", ordered or [])
-        return True, exchange
 
     def _stage_org_state(
         self, state: Optional[dict], rounds: list[dict], round_blocks: dict,
@@ -1956,10 +1591,6 @@ class _MaintenanceMixin:
                     po["merged_skip"] = mg["anchor"]
         return staged
 
-    @staticmethod
-    def _org_fallback_base(rounds: list[dict]) -> list[dict]:
-        """base_messages 缺省时的兜底装配：批次轮的原始协议消息（直调/测试用）。"""
-        return [e["message"] for r in rounds for e in r["events"]]
 
     def _split_rounds(
         self, rounds: list[dict], exchange: Optional[tuple],
@@ -2017,53 +1648,16 @@ class _MaintenanceMixin:
                 base_messages or self._org_fallback_base(rounds)
             )
 
-        if True:      # 对照组已删：分裂输入只有活性文件这一条路
-            # 输入只有**活性文件**（路径 ＋ 首行说明）——没有块地图、没有用户块/
-            # 环境块/保底块、没有非 LIVE 挂载、没有视图水位；其余全由代码算。
-            all_ids: set = set()      # V4 输入里没有块，块引用校验自然空过
-            # 归属落地仍要这两张表（按路径机械绑定），但它们**不进输入**。
-            live_ids, hist_ids = self._split_file_map()
-            round_blocks, merged_groups = {}, None   # V4 没有块结构
-            instruction = _split_live_prompt(
-                self._live_file_lines(), self._live_cooccurrence_lines(rounds),
-                self._existing_domain_lines(), focus=focus,
-            )
-        else:
-            # 硬数据（Runtime 生成，零 LLM）：活性文件清单 + 数量上限
-            live_ids, hist_ids = self._split_file_map()
-            hard_lines, n_live = self._split_hard_data(rounds, live_ids, hist_ids)
-            round_blocks, map_lines, _merged = self._block_map_lines(rounds)
-            # 主 agent 残留桶占比（零 LLM 体量事实）：纯对话块合计占本批内容
-            # 多少——顶层节点计数的门槛由它定（判据见 _SPLIT_INSTRUCTIONS）。
-            chat_share = self._chat_block_share(rounds, round_blocks)
-            # 逐层分域硬数据（零 LLM）：各视图自身体量与是否到自己的水位。
-            # 分域后水位按视图各自计量（plan §13.1）——子视图到达自己的水位时
-            # 按同一套机制在它内部再裂一层（A-1 → A-1-1），终态「只操作单个
-            # 文件为止」。判据归机制、语义归模型：Runtime 给体量事实，模型判断
-            # 这一摊活是否真已分成互不相干的两条线。
-            view_lines = self._split_view_watermarks()
-            # 覆盖缺口硬数据（2026-09-12 加，2026-09-14 用户判定"多余且错误"后
-            # **不再注入**）：它是给模型自纠用的，现在模型的职责只剩"写树"，
-            # 漏项由 Runtime 机械校验并报错，不需要模型看这条。`views.coverage_gap`
-            # 与 `_split_coverage_lines` 保留——代码侧判定与仪器仍可用。
-            all_ids = {
-                b["id"] for blocks in round_blocks.values() for b in blocks
-            }
-            seq_list = "、R".join(str(r["seq"]) for r in rounds)
-            instruction = (
-                "[分域结构指令]\n"
-                "以上是本会话的完整上下文（含刚完成的整理产物与分块地图）。"
-                f"请把**现状**梳理成结构树（不是话题分类），对象为这些轮次：R{seq_list}。\n\n"
-                "[硬数据]（Runtime 生成，零 LLM）\n"
-                + "\n".join(hard_lines)
-                + f"\n- 纯对话块（无文件交互，闲聊）内容占比：约 {chat_share * 100:.0f}%"
-                + ("\n" + "\n".join(view_lines) if view_lines else "")
-                + "\n\n"
-                "[分块地图]（块按工作对象确定性划分，条目格式 = 块ID=事件范围）\n"
-                + "\n".join(map_lines)
-                + "\n\n"
-                + _SPLIT_INSTRUCTIONS
-            )
+        # 输入只有**活性文件**（路径 ＋ 首行说明）——没有块地图、没有用户块/
+        # 环境块/保底块、没有非 LIVE 挂载、没有视图水位；其余全由代码算。
+        all_ids: set = set()      # V4 输入里没有块，块引用校验自然空过
+        # 归属落地仍要这两张表（按路径机械绑定），但它们**不进输入**。
+        live_ids, hist_ids = self._split_file_map()
+        round_blocks, merged_groups = {}, None   # V4 没有块结构
+        instruction = _split_live_prompt(
+            self._live_file_lines(), self._live_cooccurrence_lines(rounds),
+            self._existing_domain_lines(), focus=focus,
+        )
         messages.append({"role": "user", "content": instruction})
 
         # 与 org 同策略：恒定 tools 数组（缓存复议结论，见 org 处注释）。
@@ -2437,30 +2031,6 @@ class _MaintenanceMixin:
             if target is not None:
                 target.setdefault("block_ids", []).append(bid)
 
-    def _chat_block_share(
-        self, rounds: list[dict], round_blocks: dict[int, list[dict]]
-    ) -> float:
-        """纯对话块（fallback，无文件交互）内容占本批的比例（零 LLM）。
-
-        分域判据的体量事实（2026-09-11 用户拍板）：闲聊很多时，主 agent
-        残留桶（纯对话/未入域块）与域并列构成顶层节点（该分域）；占比
-        ≤ _SPLIT_CHAT_MERGE_RATIO（15%，≈15K @ 100K 水位）则不拆出，
-        并入主 agent、不计入节点数。内容量按事件 message.content 字符数
-        估算（与装配同口径的量级，精确值不重要）。
-        """
-        total = 0
-        chat = 0
-        for r in rounds:
-            by_id = {e["id"]: e for e in (r.get("events") or [])}
-            for b in round_blocks.get(r["seq"]) or []:
-                size = sum(
-                    len((by_id.get(i) or {}).get("message", {}).get("content") or "")
-                    for i in b.get("events") or []
-                )
-                total += size
-                if b.get("kind") == "fallback":
-                    chat += size
-        return (chat / total) if total else 0.0
 
     def _file_groups(self) -> dict[str, dict]:
         """文件账本按**归一路径**聚合（零 LLM）。
@@ -3340,74 +2910,6 @@ class _MaintenanceMixin:
         return sorted(k for k, g in self._file_groups().items()
                       if g["state"] != "live")
 
-    def _split_hard_data(
-        self, rounds: list[dict],
-        live_ids: dict[str, str] | None = None,
-        hist_ids: dict[str, str] | None = None,
-    ) -> tuple[list[str], int]:
-        """分域硬数据（零 LLM）：活性文件清单 + 非 LIVE 文件清单 + 活性数。
-
-        * **活性 = 被写过且现在还在**（只读不算活性：压缩后真正干活还需要
-          重新读；它们不占分域单元、不计入上限）。
-        * **非 LIVE 文件也必须挂满**（2026-09-14 用户口径："非 LIVE 文件也是
-          必须填满的"——磁盘上没了不等于没用：临时测试脚本验过什么、结果如何，
-          是后面装配上下文要用的结论）。
-        * 路径按**归一形态**列出（消解 `./` 与 `..`）：同一文件多种写法只列
-          一行，模型逐字抄就不会撞歧义。
-        """
-        groups = self._file_groups()
-        if live_ids is None or hist_ids is None:
-            live_ids, hist_ids = self._split_file_map()
-        path_to_live = {p: i for i, p in live_ids.items()}
-        path_to_hist = {p: i for i, p in hist_ids.items()}
-        live_lines: list[str] = []
-        hist_lines: list[str] = []
-        n = 0
-        for path in sorted(groups):
-            g = groups[path]
-            refs = " ".join(g["refs"]) or "无"
-            # **轮数**（2026-09-15）：叶子（单文件单轮）不写描述、多轮/多文件的
-            # 节点才写满三件——产物体量直接减半，少撞端点输出预算（截断是分域
-            # 失败的头号来源）。轮号从块 ID（`R3-B2`）里机械派生，零额外数据。
-            rounds_hit = sorted({str(r).split("-")[0] for r in (g["refs"] or [])
-                                 if str(r).startswith("R")})
-            rtag = f"轮 {len(rounds_hit)}（{','.join(rounds_hit[:4])}"
-            rtag += "…）" if len(rounds_hit) > 4 else "）"
-            if g["state"] == "live":
-                n += 1
-                live_lines.append(
-                    f"  - {path_to_live.get(path, 'L??')} = {path}"
-                    f"（live；{rtag}；写 {g['write']}/读 {g['read']}；块: {refs}）"
-                )
-            elif g["state"] == "dead":
-                hist_lines.append(
-                    f"  - {path_to_hist.get(path, 'H??')} = {path}"
-                    f"（已删/被取代；写 {g['write']}/读 {g['read']}；块: {refs}）"
-                )
-            else:
-                hist_lines.append(
-                    f"  - {path_to_hist.get(path, 'H??')} = {path}"
-                    f"（只读——被读过没写过；读 {g['read']} 次；块: {refs}）"
-                )
-        lines = [
-            "- 活性文件清单（**路径**就是归属依据：节点的 `path`/`paths` 写它所在的"
-            "目录前缀或文件路径，Runtime 按**最深前缀**机械分配——你**不用**逐文件"
-            "列清单；`Lxx` 只是行号提示，写编号也行。"
-            "LIVE=被写过且现在还在，只读/已删的不是分域单元）："
-        ]
-        lines += live_lines or ["  （无——当前无任何活性文件）"]
-        lines.append(
-            f"- 活性文件数：{n}（**不必**每个文件一个节点：按语义给目录级节点即可，"
-            "代码会把文件分到最深的那个路径范围内）"
-        )
-        lines.append(
-            f"- 非 LIVE 文件清单（`Hxx` = 编号；共 {len(hist_lines)} 个；"
-            "**不是分域单元、不计入上限**——磁盘上没了不等于没用：它们承载早期工作的"
-            "结论，后面装配上下文要用。**归属由 Runtime 机械挂载**（挂到最近的活性"
-            "兄弟下），你**不需要**填 history_files）："
-        )
-        lines += hist_lines or ["  （无）"]
-        return lines, n
 
     def _extract_domains(self, content: str, ordered: list):
         """从分域分析响应提取产物：优先 submit_domains 调用参数，回退
@@ -3536,135 +3038,6 @@ class _MaintenanceMixin:
             d["block_ids"] = kept
         return domains
 
-    def _parallel_maintenance(
-        self, batch: list[dict], base: list[dict]
-    ) -> tuple:
-        """水位维护管线：整理 → 分域（串行两阶段，2026-09-10 用户定稿）。
-
-        原并行双路（各自骑 base 快照）改为串行追加：分域作为整理对话的
-        纯追加延续——org 刚跑完 KV 全热，分域白得完整整理产物（12K+），
-        只付自己的指令 ~1.5K。**org 失败则 split 跳过**（分域依赖整理
-        质量，失败批次不产出）。
-
-        缓存代价（2026-09-11 两轮实测，均为本会话 history 的 llm_call 对账）：
-        本函数不设开关、不分支，只记录事实（工具数组的选择在
-        support.maint_tools）。
-        * 收窄时代（R9 的决定，已被 R11 推翻）：把 tools 从常驻数组收窄
-          为单一出口**确实会打破前缀缓存**——org 首跳 prompt=215,940 /
-          cached=896（0.4%）、split 首跳 290,142 / 896（0.3%），其余批次
-          1.1%–5.1%。机理属**服务端行为、本机未直接验证**：SDK 里 tools
-          字段其实排在 messages **之后**（见 llm.py 的 payload 构造），
-          但实测维护调用整段未命中，说明服务端把工具定义算进了缓存前缀
-          （或缓存键）——不能因为它在 JSON 里靠后就假设它与前缀无关。
-          原注释"cached=83,968/命中 95%、收窄不影响前缀缓存"是错的（那是
-          工作调用在 tools 数组未变时的读数），worklog §11.6(d) 的 ≈0 命中
-          才对。
-        * 恒定时代（R11 改回默认，21:29 重启后生效，§16 复测）：org
-          98,954 / 90,112（91.1%）、split 106,714 / 98,944（92.7%）。
-          split 的 cached 98,944 ≈ org 的 prompt 98,954——org 那一段几乎
-          100% 被继承，split 只付自己新增的 7,770 tok（分块地图 + 分域
-          指令），纯追加继承按设计工作。残余 ~9% 未命中是**固有成本**：
-          尾部信封（TaskState/文件地图/todo）+ 整理指令与分块地图必然是
-          新 token；working 调用能到 97% 是因为它每步只付"一步增量"，
-          而维护调用一次付掉整个尾部。
-        * 维护总 miss：收窄时代 6 次合计 ≈1,161,381 tok → 恒定时代
-          2 次合计 16,612 tok（−98.6%）。
-        故 §12.5/§13.1 里那组 0.4%/0.3% 是**历史读数**，不是现况——
-        引用前先看 §16。
-
-        **硬上限 WOVRA_MAINT_TIMEOUT**：两阶段总预算（F 组实测大基座
-        深度思考 23 分钟不完成，读超时不触发——token 在流；到点判
-        failed 解锁管线）。守护线程化保证进程退出不被挂起调用拖住。
-        启动/结束落账 history，挂起可观测。返回 (org_ok, split_ok)。
-        """
-        if self.task is not None:
-            self.task.record(
-                "maintenance",
-                f"启动：批次 R{batch[0]['seq']}-R{batch[-1]['seq']}"
-                f"（{len(batch)} 轮，输入快照 {len(base)} 条消息，硬上限 {self._org_maint_timeout:.0f}s）",
-            )
-        results = {"org": False, "split": False}
-        box: dict = {}
-
-        def stage(text: str) -> None:
-            """往**直播流**报一句阶段状态（2026-09-13 用户报"卡到回答中了"）。
-
-            整理 + 分域是真发 LLM 调用的（实测一批 106 秒），这段时间一个分片都
-            不推 —— 界面停在"回答中…"不动，看起来像卡死。报一句阶段名，让运行线
-            说得清在干什么。CLI 侧只是多两行提示，无副作用。
-            """
-            if self.on_progress:
-                self.on_progress(text)
-
-        def run() -> None:
-            try:
-                stage("整理上下文…（整理批次 R%d-R%d）"
-                      % (batch[0]["seq"], batch[-1]["seq"]))
-                results["org"], exchange = self._organize_rounds(batch, base)
-                box["exchange"] = exchange
-            except Exception as error:  # noqa: BLE001——失败不拖垮管线
-                for r in batch:
-                    r.pop("pending_org", None)
-                    r["org_state"] = "failed"
-                self._persist_rounds()
-                if self.task is not None:
-                    self.task.record(
-                        "maintenance", f"org 阶段失败：{str(error)[:150]}"
-                    )
-                return
-            if not results["org"]:
-                return  # org 失败：split 跳过（依赖整理质量）
-            try:
-                stage("分域分析…")
-                for rr in batch:
-                    rr["split_state"] = "running"      # 界面上可见"分域中"
-                self._persist_rounds()
-                results["split"] = self._split_rounds(
-                    batch, box.get("exchange"), base
-                )
-                if results["split"]:
-                    for rr in batch:
-                        rr["split_state"] = "ready"    # 产物就绪、待轮边界生效
-                    self._persist_rounds()
-                    # **A 步：产物就绪即落**（2026-09-15）——注册表/split_state/回水位
-                    # 都不碰上下文字节，不必等轮边界；只有 `domains` 等边界（见方法注释）
-                    self._publish_product_early()
-                stage("整理完成")
-            except Exception as error:  # noqa: BLE001
-                for rr in batch:
-                    rr["split_state"] = "failed"
-                self._persist_rounds()
-                if self.task is not None:
-                    self.task.record(
-                        "maintenance", f"split 阶段失败：{str(error)[:150]}"
-                    )
-                # **漏认领是约束性失败**（2026-09-13 用户口径："直接给我报错，不要
-                # 往下进行了"）：此刻 org 那一路已经把本批标成 `done` 了，若只记一笔，
-                # 这些轮**永远不会再被分析**（批次选取排除 `done`）→ "主 agent 有文件"
-                # 就永久留在那儿。故把本批**回入水位**（撤暂存 + 判 failed），下批重做。
-                if isinstance(error, SplitCoverageError):
-                    for r in batch:
-                        r.pop("pending_org", None)
-                        r["org_state"] = "failed"
-                    self._persist_rounds()
-
-        thread = threading.Thread(
-            target=safety_module.workspace_bound_target(run),
-            name="wovra-maintenance", daemon=True,
-        )
-        # 落盘由 `_persist_rounds` 统一"先重读盘 + 并集合并"（§86）：整理改异步
-        # 之后，维护线程（旧 agent）与下一轮的 agent 会同时写 task.json，而两边写
-        # 的都是整份文件——不合并就会互相覆盖（最坏：刚算出来的分域产物被抹掉）
-        thread.start()
-        thread.join(self._org_maint_timeout)
-        timed_out = thread.is_alive()
-        if self.task is not None:
-            self.task.record(
-                "maintenance",
-                f"结束：org={results['org']} split={results['split']}"
-                + ("（超时返回，挂起阶段随守护线程终结或迟到完成）" if timed_out else ""),
-            )
-        return results["org"], results["split"]
 
     def _promote_org_results(self) -> None:
         """把暂存的整理产物落进正式视图（轮闭合边界 / 新 Round 开启时调用）。
@@ -3823,35 +3196,6 @@ class _MaintenanceMixin:
         if changed or applied:
             self._persist_rounds()
 
-    def _split_coverage_lines(self, rounds: list[dict]) -> list[str]:
-        """覆盖缺口硬数据（零 LLM）：未覆盖文件 + 多域共命轮（2026-09-12）。
-
-        见 `views.coverage_gap` 的动机（worklog §40.4 待办乙 + §44.3-5）。给模型
-        的用途：① 有文件没被任何域认领 = 本批分域的漏项，可自纠；② 多个域共命
-        同一批轮 = 父域与子域语义重叠（或分域过细）——它直接抬高视图切换频率、
-        压低粘滞率（实测 61.5% vs 目标 >80%）。
-        """
-        domains = registry_module.latest_domains(self.rounds)
-        gap = views_module.coverage_gap(domains, rounds)
-        lines: list[str] = []
-        uncovered = gap.get("uncovered") or []
-        if uncovered:
-            shown = "、".join(uncovered[:10]) + ("…" if len(uncovered) > 10 else "")
-            lines.append(
-                f"- 分域覆盖缺口：{len(uncovered)} 个文件未落在任何域"
-                f"（掉主 agent 兜底桶）：{shown}"
-            )
-        else:
-            lines.append("- 分域覆盖缺口：无（所有文件块都有域认领）")
-        over = gap.get("overlapped_rounds") or []
-        if over:
-            counts = gap.get("round_domain_counts") or {}
-            shown = "、".join(f"R{s}（{counts.get(s, 0)} 域）" for s in over[:10])
-            lines.append(
-                f"- 多域共命轮：{len(over)} 轮被 ≥2 个域同时命中"
-                f"（父子域重叠或分域过细的信号）：{shown}"
-            )
-        return lines
 
     def _view_assembly_watermarks(
         self, domains: list, watermark: Optional[int] = None
@@ -4228,4 +3572,553 @@ class _MaintenanceMixin:
         except json.JSONDecodeError:
             return None
         return state if isinstance(state, dict) else None
+
+    def _parallel_maintenance(
+        self, batch: list[dict], base: list[dict]
+    ) -> tuple:
+        """水位维护管线：整理 → 分域（串行两阶段，2026-09-10 用户定稿）。
+
+        原并行双路（各自骑 base 快照）改为串行追加：分域作为整理对话的
+        纯追加延续——org 刚跑完 KV 全热，分域白得完整整理产物（12K+），
+        只付自己的指令 ~1.5K。**org 失败则 split 跳过**（分域依赖整理
+        质量，失败批次不产出）。
+
+        缓存代价（2026-09-11 两轮实测，均为本会话 history 的 llm_call 对账）：
+        本函数不设开关、不分支，只记录事实（工具数组的选择在
+        support.maint_tools）。
+        * 收窄时代（R9 的决定，已被 R11 推翻）：把 tools 从常驻数组收窄
+          为单一出口**确实会打破前缀缓存**——org 首跳 prompt=215,940 /
+          cached=896（0.4%）、split 首跳 290,142 / 896（0.3%），其余批次
+          1.1%–5.1%。机理属**服务端行为、本机未直接验证**：SDK 里 tools
+          字段其实排在 messages **之后**（见 llm.py 的 payload 构造），
+          但实测维护调用整段未命中，说明服务端把工具定义算进了缓存前缀
+          （或缓存键）——不能因为它在 JSON 里靠后就假设它与前缀无关。
+          原注释"cached=83,968/命中 95%、收窄不影响前缀缓存"是错的（那是
+          工作调用在 tools 数组未变时的读数），worklog §11.6(d) 的 ≈0 命中
+          才对。
+        * 恒定时代（R11 改回默认，21:29 重启后生效，§16 复测）：org
+          98,954 / 90,112（91.1%）、split 106,714 / 98,944（92.7%）。
+          split 的 cached 98,944 ≈ org 的 prompt 98,954——org 那一段几乎
+          100% 被继承，split 只付自己新增的 7,770 tok（分块地图 + 分域
+          指令），纯追加继承按设计工作。残余 ~9% 未命中是**固有成本**：
+          尾部信封（TaskState/文件地图/todo）+ 整理指令与分块地图必然是
+          新 token；working 调用能到 97% 是因为它每步只付"一步增量"，
+          而维护调用一次付掉整个尾部。
+        * 维护总 miss：收窄时代 6 次合计 ≈1,161,381 tok → 恒定时代
+          2 次合计 16,612 tok（−98.6%）。
+        故 §12.5/§13.1 里那组 0.4%/0.3% 是**历史读数**，不是现况——
+        引用前先看 §16。
+
+        **硬上限 WOVRA_MAINT_TIMEOUT**：两阶段总预算（F 组实测大基座
+        深度思考 23 分钟不完成，读超时不触发——token 在流；到点判
+        failed 解锁管线）。守护线程化保证进程退出不被挂起调用拖住。
+        启动/结束落账 history，挂起可观测。返回 (org_ok, split_ok)。
+        """
+        if self.task is not None:
+            self.task.record(
+                "maintenance",
+                f"启动：批次 R{batch[0]['seq']}-R{batch[-1]['seq']}"
+                f"（{len(batch)} 轮，输入快照 {len(base)} 条消息，硬上限 {self._org_maint_timeout:.0f}s）",
+            )
+        results = {"org": False, "split": False}
+        box: dict = {}
+
+        def stage(text: str) -> None:
+            """往**直播流**报一句阶段状态（2026-09-13 用户报"卡到回答中了"）。
+
+            整理 + 分域是真发 LLM 调用的（实测一批 106 秒），这段时间一个分片都
+            不推 —— 界面停在"回答中…"不动，看起来像卡死。报一句阶段名，让运行线
+            说得清在干什么。CLI 侧只是多两行提示，无副作用。
+            """
+            if self.on_progress:
+                self.on_progress(text)
+
+        def run() -> None:
+            try:
+                stage("整理上下文…（整理批次 R%d-R%d）"
+                      % (batch[0]["seq"], batch[-1]["seq"]))
+                results["org"], exchange = self._organize_rounds(batch, base)
+                box["exchange"] = exchange
+            except Exception as error:  # noqa: BLE001——失败不拖垮管线
+                for r in batch:
+                    r.pop("pending_org", None)
+                    r["org_state"] = "failed"
+                self._persist_rounds()
+                if self.task is not None:
+                    self.task.record(
+                        "maintenance", f"org 阶段失败：{str(error)[:150]}"
+                    )
+                return
+            if not results["org"]:
+                return  # org 失败：split 跳过（依赖整理质量）
+            try:
+                stage("分域分析…")
+                for rr in batch:
+                    rr["split_state"] = "running"      # 界面上可见"分域中"
+                self._persist_rounds()
+                results["split"] = self._split_rounds(
+                    batch, box.get("exchange"), base
+                )
+                if results["split"]:
+                    for rr in batch:
+                        rr["split_state"] = "ready"    # 产物就绪、待轮边界生效
+                    self._persist_rounds()
+                    # **A 步：产物就绪即落**（2026-09-15）——注册表/split_state/回水位
+                    # 都不碰上下文字节，不必等轮边界；只有 `domains` 等边界（见方法注释）
+                    self._publish_product_early()
+                stage("整理完成")
+            except Exception as error:  # noqa: BLE001
+                for rr in batch:
+                    rr["split_state"] = "failed"
+                self._persist_rounds()
+                if self.task is not None:
+                    self.task.record(
+                        "maintenance", f"split 阶段失败：{str(error)[:150]}"
+                    )
+                # **漏认领是约束性失败**（2026-09-13 用户口径："直接给我报错，不要
+                # 往下进行了"）：此刻 org 那一路已经把本批标成 `done` 了，若只记一笔，
+                # 这些轮**永远不会再被分析**（批次选取排除 `done`）→ "主 agent 有文件"
+                # 就永久留在那儿。故把本批**回入水位**（撤暂存 + 判 failed），下批重做。
+                if isinstance(error, SplitCoverageError):
+                    for r in batch:
+                        r.pop("pending_org", None)
+                        r["org_state"] = "failed"
+                    self._persist_rounds()
+
+        thread = threading.Thread(
+            target=safety_module.workspace_bound_target(run),
+            name="wovra-maintenance", daemon=True,
+        )
+        # 落盘由 `_persist_rounds` 统一"先重读盘 + 并集合并"（§86）：整理改异步
+        # 之后，维护线程（旧 agent）与下一轮的 agent 会同时写 task.json，而两边写
+        # 的都是整份文件——不合并就会互相覆盖（最坏：刚算出来的分域产物被抹掉）
+        thread.start()
+        thread.join(self._org_maint_timeout)
+        timed_out = thread.is_alive()
+        if self.task is not None:
+            self.task.record(
+                "maintenance",
+                f"结束：org={results['org']} split={results['split']}"
+                + ("（超时返回，挂起阶段随守护线程终结或迟到完成）" if timed_out else ""),
+            )
+        return results["org"], results["split"]
+
+
+    def _organize_rounds(
+        self, rounds: list[dict], base_messages: Optional[list[dict]] = None
+    ) -> tuple:
+        """批量整理已闭合的 Round 们（维护管线的工作单元，V3 §4 机制）。
+
+        2026-09-08 用户拍板：**整理 = 一次追加式对话**。输入 = 触发时刻
+        的装配原文快照（base_messages 一字不动——纯追加才骑得住前缀缓存，
+        任何内联改写都会把缓存从插入点打断）+ 尾部追加"分块地图 + 整理
+        指令"。全部工具禁用、单次生成：read_full 退役（原文本来就在眼前，
+        截断索引再造一遍反而丢了细节还多付一遍生成）。
+        输出 = 各轮 Normalized 意图 + 关键约束 + 逐块信息量自适应描述 + 合并
+        State Patch，经常驻工具 submit_organization 提交（与工作对话同一
+        tools 数组——序列化恒定，前缀缓存常骑；字段语义以 schema 描述为
+        唯一事实源），**全部写入 pending_org 暂存区**：本轮装配必须纹丝
+        不动（连贯性 + 缓存前缀稳定），下一轮开启时由 _promote_org_results
+        生效。产物对应不上批次轮（seq 缺失等畸形，GLM 实测会整字段省略）
+        时整批 org_state=failed 回入水位，原始层永远不受影响——**不重试**
+        （2026-09-10 用户拍板：重试只是再付一遍完整生成，不能确定解决
+        失败）。返回 (是否成功, 交换记录或 None)——交换记录供分域阶段
+        纯追加（(messages, content, ordered)）。
+        """
+        round_blocks, map_lines, merged_groups = self._block_map_lines(rounds)
+
+        seq_list = "、R".join(str(r["seq"]) for r in rounds)
+        ms_lines = self._milestone_map_lines(rounds)
+        instruction = (
+            "[整理指令]\n"
+            "以上是本会话的完整上下文。请把其中这些轮次整理成结构化档案："
+            f"R{seq_list}。其余轮次不要输出。\n\n"
+            + _ORG_META_INFO.format(seq_list=seq_list)
+            + "\n"
+            "[分块地图]（块由 Runtime 按工作对象确定性划分并打了标签；"
+            "标签 = 写多细、写什么的指令，按标签执行，不需要判断哪些"
+            "内容重要）\n"
+            + "\n".join(map_lines)
+            + "\n\n"
+            + ("\n".join(ms_lines) + "\n\n" if ms_lines else "")
+            + _ORG_FORMAT_DISCIPLINE
+            + _ORG_TAG_INSTRUCTIONS
+            + "\n完成后调用 submit_organization 工具提交结果（唯一出口，不要"
+            "在正文中输出 JSON）。字段语义以工具定义为准；块 ID 逐字取自"
+            "[分块地图]，每个块一条、一个不落、与地图同序。"
+        )
+        messages = list(base_messages or self._org_fallback_base(rounds))
+        messages.append({"role": "user", "content": instruction})
+
+        # tools 数组：默认与工作调用完全相同（缓存复议结论，2026-09-11）。
+        # 缘起：09-10 曾收窄为只留 submit_organization（防模型把整理指令
+        # 当工作对话乱调工具），代价是整个前缀缓存失效（实测命中 0.4%，
+        # 约 0.6 元/批）。复议实测表明这笔交易不划算——维护调用**从不执行
+        # 工具**（只捕获提交参数），漂移只导致"这批没产物"，而失败已有
+        # 带诊断重发兜底；且当时工具已只剩一个出口，模型照样调了不存在的
+        # 工具（幻觉），收窄并未真正防住。故改为恒定数组骑满缓存，
+        # WOVRA_MAINT_NARROW_TOOLS=1 可切回收窄（见 support.maint_tools）。
+        org_tools = maint_tools(self._stage_schemas(), _ORG_SUBMIT_TOOL)
+        content, ordered, _usage = self._stream_call(
+            messages, tools=org_tools, purpose="organization",
+        )
+        foreign = self._foreign_tool_calls(ordered, _ORG_SUBMIT_TOOL)
+        if foreign and self.task is not None:
+            # 漂移的观测口径：恒定数组下模型偶尔会调工作工具（无害——
+            # 不执行，产物仍从 submit_organization 取），留痕供复议取数
+            self.task.record(
+                "maintenance",
+                f"org：模型调用了非出口工具 {foreign[:4]}，已忽略",
+            )
+        state, strategy = self._extract_org_state(content, ordered)
+        staged = self._stage_org_state(
+            state, rounds, round_blocks, merged_groups
+        )
+        retried = False
+        if staged and strategy not in ("", "原样", "正文 JSON") and self.task:
+            # 自动修复成功也留痕：模型产物有多脏、哪种修复在起作用，是
+            # "要不要加提示词护栏"的决策依据（§11.6）
+            self.task.record(
+                "maintenance", f"org：模型产物畸形，已自动修复（{strategy}）"
+            )
+        if staged == 0:
+            # 失败即"查因 → 调整 → 再试一次"（2026-09-11 用户澄清：当初的
+            # "不重试"是测试期用来逼出原因的手段，不是机制）。但重试**必须
+            # 带诊断**——把"JSON 第 N 字符处不合法"回给模型让它就地修正，
+            # 而不是原封不动重发整份产物（那才是 09-10 被否掉的做法，实测
+            # 同因失败）。messages 一字不动、只在尾部追加失败现场，所以
+            # 这次调用骑满前缀缓存，比重新整理便宜得多。
+            evidence = self._org_failure_evidence(content, ordered)
+            repair = self._org_repair_messages(messages, content, ordered, evidence)
+            if repair is not None:
+                retried = True
+                if self.task is not None:
+                    self.task.record(
+                        "maintenance",
+                        f"org：产物不可用，带诊断重发一次（{evidence}）",
+                    )
+                content, ordered, _usage = self._stream_call(
+                    repair, tools=org_tools, purpose="organization",
+                )
+                state, strategy = self._extract_org_state(content, ordered)
+                staged = self._stage_org_state(
+                    state, rounds, round_blocks, merged_groups
+                )
+                if staged and strategy not in ("", "原样", "正文 JSON") and self.task:
+                    self.task.record(
+                        "maintenance",
+                        f"org：重发产物畸形，已自动修复（{strategy}）",
+                    )
+        if staged == 0:
+            # 无可用产物：保持 Runtime 视图（org_state=failed，回入水位
+            # 等下次触发），原始层永远不受影响。失败现场必须留痕——原先
+            # 只留 org=False，事后查因要重跑 213K token 的输入（见 §11）。
+            evidence = self._org_failure_evidence(content, ordered)
+            if self.task is not None:
+                self.task.record(
+                    "maintenance",
+                    f"org：无可用产物（{len(rounds)} 轮批次；"
+                    f"{'已带诊断重发一次仍失败；' if retried else ''}{evidence}）",
+                )
+            for r in rounds:
+                r.pop("pending_org", None)
+                r["org_state"] = "failed"
+            self._persist_rounds()
+            return False, None
+        # 逐轮判定（2026-09-11 实测修复）：只有**真拿到产物**的轮才算 done。
+        # 原先无条件对全批打 done —— 模型少输出一轮时（seq 匹配不上、位置
+        # 兜底又要求项数相等），那一轮既无描述又被标 done，视图降级渲染成
+        # 事件索引，且因 org_state=done 永不再整理：静默的质量损失，账面上
+        # 看不出来。实测：批次 3 轮、模型只回 2 项 → ok=True，R3 被标 done
+        # 但无任何块描述。现在缺产物的轮判 failed 回入水位（下批重做），
+        # 原始层不受影响。
+        staged_rounds = [r for r in rounds if r.get("pending_org")]
+        missing = [r["seq"] for r in rounds if not r.get("pending_org")]
+        for r in rounds:
+            r["org_state"] = "done" if r.get("pending_org") else "failed"
+        if missing and self.task is not None:
+            self.task.record(
+                "maintenance",
+                f"org：产物只覆盖 {len(staged_rounds)}/{len(rounds)} 轮，"
+                f"R{missing} 未收到产物（判 failed，回入水位下批重做）",
+            )
+        # 代次打标：最近 3 批视图保留，更早的按文件状态折叠（2026-09-10）
+        self._org_generation += 1
+        for r in staged_rounds:
+            r["org_generation"] = self._org_generation
+        self._persist_rounds()
+        # 交换记录（2026-09-10）：split 阶段纯追加这段对话——org 刚跑完
+        # KV 全热，分域白得整理产物（12K+），只付自己的指令 ~1.5K
+        exchange = (messages, content or "", ordered or [])
+        return True, exchange
+
+
+    @staticmethod
+    def _org_fallback_base(rounds: list[dict]) -> list[dict]:
+        """base_messages 缺省时的兜底装配：批次轮的原始协议消息（直调/测试用）。"""
+        return [e["message"] for r in rounds for e in r["events"]]
+
+
+    def _block_map_lines(
+        self, rounds: list[dict]
+    ) -> tuple[dict[int, list[dict]], list[str], list[dict]]:
+        """分块地图（v3 按文件分块 + 标签行，零 LLM），供整理/分域指令用。
+
+        现场重算——不信轮上持久化的 blocks（181052 等旧会话存的是
+        kind=work 旧结构）；FileLedger 按批内轮序推演，用每轮开始时的
+        版本数判定 创建 vs 重构（与 scripts/file_block_structure.py 的
+        build 同流程，标签行即分辨率指令）。
+
+        连续纯聊天轮（单保底块且无工具）合并为一组（2026-09-10 用户
+        拍板：组内只输出一个结果）：地图显示 R1-2（2 轮·纯聊天合并），
+        合成块 ID R1-2-B1；merged_groups 携带组信息，供 _stage_org_state
+        落地时广播到组内每轮。
+        """
+        ledger = lifecycle_module.FileLedger()
+        round_blocks: dict[int, list[dict]] = {}
+        merged_groups: list[dict] = []
+        map_lines: list[str] = []
+        i = 0
+        n = len(rounds)
+        while i < n:
+            r = rounds[i]
+            blocks = blocks_module.segment_round_by_file(r)
+            round_blocks[r["seq"]] = blocks
+            versions_before = {
+                p: len(e["versions"]) for p, e in ledger.entries().items()
+            }
+            is_chat = (
+                len(blocks) == 1 and blocks[0]["kind"] == "fallback"
+                and not blocks_module.round_has_tool_calls(r)
+            )
+            if not is_chat:
+                if blocks:
+                    orig = (r.get("user_input") or {}).get("original") or ""
+                    sub = [
+                        f"R{r['seq']}（{len(blocks)} 块）· 👤 {_clip_quote(orig)}"
+                    ]
+                    round_tools = blocks_module.round_has_tool_calls(r)
+                    for b in blocks:
+                        if b["kind"] == "file":
+                            state = blocks_module.state_label(
+                                blocks_module.block_end_state(
+                                    ledger.state_of(b["file"]), b
+                                )
+                            )
+                        else:
+                            state = ""
+                        label = blocks_module.label_line(
+                            b, versions_before, state, round_tools
+                        )
+                        extra = ""
+                        if b["kind"] == "user":
+                            # 用户块：附补充输入原话锚点（轮头之后的用户事件）
+                            bevs = set(b.get("events") or [])
+                            texts = [
+                                e["message"].get("content") or ""
+                                for e in r["events"]
+                                if e.get("type") == "user" and e.get("id") in bevs
+                            ]
+                            if texts:
+                                extra = f" · 👤 {_clip_quote('；'.join(texts))}"
+                        sub.append(
+                            f"  {b['id']} {label}{extra}"
+                            f"（{b['start_event']}~{b['end_event']}）"
+                        )
+                    map_lines.append("\n".join(sub))
+                else:
+                    map_lines.append(
+                        f"R{r['seq']}：无分块结构（改用 refined_index 事件摘要）"
+                    )
+                ledger.update(r, blocks=blocks)
+                i += 1
+                continue
+            # 连续纯聊天轮 → 合并组（组内只输出一个结果）
+            group = [r]
+            j = i + 1
+            while j < n:
+                rj = rounds[j]
+                bj = blocks_module.segment_round_by_file(rj)
+                if (
+                    len(bj) == 1 and bj[0]["kind"] == "fallback"
+                    and not blocks_module.round_has_tool_calls(rj)
+                ):
+                    group.append(rj)
+                    j += 1
+                else:
+                    break
+            first_seq, last_seq = group[0]["seq"], group[-1]["seq"]
+            anchor = (
+                f"R{first_seq}" if first_seq == last_seq
+                else f"R{first_seq}-{last_seq}"
+            )
+            bid = f"{anchor}-B1"
+            first_ev = group[0]["events"][0].get("id") or ""
+            last_ev = group[-1]["events"][-1].get("id") or ""
+            merged_groups.append({
+                "bid": bid,
+                "anchor": anchor,
+                "seqs": [g["seq"] for g in group],
+                "first_seq": first_seq,
+            })
+            sub = [f"{anchor}（{len(group)} 轮·纯聊天合并）"]
+            for g in group:
+                go = (g.get("user_input") or {}).get("original") or ""
+                sub.append(f"  👤 {_clip_quote(go)}")
+            sub.append(f"  {bid} 【保底块】：（{first_ev}~{last_ev}）")
+            map_lines.append("\n".join(sub))
+            for g in group:
+                round_blocks[g["seq"]] = [{
+                    "id": bid,
+                    "kind": "fallback",
+                    "start_event": first_ev,
+                    "end_event": last_ev,
+                }]
+                ledger.update(
+                    g, blocks=blocks_module.segment_round_by_file(g)
+                )
+            i = j
+        return round_blocks, map_lines, merged_groups
+
+
+    def _split_hard_data(
+        self, rounds: list[dict],
+        live_ids: dict[str, str] | None = None,
+        hist_ids: dict[str, str] | None = None,
+    ) -> tuple[list[str], int]:
+        """分域硬数据（零 LLM）：活性文件清单 + 非 LIVE 文件清单 + 活性数。
+
+        * **活性 = 被写过且现在还在**（只读不算活性：压缩后真正干活还需要
+          重新读；它们不占分域单元、不计入上限）。
+        * **非 LIVE 文件也必须挂满**（2026-09-14 用户口径："非 LIVE 文件也是
+          必须填满的"——磁盘上没了不等于没用：临时测试脚本验过什么、结果如何，
+          是后面装配上下文要用的结论）。
+        * 路径按**归一形态**列出（消解 `./` 与 `..`）：同一文件多种写法只列
+          一行，模型逐字抄就不会撞歧义。
+        """
+        groups = self._file_groups()
+        if live_ids is None or hist_ids is None:
+            live_ids, hist_ids = self._split_file_map()
+        path_to_live = {p: i for i, p in live_ids.items()}
+        path_to_hist = {p: i for i, p in hist_ids.items()}
+        live_lines: list[str] = []
+        hist_lines: list[str] = []
+        n = 0
+        for path in sorted(groups):
+            g = groups[path]
+            refs = " ".join(g["refs"]) or "无"
+            # **轮数**（2026-09-15）：叶子（单文件单轮）不写描述、多轮/多文件的
+            # 节点才写满三件——产物体量直接减半，少撞端点输出预算（截断是分域
+            # 失败的头号来源）。轮号从块 ID（`R3-B2`）里机械派生，零额外数据。
+            rounds_hit = sorted({str(r).split("-")[0] for r in (g["refs"] or [])
+                                 if str(r).startswith("R")})
+            rtag = f"轮 {len(rounds_hit)}（{','.join(rounds_hit[:4])}"
+            rtag += "…）" if len(rounds_hit) > 4 else "）"
+            if g["state"] == "live":
+                n += 1
+                live_lines.append(
+                    f"  - {path_to_live.get(path, 'L??')} = {path}"
+                    f"（live；{rtag}；写 {g['write']}/读 {g['read']}；块: {refs}）"
+                )
+            elif g["state"] == "dead":
+                hist_lines.append(
+                    f"  - {path_to_hist.get(path, 'H??')} = {path}"
+                    f"（已删/被取代；写 {g['write']}/读 {g['read']}；块: {refs}）"
+                )
+            else:
+                hist_lines.append(
+                    f"  - {path_to_hist.get(path, 'H??')} = {path}"
+                    f"（只读——被读过没写过；读 {g['read']} 次；块: {refs}）"
+                )
+        lines = [
+            "- 活性文件清单（**路径**就是归属依据：节点的 `path`/`paths` 写它所在的"
+            "目录前缀或文件路径，Runtime 按**最深前缀**机械分配——你**不用**逐文件"
+            "列清单；`Lxx` 只是行号提示，写编号也行。"
+            "LIVE=被写过且现在还在，只读/已删的不是分域单元）："
+        ]
+        lines += live_lines or ["  （无——当前无任何活性文件）"]
+        lines.append(
+            f"- 活性文件数：{n}（**不必**每个文件一个节点：按语义给目录级节点即可，"
+            "代码会把文件分到最深的那个路径范围内）"
+        )
+        lines.append(
+            f"- 非 LIVE 文件清单（`Hxx` = 编号；共 {len(hist_lines)} 个；"
+            "**不是分域单元、不计入上限**——磁盘上没了不等于没用：它们承载早期工作的"
+            "结论，后面装配上下文要用。**归属由 Runtime 机械挂载**（挂到最近的活性"
+            "兄弟下），你**不需要**填 history_files）："
+        )
+        lines += hist_lines or ["  （无）"]
+        return lines, n
+
+
+    def _chat_block_share(
+        self, rounds: list[dict], round_blocks: dict[int, list[dict]]
+    ) -> float:
+        """纯对话块（fallback，无文件交互）内容占本批的比例（零 LLM）。
+
+        分域判据的体量事实（2026-09-11 用户拍板）：闲聊很多时，主 agent
+        残留桶（纯对话/未入域块）与域并列构成顶层节点（该分域）；占比
+        ≤ _SPLIT_CHAT_MERGE_RATIO（15%，≈15K @ 100K 水位）则不拆出，
+        并入主 agent、不计入节点数。内容量按事件 message.content 字符数
+        估算（与装配同口径的量级，精确值不重要）。
+        """
+        total = 0
+        chat = 0
+        for r in rounds:
+            by_id = {e["id"]: e for e in (r.get("events") or [])}
+            for b in round_blocks.get(r["seq"]) or []:
+                size = sum(
+                    len((by_id.get(i) or {}).get("message", {}).get("content") or "")
+                    for i in b.get("events") or []
+                )
+                total += size
+                if b.get("kind") == "fallback":
+                    chat += size
+        return (chat / total) if total else 0.0
+
+
+    def _split_coverage_lines(self, rounds: list[dict]) -> list[str]:
+        """覆盖缺口硬数据（零 LLM）：未覆盖文件 + 多域共命轮（2026-09-12）。
+
+        见 `views.coverage_gap` 的动机（worklog §40.4 待办乙 + §44.3-5）。给模型
+        的用途：① 有文件没被任何域认领 = 本批分域的漏项，可自纠；② 多个域共命
+        同一批轮 = 父域与子域语义重叠（或分域过细）——它直接抬高视图切换频率、
+        压低粘滞率（实测 61.5% vs 目标 >80%）。
+        """
+        domains = registry_module.latest_domains(self.rounds)
+        gap = views_module.coverage_gap(domains, rounds)
+        lines: list[str] = []
+        uncovered = gap.get("uncovered") or []
+        if uncovered:
+            shown = "、".join(uncovered[:10]) + ("…" if len(uncovered) > 10 else "")
+            lines.append(
+                f"- 分域覆盖缺口：{len(uncovered)} 个文件未落在任何域"
+                f"（掉主 agent 兜底桶）：{shown}"
+            )
+        else:
+            lines.append("- 分域覆盖缺口：无（所有文件块都有域认领）")
+        over = gap.get("overlapped_rounds") or []
+        if over:
+            counts = gap.get("round_domain_counts") or {}
+            shown = "、".join(f"R{s}（{counts.get(s, 0)} 域）" for s in over[:10])
+            lines.append(
+                f"- 多域共命轮：{len(over)} 轮被 ≥2 个域同时命中"
+                f"（父子域重叠或分域过细的信号）：{shown}"
+            )
+        return lines
+
+
+    def _unorganized_rounds(self) -> list[dict]:
+        """已闭合且尚未整理完成的轮次（按时间正序）。
+
+        org_state ∈ ""（从未整理）/ "pending"（排队或上次崩溃遗留）/
+        "failed"（上次解析失败）都算未整理；整理中（inflight）的不算，
+        防止批量排队期间被下一次触发重复收编。
+        """
+        return [
+            r for r in self.rounds
+            if r.get("end_state") == "completed"
+            and r.get("org_state") != "done"
+            and r["seq"] not in self._org_inflight
+        ]
 

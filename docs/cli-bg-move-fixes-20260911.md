@@ -1,4 +1,7 @@
 # CLI 后台命令与 move_file 摩擦修复（cli-bg-move-fixes-20260911）
+> [!IMPORTANT]
+> **文档状态：记录** — CLI 后台命令+move_file 修复（已合并）
+
 
 日期：2026-09-11
 状态：已合并、已推送

@@ -1,4 +1,7 @@
 # managed vs baseline：11 轮平行会话的实测对照
+> [!IMPORTANT]
+> **文档状态：淘汰** — managed vs baseline 对照数据，baseline 已删
+
 
 > 2026-09-05。实验组 A = `20260904-211910-fbd3e6`（**managed**，分层上下文），
 > 对照组 B = `20260904-211918-3c87e1`（**baseline**，全量回放 + 阈值压缩）。

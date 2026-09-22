@@ -1029,169 +1029,8 @@ class _AssemblyMixin:
             )
         return {"role": "user", "content": [{"type": "text", "text": "\n".join(lines)}] + parts}
 
-    def _render_compact(self, r: dict) -> Optional[str]:
-        """已整理轮次的紧凑视图：👤用户原文 + 🎯意图 + 📌关键约束 + 逐块细节。
 
-        整理生效后轮次以此形态常驻上下文——它是"水位折叠"的落点，
-        细节永不丢失（expand_history 按块 ID/事件 ID 取回原文）。
-        2026-09-08 用户拍板：块描述承载完整细节；2026-09-09 修订为信息量
-        自适应（低信息量块两三行即可）。轮首保留第一版视图的
-        用户意图三行式。无块描述的旧整理轮回退到精修事件索引。
-        2026-09-10 合并显示：连续纯聊天轮合并为组——非组首轮返回
-        None（调用方跳过，不产生视图），组首轮头部显示 [R1-2] 锚点。
-        """
-        if r.get("merged_skip"):
-            return None
-        ui = r["user_input"]
-        if r.get("merged_anchor"):
-            anchor = r["merged_anchor"]
-            lines = [f"[{anchor}]"]
-            # 合并组：组内所有轮的用户原文都保留（R1-2 里 R2 的 👤 不能丢）
-            seqs = [r["seq"]]
-            seqs += [
-                rr["seq"] for rr in self.rounds
-                if rr.get("merged_skip") == anchor
-            ]
-            seqs.sort()
-            for seq in seqs:
-                rr = next(x for x in self.rounds if x["seq"] == seq)
-                lines.append(f"👤 用户: \"{rr['user_input']['original']}\"")
-        else:
-            lines = [f"[R{r['seq']}]"]
-            lines.append(f"👤 用户: \"{ui['original']}\"")
-        if ui.get("normalized"):
-            lines.append(f"🎯 意图: {ui['normalized']}")
-        if ui.get("key_constraints"):
-            lines.append(f"📌 关键约束: {ui['key_constraints']}")
-        summaries = r.get("block_summaries") or {}
-        if summaries:
-            lines.append("块细节：")
-            # 块结构**现场重算 v3**（segment_round_by_file）——与整理产物同源。
-            # 不能用 r["blocks"]：那是 close_round 落的 v1 粗分块，两套分块器
-            # 编号空间相同（R{n}-B{k}）但切法不同（v1 以写/改为截止，无写轮整轮
-            # 一块；v3 按文件聚合）。按 v1 遍历 + 用 v3 键查表会**静默丢描述**：
-            # 实测本会话 R1（纯读轮）v1=1 块 / v3=24 块，24 条描述只有 1 条进了
-            # 上下文，另外 23 条（逐个文件读完后的知识沉淀）永不显示。
-            # 这也让视图里的块 ID 与 expand_history 的重算口径一致（同 v3）。
-            blocks = blocks_module.segment_round_by_file(r)
-            if blocks:
-                for b in blocks:
-                    s = summaries.get(b["id"])
-                    if s:
-                        lines.append(f"▸ {b['id']}: {s}")
-            else:
-                for bid in sorted(summaries, key=lambda x: int(x.rsplit("-B", 1)[-1])):
-                    lines.append(f"▸ {bid}: {summaries[bid]}")
-        else:
-            idx = self._round_index_lines(r)
-            if idx:
-                lines.append("事件索引：")
-                lines += idx
-        return "\n".join(lines)
 
-    def _render_collapsed(self, r: dict, ledger) -> Optional[str]:
-        """早期轮二级折叠视图（2026-09-12 用户拍板：只保留最近几批的细节）。
-
-        折叠行 = 👤 原文 + 🎯 意图 + 📌 关键约束 + **涉及文件名清单**。
-        块摘要**不再进折叠档**——块细节只由最近 keep_min 代（紧凑档）承载，
-        更老的轮"要了再取"（expand_history 轮号 → summary 档 → full 档）。
-
-        为什么改（2026-09-12 实测）：旧实现保留"文件仍存活"的块的完整摘要，
-        而真实会话里多数文件长期 live，于是折叠档**单调膨胀**——实测本会话
-        24 个折叠轮 46,782 tok，其中 80%（33,938 tok）是块摘要，把装配地板
-        顶到 101,826 tok、超过 100,000 水位线：压缩刚结束就已在触发线之上，
-        冷却一到期立刻再压，压了等于没压。二级折叠后折叠档降到 ~10.7K tok。
-
-        文件状态用装配时的实时 ledger（整理时的状态会过期，新会话文件可能
-        重建/删除）；已删文件标「已删」但仍列出——清单是"这轮碰过什么"的
-        索引，细节缺失由状态标注补位，比整块消失好。
-        """
-        if r.get("merged_skip"):
-            return None
-        lines = [f"[R{r['seq']}]（折叠）"]
-        ui = r["user_input"]
-        lines.append(f"👤 用户: \"{ui['original']}\"")
-        if ui.get("normalized"):
-            lines.append(f"🎯 意图: {ui['normalized']}")
-        if ui.get("key_constraints"):
-            lines.append(f"📌 关键约束: {ui['key_constraints']}")
-        # 现场重算 v3 块（不信持久化：旧轮 blocks 可能是 v1 粗分块）
-        files: list[str] = []
-        for b in blocks_module.segment_round_by_file(r):
-            if b.get("kind") != "file":
-                continue
-            f = str(b.get("file") or "")
-            if f and f not in files:
-                files.append(f)
-        if files:
-            parts = [
-                f"{f}（已删）" if ledger.state_of(f) == "dead" else f
-                for f in files
-            ]
-            lines.append("涉及文件：" + "、".join(parts))
-        folded = len(r.get("block_summaries") or {})
-        if folded:
-            lines.append(
-                f"（{folded} 块细节已折叠：expand_history(pattern=…) 检索细节、"
-                f"或 ids=\"R{r['seq']}\" around=… 看窗口；文件现状用 read_file）"
-            )
-        return "\n".join(lines)
-
-    def _round_index_lines(self, r: dict) -> list[str]:
-        """事件的索引行：优先用精修索引，未整理的事件用 Runtime 截断行。"""
-        refined = r.get("refined_index") or {}
-        out = []
-        for e in r["events"]:
-            line = refined.get(e["id"]) or e["truncated"]
-            status = f"[{e['status']}] " if e.get("status") else ""
-            out.append(f"[{e['id']}] {status}{line}")
-        return out
-
-    def _file_map_lines(self, rounds: list[dict]) -> list[str]:
-        """把已整理轮次里出现过的文件整理成一张"文件地图"。
-
-        文件内容随轮次降档后，模型曾经只能盲目分片重爬（实测一个
-        轮里 39 次 read_file 重读同一文件）。地图只给"哪些文件、
-        在哪些轮被写过/读过"，指引精准定位，不携带内容成本。
-        """
-        touched: dict[str, dict[str, list[int]]] = {}
-        for r in rounds:
-            for e in r.get("events", []):
-                if e["type"] != "tool_call":
-                    continue
-                for tc in e["message"].get("tool_calls", []) or []:
-                    fn = tc.get("function", {})
-                    if fn.get("name") not in ("write_file", "edit_file", "read_file"):
-                        continue
-                    try:
-                        path = json.loads(fn.get("arguments") or "{}").get("path")
-                    except ValueError:
-                        continue
-                    if not path:
-                        continue
-                    info = touched.setdefault(path, {"w": [], "r": []})
-                    if fn["name"] == "read_file":
-                        info["r"].append(r["seq"])
-                    else:
-                        info["w"].append(r["seq"])
-        lines = []
-        for path, info in touched.items():
-            parts = []
-            if info["w"]:
-                wrote = "R" + ",R".join(dict.fromkeys(map(str, info["w"])))
-                parts.append(f"写于 {wrote}")
-            if info["r"]:
-                read = "R" + ",R".join(dict.fromkeys(map(str, info["r"])))
-                parts.append(f"读于 {read}")
-            lines.append(f"- {path}（{'；'.join(parts)}）")
-        return lines
-
-    # 细节展开的暂定值（2026-09-17 用户口径："暂时不设置，有数据了再说"）——
-    # 先用这三个默认值跑，每次调用的模式/命中数/返回体量都记进 history（`_note_expand`），
-    # 攒够数据再调。
-    _HISTORY_LIMIT = 5        # 一次最多列几处命中
-    _HISTORY_SNIPPET = 120    # 每处命中给的上下文窗口（字符）
-    _HISTORY_CHARS = 800      # 窗口模式默认取多少字符
 
     def expand_history(
         self,
@@ -1467,3 +1306,171 @@ class _AssemblyMixin:
                 parts.append(f"--- {e['id']} ({e['type']}) ---\n{body}")
             return "\n".join(parts)
         return f"未找到块: {block_id}"
+
+    def _render_compact(self, r: dict) -> Optional[str]:
+        """已整理轮次的紧凑视图：👤用户原文 + 🎯意图 + 📌关键约束 + 逐块细节。
+
+        整理生效后轮次以此形态常驻上下文——它是"水位折叠"的落点，
+        细节永不丢失（expand_history 按块 ID/事件 ID 取回原文）。
+        2026-09-08 用户拍板：块描述承载完整细节；2026-09-09 修订为信息量
+        自适应（低信息量块两三行即可）。轮首保留第一版视图的
+        用户意图三行式。无块描述的旧整理轮回退到精修事件索引。
+        2026-09-10 合并显示：连续纯聊天轮合并为组——非组首轮返回
+        None（调用方跳过，不产生视图），组首轮头部显示 [R1-2] 锚点。
+        """
+        if r.get("merged_skip"):
+            return None
+        ui = r["user_input"]
+        if r.get("merged_anchor"):
+            anchor = r["merged_anchor"]
+            lines = [f"[{anchor}]"]
+            # 合并组：组内所有轮的用户原文都保留（R1-2 里 R2 的 👤 不能丢）
+            seqs = [r["seq"]]
+            seqs += [
+                rr["seq"] for rr in self.rounds
+                if rr.get("merged_skip") == anchor
+            ]
+            seqs.sort()
+            for seq in seqs:
+                rr = next(x for x in self.rounds if x["seq"] == seq)
+                lines.append(f"👤 用户: \"{rr['user_input']['original']}\"")
+        else:
+            lines = [f"[R{r['seq']}]"]
+            lines.append(f"👤 用户: \"{ui['original']}\"")
+        if ui.get("normalized"):
+            lines.append(f"🎯 意图: {ui['normalized']}")
+        if ui.get("key_constraints"):
+            lines.append(f"📌 关键约束: {ui['key_constraints']}")
+        summaries = r.get("block_summaries") or {}
+        if summaries:
+            lines.append("块细节：")
+            # 块结构**现场重算 v3**（segment_round_by_file）——与整理产物同源。
+            # 不能用 r["blocks"]：那是 close_round 落的 v1 粗分块，两套分块器
+            # 编号空间相同（R{n}-B{k}）但切法不同（v1 以写/改为截止，无写轮整轮
+            # 一块；v3 按文件聚合）。按 v1 遍历 + 用 v3 键查表会**静默丢描述**：
+            # 实测本会话 R1（纯读轮）v1=1 块 / v3=24 块，24 条描述只有 1 条进了
+            # 上下文，另外 23 条（逐个文件读完后的知识沉淀）永不显示。
+            # 这也让视图里的块 ID 与 expand_history 的重算口径一致（同 v3）。
+            blocks = blocks_module.segment_round_by_file(r)
+            if blocks:
+                for b in blocks:
+                    s = summaries.get(b["id"])
+                    if s:
+                        lines.append(f"▸ {b['id']}: {s}")
+            else:
+                for bid in sorted(summaries, key=lambda x: int(x.rsplit("-B", 1)[-1])):
+                    lines.append(f"▸ {bid}: {summaries[bid]}")
+        else:
+            idx = self._round_index_lines(r)
+            if idx:
+                lines.append("事件索引：")
+                lines += idx
+        return "\n".join(lines)
+
+
+    def _render_collapsed(self, r: dict, ledger) -> Optional[str]:
+        """早期轮二级折叠视图（2026-09-12 用户拍板：只保留最近几批的细节）。
+
+        折叠行 = 👤 原文 + 🎯 意图 + 📌 关键约束 + **涉及文件名清单**。
+        块摘要**不再进折叠档**——块细节只由最近 keep_min 代（紧凑档）承载，
+        更老的轮"要了再取"（expand_history 轮号 → summary 档 → full 档）。
+
+        为什么改（2026-09-12 实测）：旧实现保留"文件仍存活"的块的完整摘要，
+        而真实会话里多数文件长期 live，于是折叠档**单调膨胀**——实测本会话
+        24 个折叠轮 46,782 tok，其中 80%（33,938 tok）是块摘要，把装配地板
+        顶到 101,826 tok、超过 100,000 水位线：压缩刚结束就已在触发线之上，
+        冷却一到期立刻再压，压了等于没压。二级折叠后折叠档降到 ~10.7K tok。
+
+        文件状态用装配时的实时 ledger（整理时的状态会过期，新会话文件可能
+        重建/删除）；已删文件标「已删」但仍列出——清单是"这轮碰过什么"的
+        索引，细节缺失由状态标注补位，比整块消失好。
+        """
+        if r.get("merged_skip"):
+            return None
+        lines = [f"[R{r['seq']}]（折叠）"]
+        ui = r["user_input"]
+        lines.append(f"👤 用户: \"{ui['original']}\"")
+        if ui.get("normalized"):
+            lines.append(f"🎯 意图: {ui['normalized']}")
+        if ui.get("key_constraints"):
+            lines.append(f"📌 关键约束: {ui['key_constraints']}")
+        # 现场重算 v3 块（不信持久化：旧轮 blocks 可能是 v1 粗分块）
+        files: list[str] = []
+        for b in blocks_module.segment_round_by_file(r):
+            if b.get("kind") != "file":
+                continue
+            f = str(b.get("file") or "")
+            if f and f not in files:
+                files.append(f)
+        if files:
+            parts = [
+                f"{f}（已删）" if ledger.state_of(f) == "dead" else f
+                for f in files
+            ]
+            lines.append("涉及文件：" + "、".join(parts))
+        folded = len(r.get("block_summaries") or {})
+        if folded:
+            lines.append(
+                f"（{folded} 块细节已折叠：expand_history(pattern=…) 检索细节、"
+                f"或 ids=\"R{r['seq']}\" around=… 看窗口；文件现状用 read_file）"
+            )
+        return "\n".join(lines)
+
+
+    def _file_map_lines(self, rounds: list[dict]) -> list[str]:
+        """把已整理轮次里出现过的文件整理成一张"文件地图"。
+
+        文件内容随轮次降档后，模型曾经只能盲目分片重爬（实测一个
+        轮里 39 次 read_file 重读同一文件）。地图只给"哪些文件、
+        在哪些轮被写过/读过"，指引精准定位，不携带内容成本。
+        """
+        touched: dict[str, dict[str, list[int]]] = {}
+        for r in rounds:
+            for e in r.get("events", []):
+                if e["type"] != "tool_call":
+                    continue
+                for tc in e["message"].get("tool_calls", []) or []:
+                    fn = tc.get("function", {})
+                    if fn.get("name") not in ("write_file", "edit_file", "read_file"):
+                        continue
+                    try:
+                        path = json.loads(fn.get("arguments") or "{}").get("path")
+                    except ValueError:
+                        continue
+                    if not path:
+                        continue
+                    info = touched.setdefault(path, {"w": [], "r": []})
+                    if fn["name"] == "read_file":
+                        info["r"].append(r["seq"])
+                    else:
+                        info["w"].append(r["seq"])
+        lines = []
+        for path, info in touched.items():
+            parts = []
+            if info["w"]:
+                wrote = "R" + ",R".join(dict.fromkeys(map(str, info["w"])))
+                parts.append(f"写于 {wrote}")
+            if info["r"]:
+                read = "R" + ",R".join(dict.fromkeys(map(str, info["r"])))
+                parts.append(f"读于 {read}")
+            lines.append(f"- {path}（{'；'.join(parts)}）")
+        return lines
+
+    # 细节展开的暂定值（2026-09-17 用户口径："暂时不设置，有数据了再说"）——
+    # 先用这三个默认值跑，每次调用的模式/命中数/返回体量都记进 history（`_note_expand`），
+    # 攒够数据再调。
+    _HISTORY_LIMIT = 5        # 一次最多列几处命中
+    _HISTORY_SNIPPET = 120    # 每处命中给的上下文窗口（字符）
+    _HISTORY_CHARS = 800      # 窗口模式默认取多少字符
+
+
+    def _round_index_lines(self, r: dict) -> list[str]:
+        """事件的索引行：优先用精修索引，未整理的事件用 Runtime 截断行。"""
+        refined = r.get("refined_index") or {}
+        out = []
+        for e in r["events"]:
+            line = refined.get(e["id"]) or e["truncated"]
+            status = f"[{e['status']}] " if e.get("status") else ""
+            out.append(f"[{e['id']}] {status}{line}")
+        return out
+

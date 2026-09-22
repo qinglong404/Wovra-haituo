@@ -1,4 +1,7 @@
 # Wovra V1 上下文管理：对照组实验设计文档
+> [!IMPORTANT]
+> **文档状态：淘汰** — V1 对照组实验设计，对照组已删
+
 
 > 状态：实验进行中（首轮 4 轮对照数据已采集）
 > 本文对应代码：`agent.py`（装配/组织/展开）、`truncate.py`（截断）、`task.py`（TaskState）、`cli.py`（--mode）

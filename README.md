@@ -57,8 +57,6 @@ Task
 
 The AI can continue working from the current state without carrying the entire history of every previous interaction.
 
----
-
 ### 2. Context Lifecycle
 
 Not all information deserves to remain in the active context.
@@ -86,8 +84,6 @@ Information is not necessarily deleted.
 Instead, unnecessary details can be folded into a compact representation and retrieved again when needed.
 
 This allows the system to avoid repeatedly paying the cost of carrying irrelevant historical context.
-
----
 
 ### 3. Responsibility-Based Agents
 
@@ -119,8 +115,6 @@ The purpose of isolation is therefore primarily:
 **responsibility separation + context isolation**
 
 rather than simple parallelism.
-
----
 
 ### 4. Human-AI Alignment
 
@@ -161,8 +155,6 @@ The report provides a compact answer to:
 > What is blocking us?
 > What should happen next?
 
----
-
 ### 5. Work and Explanation Are Different
 
 Wovra distinguishes between **working on a task** and **understanding a task**.
@@ -180,8 +172,6 @@ Such conversations do not necessarily need to become part of the task's working 
 Only information that changes the actual work — such as a new requirement, decision, constraint, or discovered fact — should be promoted into persistent task state.
 
 This keeps exploratory conversations from unnecessarily polluting the execution context.
-
----
 
 ### 6. Independent Evaluation
 
@@ -250,6 +240,37 @@ Wovra is intended to focus on the **organization and lifecycle of AI work**, rat
 
 Existing agent runtimes and mature tool implementations can be used underneath it.
 
+### The V4 context model (current)
+
+Wovra's current context mechanism (V4) centers on **one shared history**:
+
+* **No reassembly.** History is no longer re-cut per domain. Every agent reads the same shared
+  history — folded rounds become short paragraphs, recent rounds stay verbatim.
+* **One paragraph per round.** When a round closes it is settled into a short note (what was
+  asked → what was done → what is blocked → the conclusion), appended to the shared history.
+  Before splitting, notes are written in watermark-triggered batches; after splitting, once per
+  round per agent.
+* **Split = draw a tree of live files.** Whether to split is decided by **code** (a working line's
+  assembly size ≥ watermark AND its live files separate into ≥2 clusters by same-round
+  co-occurrence); the model only draws the structure tree. The product is applied **incrementally**:
+  entries are matched by name and updated in place — new names get new ids, nothing is retired
+  (the tree only grows, never rewrites).
+* **Fork on first activation.** An inactive sub-agent shares the public context at zero cost; the
+  first round it actually works forks it — afterwards it sees its own un-folded rounds in full plus
+  everyone else's paragraphs (`forked_at` baseline).
+* **Fold and fall back at the watermark.** When the shared line reaches the watermark, old rounds
+  are folded to paragraphs (down to watermark × 0.6); when an activated sub-agent's context reaches
+  the watermark it **falls back** to "current public context + its own duties" (rebuilding its
+  baseline instead of folding itself).
+* **Observations are refreshed at material-change boundaries.** Fold / split / rename / fall-back
+  change how much each agent *would* see, so the per-agent context-occupancy numbers are recomputed
+  when those boundaries happen (no more stale "11%" that only a page refresh fixes).
+
+The design rationale and open questions live in
+[docs/context-management-v4-intent.md](docs/context-management-v4-intent.md); a code-level audit of
+what is current, what is dead, and what is pending is in
+[docs/architecture-status.md](docs/architecture-status.md).
+
 ### Code layout
 
 The runtime is organized by responsibility; each module has a single job.
@@ -257,12 +278,16 @@ The runtime is organized by responsibility; each module has a single job.
 ```text
 src/wovra/
   agent/          Agent runtime (assembled from four mixins)
-    core.py         run loop, round lifecycle, tool dispatch, usage accounting
-    assembly.py     per-step context assembly, compact/collapsed views, expand
-    maintenance.py  watermark-triggered organization → split, promote, baseline
+    core.py         run loop, round lifecycle, tool dispatch, usage accounting,
+                    close_round settlement chain, view-observation refresh
+    assembly.py     shared-history assembly (paragraphs + recent raw), fork baseline,
+                    router trimming, thread (inbox) delivery
+    maintenance.py  watermark gate, per-round note settlement, fold line, split
+                    (code-judged, tree-drawing), incremental landing, fall-back
     ledger.py       todo (milestone/step), notify/consult, submit guards
     prompts.py      model-visible prompts and tool schemas (pure data)
     support.py      run constants and stateless helpers (schema generation …)
+    note.py         round → one-paragraph note (write + render + parse)
   tools/          Built-in toolbox
     safety.py       workspace root, audit hook, path guards, command-escape checks,
                     confirm gate, write-protected zones, device read-only allow-list
@@ -270,8 +295,8 @@ src/wovra/
     documents.py    native parsing of docx/xlsx/pptx/pdf/csv (stdlib only, no new deps)
     shell.py        run_command, process-tree kill
     background.py   background task registry and lifecycle (flags "exit 0 but looks like an error")
-    web.py          web_search (Brave/Tavily/Serper/Exa API, local fallback) / web_fetch
-                    (SSRF guard, readability extraction, cache)
+    web.py          web_search (multi-vendor, local fallback) / web_fetch (SSRF guard,
+                    readability extraction, cache)
     eyes.py         eyes: screenshot / view_image / page_text (image caps, "not injected" notice)
     interaction.py  ask_user, user hooks, current time
     limits.py       unified output caps + spill-to-disk for oversized results
@@ -283,7 +308,8 @@ src/wovra/
     prompt.py       system prompt assembly, Agent construction
     render.py       streaming turn rendering, replay
     interactive.py  chat loop, local commands
-  blocks/         Zero-LLM block structure
+  blocks/         Zero-LLM block structure (used by the file lifecycle ledger; no longer
+                  fed to the model under V4)
     common.py       shared base (event/message shapes)
     segment.py      round → blocks (per-file aggregation)
     labels.py       lifecycle labels → label line
@@ -296,9 +322,9 @@ src/wovra/
   ui.py           terminal rendering
   truncate.py     event indexing
   pathmatch.py    robust path matching (model-typed path forms normalized)
-  registry.py     responsibility registry (domain tree → agent entries)
-  routing.py      routing and the responsibility table
-  views.py        per-domain view material (what each agent sees)
+  registry.py     responsibility registry (domain tree → agent entries; id scheme v2)
+  routing.py      routing rules, identity card, responsibility table
+  views.py        per-domain view material (legacy under V4 — see architecture-status.md)
   economics.py    split economics (whether/where to split)
   split_lifecycle.py  split lifecycle (pending/ready/rejected/skipped/…)
   serve.py        web service (HTTP API + static frontend)
@@ -329,10 +355,10 @@ parallelism), and **mean TTFT counts working rounds only** — a maintenance cal
 tokens at once would otherwise drag the average up. The six cells refresh **per step**, not per
 round. Each agent on the left has a context-occupancy bar (current/window plus observed peak).
 
-At the bottom sits the **maintenance progress bar**: organization and split run on background
-threads, and the job is finished the moment the round closes — without this bar those one or two
-minutes look like a frozen page. It also reports the outcome, **including why a split was
-rejected or skipped**.
+At the bottom sits the **maintenance progress bar**: note settlement and split analysis run on
+background threads, and the job is finished the moment the round closes — without this bar those
+one or two minutes look like a frozen page. It also reports the outcome, **including why a split
+was rejected or skipped**.
 
 **Open rounds** (unclosed) get a bar of their own: a round only closes when the model produces a
 final answer, so an interrupted round (or one that ran out of steps) stays open and absorbs your
@@ -341,14 +367,14 @@ without injecting a new message):
 
 ![Open round and resume](docs/images/ui-open-round.png)
 
-The **ledger tab** shows the current state and the state ledger produced by organization
+The **ledger tab** shows the current state and the state ledger produced by settlement
 (escalations / pending experiments / decisions):
 
 ![Ledger tab](docs/images/ui-ledger.png)
 
-The **project tab** shows the file tree (ownership, state, description) next to each agent's
-**responsibility** and the files it owns — the responsibility text comes from the split stage,
-while file ownership is computed mechanically from paths:
+The **project tab** shows the file tree plus the **growing split tree**: domains are drawn as a
+tree (one box per domain, colored by owning agent) that only grows — each split adds nodes, the
+structure is never rewritten. File ownership and each agent's responsibility sit next to it:
 
 ![Project tab](docs/images/ui-project.png)
 
@@ -365,19 +391,18 @@ hits reconciled line by line:
 
 | Command | What it does |
 |---|---|
-| `wovra run "<goal>"` | one-shot task (finishes organization/split before exiting) |
+| `wovra run "<goal>"` | one-shot task (finishes settlement/split before exiting) |
 | `wovra chat [id]` | interactive session (input history, status bar, local commands) |
 | `wovra list` · `wovra report <id>` · `wovra maint <id>` | list sessions · human-view report · maintenance ledger |
-| `wovra views <id>` | print each agent's assembled view (debug "who sees what") |
 | `wovra serve [--port N]` | start the Web UI |
 | `wovra delete <id>` | delete a session (and its local data) |
+| `wovra views <id>` | legacy per-domain view dump (V4 no longer reassembles per domain — kept for debugging history) |
 
 Inside a session, **local commands** (`/` or `\` prefix, zero model cost): `/c`·`\c` **resume**
 the most recent open round (no new message injected), `/report`, `/todo`, `/maint`, `/bg`, `/help`.
 `Ctrl+C` exits at the prompt and interrupts the running round otherwise (the round stays open and
-can be resumed). `--mode managed|baseline` switches the context strategy; `approve` (ask before
-sensitive operations) / `auto` (let everything through, good for unattended runs) switches the
-safety mode.
+can be resumed). `approve` (ask before sensitive operations) / `auto` (let everything through,
+good for unattended runs) switches the safety mode.
 
 ## Tooling and safety
 
@@ -489,80 +514,66 @@ This makes it possible to experiment with different underlying agents without ch
 
 ## Current Status
 
-> **Mechanism baseline stage (V3).** The context management mechanism
-> has been validated by controlled multi-session experiments and frozen
-> (see [docs/context-management-v3.md](docs/context-management-v3.md)).
-> Agent organization is now implemented as **context differentiation**:
-> watermark organization and split analysis form a **serial two-stage
-> append pipeline** (org → split; split is skipped if org fails), and a
-> registry routes work inside a single runtime (one-way notify / two-way
-> consult). The **human-view frontend has shipped** (`wovra serve` +
-> `webui/`, see [Web UI](#web-ui)). Next: real long-task validation and
-> independent task evaluation.
+> **V4 context model (shipped).** Reassembly is gone: every agent reads the **same shared
+> history** (one paragraph per closed round + recent verbatim rounds), split draws a **tree of
+> live files** (code judges whether to split, the model only draws), activated sub-agents get a
+> **fork baseline** (own rounds in full, others as paragraphs), and the watermark drives **fold +
+> fall-back**. The growing-tree visualization and the context-occupancy refresh shipped with it.
+> The comparison (baseline) mode and the V3 org pipeline have been **removed** — see
+> [docs/architecture-status.md](docs/architecture-status.md) for what is current vs. dead.
+> Next: pre-flight planning gate, heavy-load validation, independent task evaluation.
 
-* [x] Minimal agent runtime (**33** tools in managed mode, **23** in baseline: files / commands / background tasks / web (search · fetch · **cloud-browser automation**) / **eyes (screenshot · view_image · page_text)** / interactive confirmation / plan ledger / history expansion / routing / notify-consult / join / responsibility / **organization & split submission**)
+* [x] Minimal agent runtime (tools: files / commands / background tasks / web (search · fetch · **cloud-browser automation**) / **eyes (screenshot · view_image · page_text)** / interactive confirmation / plan ledger / history expansion / routing / notify-consult / join / responsibility)
 * [x] Task representation and persistent task state (Task / TaskState / report.md / workspace-bound sessions)
-* [x] Context management V3: zero truncation during execution, window guard, file map, anchor self-healing
-* [x] Watermark-triggered batch organization → split (**serial two-stage append pipeline**; the product takes effect **at the round-close boundary**, with "next round open" as the fallback for late async maintenance; older views folded by current file state)
-* [x] Split product = **a structure tree + one responsibility per agent** (nodes declare scope with `path`/`paths`): file ownership (deepest path prefix), file-level descriptions (taken from the file head), non-LIVE file attachment, whether/where to split — all computed mechanically by the Runtime. An **untrustworthy product means no split** (truncated or incomplete coverage → keep the organization result and re-judge at the next watermark batch; "a wrong split is worse than no split")
+* [x] V4 shared-history assembly: no per-domain reassembly, paragraphs for folded rounds, fork baselines, router trimming for Main
+* [x] Per-round note settlement (one paragraph per closed round; batched before split, per round after)
+* [x] Split = code-judged tree of live files (`_split_go`): a line must be over its watermark **and** its live files must co-occur into ≥2 clusters; the model only draws; landing is incremental (match by name, never retire)
+* [x] Watermark fold (`_advance_fold_line`) + sub-agent fall-back (`_maybe_fall_back_to_public`) + observation refresh (`_refresh_view_observations`)
 * [x] Safety (**write-protected `tasks/`** (read-only, not even authorizable) + deny-list + sensitive-command confirmation (`rm -r` and destructive git go through the confirm gate) + device read-only allow-list + staleness guard + audit + atomic persistence)
 * [x] Cost accounting (purpose-split / effective input / context occupancy / cache hits, persisted per round)
-* [x] Two controlled comparison experiments (managed vs baseline, see results below)
-* [x] Responsibility-based agent isolation, realized as context differentiation: the **split stage** produces the structure tree and the responsibilities, and a registry + one-way notify / two-way consult route work inside one runtime — a natural outgrowth of organization (single-agent branching, not synchronous agents)
-* [x] Human-view frontend: `wovra serve` (six tabs + six top KPIs + maintenance progress bar + resume for open rounds + workspace picker)
+* [x] Registry id scheme v2 (Main + A/B/C…, sub-domains A-1/A-1-1) with load-time migration of legacy data
+* [x] Human-view frontend: `wovra serve` (six tabs + six top KPIs + maintenance progress bar + open-round resume + workspace picker + growing split-tree canvas)
+* [x] Model config page (per-provider models: context window / max output / vision / thinking levels, with a default effort map)
 * [ ] Pre-flight planning gate for open-ended / large-scope work (intent archived, not implemented)
 * [ ] Heavy-load validation (synthetic long-trajectory replay + real long tasks)
 * [ ] Independent task evaluation
 
 ## Experiment Results
 
-Two controlled comparison sessions (same Gradio project, same frozen
-starting file, same task book "implement 10 features round by round",
-A = managed 14 rounds / B = baseline 15 rounds):
+The three mechanism-generations experiment and the managed-vs-baseline comparison are **historical
+evidence** (the baseline mode has been removed). Their conclusions still inform the design:
 
-| | A managed | B baseline | B/A |
-|---|---:|---:|---:|
-| Nominal tokens | 2,255,448 | 4,966,437 | 2.20× |
-| Effective input (cache-adjusted) | 377,668 | 475,686 | 1.26× |
-| Including management overhead | ≈475,779 | ≈475,686 | ≈1.00× |
-| Steps | 112 | 153 | 1.37× |
+1. **Execution-time truncation is counter-productive**: three mechanism generations measured —
+   in-round folding caused 39 re-reads, the 2KB keyhole sank 11 reads; with zero truncation the
+   same workload finished in 3 reads;
+2. **Cache hit rate is a discount, the base is the tax base**: baseline hit 99.3% and still paid
+   dearly on a bloated base — the target of context management is the base, not the hit rate;
+3. **Organizing every round is premature optimization**: 14 rounds of organization cost 98K tokens
+   (~7K/round, exceeding some rounds' own work cost) — V3 deferred to watermark-triggered batches,
+   and V4 replaced organization entirely with per-round notes.
 
-Three key conclusions (details in
-[docs/context-management-v3.md](docs/context-management-v3.md)):
-
-1. **Execution-time truncation is counter-productive**: three mechanism
-   generations measured — in-round folding caused 39 re-reads, the 2KB
-   keyhole sank 11 reads; with zero truncation the same workload
-   finished in 3 reads;
-2. **Cache hit rate is a discount, the base is the tax base**:
-   baseline hit 99.3% and still paid dearly on a bloated base — the
-   target of context management is the base, not the hit rate;
-3. **Organizing every round is premature optimization**: 14 rounds of
-   organization cost 98K tokens (~7K/round, exceeding some rounds' own
-   work cost) — V3 defers to watermark-triggered batch organization.
-
-Full data and derivation:
+Full data and derivation (historical):
 [docs/managed-vs-baseline-11rounds.md](docs/managed-vs-baseline-11rounds.md) ·
 [docs/round11-context-experiment.md](docs/round11-context-experiment.md) ·
 [docs/context-management-v3.md](docs/context-management-v3.md)
 
 ## Docs
 
+> The full index with per-document status (current / obsolete / planned / record) lives in
+> [docs/README.md](docs/README.md). Key documents:
+
 | Doc | Content |
 |---|---|
-| [docs/context-management-v3.md](docs/context-management-v3.md) | Mechanism baseline V3 (experiment-corrected, current) |
-| [docs/context-management-v4-intent.md](docs/context-management-v4-intent.md) | **V4 draft**: drop reassembly — one shared per-round narrative + file ownership (discussion draft, pending sign-off) |
-| [docs/context-management-explained.md](docs/context-management-explained.md) | Mechanisms explained (plain-language) |
-| [docs/context-runtime-v2.md](docs/context-runtime-v2.md) | V2 design spec (historical, with revisions) |
-| [docs/managed-vs-baseline-11rounds.md](docs/managed-vs-baseline-11rounds.md) | Observational comparison data |
-| [docs/round11-context-experiment.md](docs/round11-context-experiment.md) | Three-generation mechanism experiment |
-| [docs/preflight-planning-intent.md](docs/preflight-planning-intent.md) | Pre-flight planning gate for open-ended / large-scope work (intent archive, not implemented) |
-| [docs/venv-usability-prompt-reconcile-20260911.md](docs/venv-usability-prompt-reconcile-20260911.md) | Runner-experience fix: venv usability + system-prompt reconciliation (2026-09-11) |
-| [docs/organization-split-explained.md](docs/organization-split-explained.md) | Organization → split explained (product shape, when it takes effect) |
-| [docs/context-differentiation-runtime.md](docs/context-differentiation-runtime.md) | Context-differentiation runtime (responsibility domains, view assembly) |
+| [docs/README.md](docs/README.md) | **Document index, classified by mechanism status** (current / obsolete / planned / record) |
+| [docs/architecture-status.md](docs/architecture-status.md) | **Code-level audit**: current mechanisms, dead code, pending work (2026-09-22) |
+| [docs/context-management-v4-intent.md](docs/context-management-v4-intent.md) | **V4 context model** (shipped; rationale + design decisions) |
+| [docs/organization-split-explained.md](docs/organization-split-explained.md) | V4 settlement & split explained (plain-language) |
+| [docs/cache-layout-intent.md](docs/cache-layout-intent.md) | Cache prefix layout: the two hard invariants |
+| [docs/frontend-visualization-plan.md](docs/frontend-visualization-plan.md) | Frontend visualization plan + API contract (shipped) |
 | [docs/worklog-20260911.md](docs/worklog-20260911.md) | Engineering log: motivation / evidence / rollback per change (ongoing) |
-| [docs/maint-progress-command-20260911.md](docs/maint-progress-command-20260911.md) | Maintenance progress accounting (cost and state of org/split) |
-| [experiments/README.md](experiments/README.md) | Controlled experiment protocol and tooling |
+| [docs/context-management-v3.md](docs/context-management-v3.md) | V3 mechanism baseline (historical — superseded by V4) |
+| [docs/context-differentiation-runtime.md](docs/context-differentiation-runtime.md) | Context-differentiation runtime (Level 1 shipped; view-material parts superseded by V4) |
+| [experiments/README.md](experiments/README.md) | Controlled experiment protocol and tooling (historical) |
 
 The architecture will evolve through actual usage and experiments.
 
@@ -594,8 +605,8 @@ command that writes into it are rejected, and unlike out-of-workspace access thi
 `glob_files` work as usual, so auditing session data needs no permission. Extra
 read-only directories can be added via `WOVRA_READONLY_DIRS` (`os.pathsep`-separated).
 
-The full file-map / security design lives in
-[docs/context-management-v3.md](docs/context-management-v3.md) and
+The prefix-cache discipline and security design live in
+[docs/cache-layout-intent.md](docs/cache-layout-intent.md) and
 [agent-test/security-hardening-20260910.md](agent-test/security-hardening-20260910.md).
 
 ---

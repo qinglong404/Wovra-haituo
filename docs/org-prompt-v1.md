@@ -1,4 +1,7 @@
 # 整理提示词 v1（标签体系接入 org 指令）
+> [!IMPORTANT]
+> **文档状态：淘汰** — 旧整理提示词 v1
+
 
 > 用途：替换 `agent.py::_organize_rounds` 的 instruction 主体（当前只有
 > "信息量自适应"一句话）。标签体系（block-tags-v1.md）此前只存在于

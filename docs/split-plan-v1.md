@@ -1,4 +1,7 @@
 # 分裂方案 v1（定稿，2026-09-10）
+> [!IMPORTANT]
+> **文档状态：淘汰** — 分裂方案 v1（块地图输入），V4 只画活性文件树
+
 
 > 状态：Level 0（只分析不分裂）已实现并实测通过。
 > 代码：`agent.py` 的 `_split_rounds` / `_split_hard_data` / `_SPLIT_INSTRUCTIONS` /

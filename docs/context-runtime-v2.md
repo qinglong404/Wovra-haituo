@@ -1,4 +1,7 @@
 # Wovra 上下文管理 V2 —— 设计定稿（修订版，含评审意见落地）
+> [!IMPORTANT]
+> **文档状态：淘汰** — V2 设计定稿，被 V3/V4 取代
+
 
 > 状态：定稿。本文已吸收外部评审（DeepSeek / ChatGPT）的全部有效意见，
 > 修订点在文中以 **[修订]** 标注。取代 `context-runtime-experiment.md`。

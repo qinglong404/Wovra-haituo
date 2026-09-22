@@ -1,4 +1,7 @@
 # 整理提示词 v2（定稿，2026-09-10）
+> [!IMPORTANT]
+> **文档状态：淘汰** — 旧整理提示词 v2
+
 
 > 本文档与 src/wovra/agent.py 的 `_ORG_META_INFO` / `_ORG_TAG_INSTRUCTIONS` 逐字一致
 > （从代码直接导出，避免文档与实现漂移）。
