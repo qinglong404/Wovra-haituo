@@ -20,6 +20,7 @@
 | 文档 | 一句话 |
 |---|---|
 | [architecture-status.md](architecture-status.md) | **代码级现状审查**：现行机制清单、淘汰/死代码清单、待办（本文档体系的地图） |
+| [dead-code-review.md](dead-code-review.md) | **死代码 + 修改建议**：A 可安全删 / B 需连带测试 / C 建议保留 / D 小修，含三步删除顺序（待审） |
 | [worklog-20260911.md](worklog-20260911.md) | 工程日志：每批改动的动机/证据/回滚方式，随工作**追加**不重写 |
 | [context-management-v4-intent.md](context-management-v4-intent.md) | **V4 上下文模型（已实现，现行）**：取消重组，共享叙事 + 文件归属；原本是"草稿待拍板"，现已全线落地 |
 | [organization-split-explained.md](organization-split-explained.md) | V4 整理与分域流程的通俗版（每轮一段话 + 分域画树） |
