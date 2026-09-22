@@ -1596,7 +1596,17 @@ function purgeLiveDom(){
   const nodes=[];
   Object.values(LIVE.boxes||{}).forEach(b=>b&&nodes.push(b));
   Object.values(LIVE.provs||{}).forEach(p=>p&&nodes.push(p));
-  (LIVE.keep||[]).forEach(n=>n&&nodes.push(n));
+  /* `LIVE.keep` 有**两种形态**：整段重绘时 `drawConv` 存的是 `{boxes,provs}` 对象
+     （保活用的那批节点），早先的路径存的是数组。这里原先只按数组解，碰上对象形态
+     就抛 `TypeError: (LIVE.keep||[]).forEach is not a function`——收尾时直播区
+     清理中断（渲染核对里暴露，异步收尾那一步直接崩）。两种都认。 */
+  const keep=LIVE.keep;
+  if(Array.isArray(keep)){
+    keep.forEach(n=>n&&nodes.push(n));
+  }else if(keep&&typeof keep==='object'){
+    (keep.boxes||[]).forEach(n=>n&&nodes.push(n));
+    (keep.provs||[]).forEach(n=>n&&nodes.push(n));
+  }
   nodes.forEach(n=>{ try{n.remove()}catch(e){} });
   document.querySelectorAll('.livebox').forEach(b=>b.remove());
   LIVE.boxes={};LIVE.provs={};LIVE.keep=null;LIVE.provSeq=0;
@@ -1685,6 +1695,7 @@ function renderMaintBar(){
   if(!CUR||!MAINT||TAB!=='conv'||!(MAINT.active||MAINT.notice||showDefect)){
     bar.classList.remove('show','bad');
     if(bar.innerHTML)bar.innerHTML='';
+    syncComposeGate();                 // 维护结束/切会话 → 发送按钮立刻恢复
     return;
   }
   const bad=!!MAINT.bad||showDefect;
@@ -1694,10 +1705,26 @@ function renderMaintBar(){
     ? (MAINT.phase==='分域'?'⛏ 分域中…':MAINT.phase==='整理'?'⏳ 整理中…':'⚙ 维护收尾…')
     : (bad?'⛔ 分域失败':'✓ 维护完成');
   const sub=MAINT.active
-    ? `已 ${MAINT.elapsed||0}s · 后台跑，完成前不必等（可以继续看别的页签）`
+    ? `已 ${MAINT.elapsed||0}s · 后台跑，可以继续看消息/换页签；发下一条等它收尾`
     : esc(showDefect?defect:(MAINT.notice||''));
   bar.innerHTML=`<span class="mb-tag">${tag}</span><span class="mb-sub">${sub}</span>`
     +`<span class="mb-x" onclick="dismissMaint()" title="收起">✕</span>`;
+  syncComposeGate();
+}
+function syncComposeGate(){
+  /* **整理在跑时只挡"发新消息"，不挡看消息**（2026-09-22 用户："显示的地方，不要阻挡用户
+     看消息，只是不让其发新的消息而已"）：textarea 保持可读可编辑（不改内容），只把发送按钮
+     禁掉并把原因写在按钮上＋占位符里——没有遮罩、没有弹窗。 */
+  const btn=document.getElementById('send'), box=document.getElementById('compose');
+  if(!btn)return;
+  const busy=!!(MAINT&&MAINT.active);
+  const why=MAINT&&MAINT.phase==='整理'?'正在整理这一轮（很快，完成即可发）':'维护中（完成即可发）';
+  btn.disabled=busy||!!btn.dataset.hard;
+  btn.title=busy?why:'';
+  btn.textContent=busy?'整理中…':'发送';
+  if(box)box.placeholder=busy
+    ?`${why} · 你可以继续往上翻看消息`
+    :'输入消息（Enter 发送 · Shift+Enter 换行 · /c 续跑 · 大段粘贴与图片自动转为附件）';
 }
 function dismissMaint(){
   if(MAINT&&MAINT.defect)MAINT_DISMISSED=String(MAINT.defect);
@@ -2522,7 +2549,7 @@ function drawConv(c,toBottom){
       ?fmtDur((T[evs.length-1]-T[0])/1000):'';
     // 轮头贴在本轮用户消息下方（用户消息在右、轮头在其下，归属一目了然）；
     // 无用户消息的轮（检查点续轮等）保持旧位（组前）。
-    const sepRow={kind:'sep',seq,ob,steps:m.steps_used,n:evs.length,
+    const sepRow={kind:'sep',seq,ob,orgState:(m.org_state||'raw'),steps:m.steps_used,n:evs.length,
                   note:m.note||null,noteSegments:m.note_segments||[],awaitingUser:m.awaiting_user||'',noteState:m.note_state||'',folded:!!m.folded,
                   splitState:m.split_state||'',splitNote:m.split_note||'',
                   t0:fmtClock(evs[0]?.time),rd,usage:m.usage||{},
@@ -2575,8 +2602,17 @@ function drawConv(c,toBottom){
       const chip=row.unassigned
         ?`<span class="ra" style="color:var(--tx3)" title="${esc(landingTip)}">○ 无落点</span>`
         :(row.aid?`<span class="ra" style="color:${agentColor(row.aid)}" title="${esc(landingTip)}">${row.hops?'Main → ':''}⬤ ${esc(row.aid)}</span>`:'');
+      /* **"这一轮在整理"看得见**（2026-09-22 用户："一轮一整理……没有对应的画面显示，显得给卡了
+         一样"）：整理跑在**回答之后**、纯后台，用户看的就是这一轮——在**轮头**挂一枚小标即可，
+         不盖消息、不弹窗。判据用轮上的 `org_state==='pending'`（`_org_state_of` 只在维护真在跑时
+         才折算成 pending，水位没到的那种"字还没写"不会被误报）。 */
+      const settling=(row.orgState==='pending')&&!!(META.maint&&META.maint.active);
+      const settleChip=settling
+        ?`<span class="seg" style="color:var(--gold)" title="这一轮的回答已经给你了；后台正在把它结算成一段话（整理）。完成即可发下一条——不影响你现在看消息">⏳ 正在整理这一轮${META.maint.elapsed?` · 已 ${META.maint.elapsed}s`:''}</span>`
+        :'';
       const segs=[
         row.ob,
+        settleChip,
         row.sb||'',
         (row.steps!=null&&row.steps!=='')?`<span class="seg">${row.steps} 步</span>`:'',
         `<span class="seg">${row.n} 事件</span>`,

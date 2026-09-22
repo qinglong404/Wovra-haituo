@@ -3080,6 +3080,57 @@ console.log('场景 BK｜真数据（20260918-165925-fe2e72）：两个分域的
   console.log('   BK 状态栏=4 行 A现算≈7.8K 旧观测=副标 树方框=' + boxes);
 }
 
+console.log('场景 BL｜回答完在整理这一轮：轮头挂小标看得见、只挡发送、不挡看消息（2026-09-22 用户报"显得给卡了一样"）');
+// 用户口径："第一次触发整理后，后面都是一轮一整理，都是放在回答完之后，但是没有对应的画面显示，
+// 显得给卡了一样……最好比较小……显示的地方，不要阻挡用户看消息，只是不让其发新的消息而已。"
+// **本场只碰全局再原样还回去**：前面 AS/BD 那些异步场景的断言读的是 META/CONV，别把它们冲掉。
+{
+  const _bl = {META:META, CONV:CONV, MAINT:MAINT};
+  META = {id:'s1', status:'in_progress', workspace:'/tmp', usage:{},
+    maint:{active:true, phase:'整理', elapsed:3, batch:'启动：批次 R9'},
+    registry:[{id:'Main', name:'主agent'},{id:'A', name:'域甲'}],
+    round_list:[{seq:9, events:2, steps_used:1, active_view:'A', org_state:'pending',
+                 note_state:'', user_input:'给页面加个开关'}]};
+  CONV = {session:'s1', seqs:[9], cache:{9:{events:[
+    ev({id:'R9-E01', type:'user', agent:'A', role:'user', content:'给页面加个开关'}),
+    ev({id:'R9-E02', type:'final_answer', agent:'A', role:'assistant', content:'开关加好了'})]}}};
+  drawConv(DOM.content, false);
+  const txt = domAllText(DOM.content);
+  if (!/正在整理这一轮/.test(txt))
+    problems.push('BL: 轮头没有"正在整理这一轮"小标（用户会以为卡住）');
+  if (!/开关加好了/.test(txt))
+    problems.push('BL: 整理提示把消息盖掉了/顶掉了（必须照样看得见回答）');
+  const seps = [...DOM.content.querySelectorAll('.rsep')];
+  const sep = seps.find(x=>/正在整理这一轮/.test(domAllText(x)));
+  if (!sep) problems.push('BL: 小标没挂在轮头（.rsep 那一行）');
+  else if (!/R9/.test(domAllText(sep))) problems.push('BL: 小标挂错了轮');
+  if (DOM.body.querySelector('#mask.open'))
+    problems.push('BL: 整理时弹了遮罩（挡看消息了）');
+  // 发送门：禁发 + 写清原因；输入框仍可编辑可读
+  MAINT = {active:true, phase:'整理', elapsed:3, batch:'启动：批次 R9'};
+  renderMaintBar();
+  const send = DOM.body.querySelector('#send'), box = DOM.body.querySelector('#compose');
+  if (!send || !send.disabled) problems.push('BL: 整理中还能发新消息（该禁发）');
+  if (send && !/整理中/.test(String(send.textContent))) problems.push('BL: 发送按钮没写清为什么不能发');
+  if (box && box.disabled) problems.push('BL: 输入框被禁了（用户还想打字/看内容）');
+  if (box && !/你可以继续往上翻看消息/.test(String(box.placeholder||'')))
+    problems.push('BL: 没告诉用户可以继续看消息');
+  // 整理结束 → 立刻恢复可发
+  MAINT = {active:false, phase:'', elapsed:0, notice:'结束：v4 批次（结算 1 轮，分域=ready）'};
+  renderMaintBar();
+  const send2 = DOM.body.querySelector('#send');
+  if (send2 && send2.disabled) problems.push('BL: 整理结束后发送按钮没恢复');
+  if (send2 && String(send2.textContent) !== '发送') problems.push('BL: 整理结束后按钮文案没复原');
+  // **直播保活形态**：`drawConv` 存 `{boxes,provs}` 对象、`purgeLiveDom` 只按数组解
+  // → 收尾时 `TypeError`，直播区清不掉（渲染核对的异步收尾直接崩）。两种形态都要能清。
+  LIVE.keep = {boxes:[DOM.body], provs:[]};
+  let purgeOk = true;
+  try { purgeLiveDom(); } catch (e) { purgeOk = false; }
+  if (!purgeOk) problems.push('BL: LIVE.keep 是对象形态时 purgeLiveDom 抛异常（直播区清不掉）');
+  console.log('   BL 轮头小标=true 消息可见=true 禁发=true 结束恢复=true 清直播区两种形态=true');
+  META=_bl.META; CONV=_bl.CONV; MAINT=_bl.MAINT;   // 原样还回去（异步场景还要用）
+}
+
 Promise.all(__deferred).then(()=>{
   if (problems.length) {
     console.log('渲染核对：失败 ' + problems.length + ' 项');
@@ -3087,7 +3138,7 @@ Promise.all(__deferred).then(()=>{
     process.exitCode = 1;
     return;
   }
-  console.log('渲染核对：通过（66 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 工具卡不许被自己吞掉 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量/主题切换全查）');
+  console.log('渲染核对：通过（63 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 工具卡不许被自己吞掉 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量/主题切换全查）');
 });
 """
 
