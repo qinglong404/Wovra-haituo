@@ -1017,6 +1017,27 @@ def _round_open(data: dict) -> bool:
     return str(last.get("end_state") or "") in ("", "open")
 
 
+def _plans_of(data: dict) -> dict:
+    """按 agent 的计划账本（新字段 `todos`；旧数据里那本全局 `todo` 归主 agent）。"""
+    plans = {k: v for k, v in (data.get("todos") or {}).items()
+             if isinstance(v, dict)}
+    if not plans and data.get("todo"):
+        plans = {"Main": data["todo"]}
+    return plans
+
+
+def _pick_plan(plans: dict, prefer: str) -> tuple[dict, str]:
+    """取"当前该显示的那本"：优先 `prefer`（正在跑的 agent），否则第一本有阶段的。"""
+    if prefer and isinstance(plans.get(prefer), dict):
+        return plans[prefer], prefer
+    for owner, plan in sorted(plans.items()):
+        if (plan or {}).get("milestone"):
+            return plan, owner
+    for owner, plan in sorted(plans.items()):
+        return plan, owner
+    return {}, ""
+
+
 def session_summary(task_id: str, data: dict) -> dict:
     """会话摘要（列表视图用；小对象，常驻缓存）。"""
     rounds = data.get("rounds") or []
@@ -1031,7 +1052,11 @@ def session_summary(task_id: str, data: dict) -> dict:
         state = _org_state_of(r, maint_running)
         org[state if state in _ORG_STATES else "raw"] += 1
     ts = data.get("task_state") or {}
-    todo = data.get("todo") or {}
+    # **计划按 agent 分**（2026-09-22 用户口径）：摘要里的"当前阶段"取**正在跑的那个
+    # agent** 那本（没有就取第一本有阶段的）；完整几本在 `todos` 里给前端逐本显示。
+    plans = _plans_of(data)
+    running_view = str((rounds[-1] or {}).get("active_view") or "") if rounds else ""
+    todo, _owner = _pick_plan(plans, running_view)
     ms = todo.get("milestone") or {}
     return {
         "id": task_id,
@@ -1064,6 +1089,7 @@ def session_summary(task_id: str, data: dict) -> dict:
                        else None),
         "usage": usage_totals(data.get("history")),
         "maint": maint_state(data),
+        "todos": plans,
     }
 
 
@@ -1633,6 +1659,7 @@ def session_meta(task_id: str, data: dict) -> dict:
     meta = session_summary(task_id, data)
     meta["task_state"] = data.get("task_state") or {}
     meta["todo"] = data.get("todo") or {}
+    meta["todos"] = _plans_of(data)
     # 对齐/传话线程（像聊天软件）：谁交给谁、内容是什么（前端「线程」面板用）
     meta["chat"] = data.get("chat") or []
     meta["registry"] = data.get("registry") or []
@@ -2093,6 +2120,7 @@ class _Handler(BaseHTTPRequestHandler):
             usage = usage_totals(data.get("history"))
             return self._json({
                 "todo": data.get("todo") or {},
+                "todos": _plans_of(data),
                 "todo_log": todo_log(data),
                 # **还在整理的轮**（2026-09-13）：整理/分域改成异步之后（§86），
                 # 轮结束不代表维护结束——前端靠这个轻量字段知道"什么时候可以

@@ -124,9 +124,9 @@ def test_forked_agent_gets_the_same_tail_envelope(monkeypatch, tmp_path):
     # 账本里放一条"已决策"，todo 里放一个进行中的阶段——这两样必须能进它的上下文
     task.task_state = {"goal": "把甲这条线做完",
                        "decisions": ["甲的口径按 X（R1·Main）"]}
-    task.todo = {"milestone": {"goal": "甲第一阶段", "acceptance": ["跑通"],
-                               "status": "active"},
-                 "steps": [{"text": "先改 a/one.py", "done": False}]}
+    task.todos = {"甲": {"milestone": {"goal": "甲第一阶段", "acceptance": ["跑通"],
+                                      "status": "active"},
+                        "steps": [{"text": "先改 a/one.py", "done": False}]}}
     rounds[1]["active_view"] = "甲"
     agent.rounds = rounds
     agent.current_round = rounds[1]

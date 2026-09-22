@@ -59,6 +59,30 @@ class _LedgerMixin:
             "不经过工具执行）。当前处于工作对话，本次调用被忽略，无副作用。"
         )
 
+    @staticmethod
+    def _show_plan(todo: dict, owner: str, *, mine: bool) -> str:
+        """渲染一份计划（自己/别人的共用；别人的标题写明归属，只读）。"""
+        todo = todo or {}
+        milestone = todo.get("milestone")
+        steps = todo.get("steps") or []
+        head = f"本域计划（{owner}）：" if mine else f"「{owner}」的计划（只读，别改它）："
+        if not milestone:
+            hist = todo.get("history") or []
+            return head + "无进行中的阶段。" + (f"\n已验收 {len(hist)} 个阶段。" if hist else "")
+        lines = [
+            head,
+            f"当前阶段 {milestone.get('id') or ''}：{milestone['goal']}"
+            f"（自 R{milestone.get('started_seq')}）",
+            "验收标准：\n" + "\n".join(f"  - {a}" for a in milestone["acceptance"]),
+        ]
+        if steps:
+            lines.append("工作项：\n" + "\n".join(
+                f"  [{'x' if s['done'] else ' '}] {s['text']}" for s in steps
+            ))
+        for t in milestone.get("deferred") or []:
+            lines.append("挂起人工验收：\n" + "\n".join(f"  - {t}"))
+        return "\n".join(lines)
+
     def todo(
         self,
         action: str,
@@ -67,8 +91,13 @@ class _LedgerMixin:
         text: str = "",
         evidence: str = "",
         reason: str = "",
+        agent: str = "",
     ) -> str:
-        """阶段 / 工作项计划账本（深度恒 1 的滚动计划）。
+        """阶段 / 工作项计划账本（深度恒 1 的滚动计划）——**每本计划属于一个 agent**。
+
+        动作（start_stage/add_item/check_item/drop_item/defer_check/verify_stage/drop_stage）
+        只动**自己**那本；`show` 可用 `agent=名字` 读**别人**的计划（只读，标题写明归属，
+        不许越权改）。账本（拍板/已知问题/约束）是全体共享的，不在这里。
 
         **词表（2026-09-12 用户口径，worklog §53）**：原来的"大步 / 小步"改名
         ——大步 = **阶段**（Stage，可验收的推进增量）、小步 = **工作项**（Item，
@@ -102,7 +131,15 @@ class _LedgerMixin:
         if self.task is None:
             return "todo：当前无任务绑定。"
         action = _ACTION_ALIASES.get(str(action or ""), str(action or ""))
-        todo = self.task.todo or {}
+        # **计划按 agent 分**（2026-09-22 用户："计划是每个agent独立的，不然同时运行容易串
+        # ……只要保证不强占、可以分清各自"）：动作改的永远是**自己**那本；别人的只能
+        # `show` 只看不改（`agent=` 指定）。账本（拍板/已知问题）仍全体共享，不在这个工具里。
+        me = str(self._active_view() or registry_module.MAIN_AGENT_ID)
+        if action == "show" and str(agent or "").strip():
+            other = str(agent).strip()
+            if other != me:
+                return self._show_plan(self.task.plan_read(other), other, mine=False)
+        todo = self.task.plan_of(me)
         milestone = todo.get("milestone")
         steps = todo.get("steps") or []
         deferred = milestone.get("deferred") or [] if milestone else []
@@ -261,27 +298,11 @@ class _LedgerMixin:
             todo["milestone"] = None
             todo["steps"] = []
         elif action == "show":
-            if not milestone:
-                hist = todo.get("history") or []
-                return "无进行中的阶段。" + (
-                    f"\n已验收 {len(hist)} 个阶段。" if hist else ""
-                )
-            lines = [
-                f"当前阶段 {milestone.get('id') or ''}：{milestone['goal']}"
-                f"（自 R{milestone['started_seq']}）",
-                "验收标准：\n" + "\n".join(f"  - {a}" for a in milestone["acceptance"]),
-            ]
-            if steps:
-                lines.append("工作项：\n" + "\n".join(
-                    f"  [{'x' if s['done'] else ' '}] {s['text']}" for s in steps
-                ))
-            if deferred:
-                lines.append("挂起人工验收：\n" + "\n".join(f"  - {t}" for t in deferred))
-            return "\n".join(lines)
+            return self._show_plan(todo, me, mine=True)
         else:
             return f"未知动作: {action}"
 
-        self.task.todo = todo
+        self.task.set_plan(me, todo)
         self.task.save()
         cur = todo.get("milestone")
         if cur:

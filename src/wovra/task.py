@@ -514,7 +514,11 @@ class Task:
     parent_id: str = ""
     org_context: str = ""
     pending_instruction: str = ""
-    todo: dict = field(default_factory=dict)  # 阶段/工作项计划账本（深度恒 1）
+    todo: dict = field(default_factory=dict)  # 旧：全局计划账本（读兼容；新数据进 todos）
+    # **计划是每个 agent 独立的**（2026-09-22 用户："计划是每个agent独立的，不然同时运行
+    # 容易串……只要保证不强占、可以分清各自"）：{agent 名: 阶段/工作项账本}。账本
+    # （task_state：拍板/已知问题/约束）**仍是全体共享**——只有计划按人分。
+    todos: dict = field(default_factory=dict)
     # agent 注册表（机制三）：路径 ID / 类别描述 / 所有权文件域 / 状态 /
     # 收件箱（单向通信的落信处）+ per-agent 运行时账（轮次/步数/上下文体量/
     # 窗口，2026-09-12 3a）。默认只有主 agent；分域执行时扩充
@@ -575,6 +579,30 @@ class Task:
         state.__dict__.update(self.task_state or {})
         return state
 
+    def plan_of(self, name: str) -> dict:
+        """某个 agent 的计划账本（不存在就建空的；**只有它自己能改**）。"""
+        key = str(name or "").strip()
+        if not key:
+            return {}
+        return self.todos.setdefault(key, {})
+
+    def plan_read(self, name: str) -> dict:
+        """**只读**看某人的计划（读别人的计划不建、不改）。"""
+        return dict(self.todos.get(str(name or "").strip()) or {})
+
+    def set_plan(self, name: str, todo: dict) -> None:
+        key = str(name or "").strip()
+        if not key:
+            return
+        self.todos[key] = dict(todo or {})
+
+    def plans_index(self) -> dict[str, dict]:
+        """所有 agent 的计划（含迁移过来的旧全局计划）。"""
+        out = {k: v for k, v in (self.todos or {}).items() if isinstance(v, dict)}
+        if self.todo and not out:
+            out = {registry_module.MAIN_AGENT_ID: self.todo}
+        return out
+
     def todo_lines(self) -> list[str]:
         """机械渲染当前阶段 / 工作项计划账本（人视图共用，零 LLM）。
 
@@ -583,7 +611,22 @@ class Task:
         "步"字，与执行账里的"步数"撞车，故只改看得见的词（落盘键不变）。
         这份账本平时只进模型上下文，人看不到；这里把它变成可读文本。
         """
-        todo = self.todo or {}
+        plans = self.plans_index()
+        if not plans:
+            return ["-（无进行中的阶段）"]
+        if len(plans) > 1:
+            # **计划按 agent 分**（2026-09-22 用户口径）：人视图逐本列，写明归属
+            out: list[str] = []
+            for owner, plan in sorted(plans.items()):
+                out.append(f"- 「{owner}」的计划：")
+                out += ["  " + ln for ln in self._one_plan_lines(plan)]
+            return out
+        todo = next(iter(plans.values()))
+        return self._one_plan_lines(todo)
+
+    def _one_plan_lines(self, todo: dict) -> list[str]:
+        """一本书的渲染（`todo_lines` 的分支；按 agent 分之后逐本用）。"""
+        todo = todo or {}
         milestone = todo.get("milestone")
         steps = todo.get("steps") or []
         history = todo.get("history") or []
@@ -631,7 +674,12 @@ class Task:
         bottom_toolbar 不解析裸 ANSI，所以这里只给纯文本；着色与否
         由调用方（终端）决定。
         """
-        todo = self.todo or {}
+        plans = self.plans_index()
+        # 终端底栏只有一行：多本时先报"谁是当前阶段"（有 milestone 的第一本，优先 Main）
+        todo = next((plans[k] for k in (registry_module.MAIN_AGENT_ID, *plans)
+                     if (plans.get(k) or {}).get("milestone")), None) or {}
+        if not todo and plans:
+            todo = next(iter(plans.values()))
         milestone = todo.get("milestone")
         history = todo.get("history") or []
         if not milestone:

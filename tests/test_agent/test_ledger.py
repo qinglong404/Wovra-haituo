@@ -39,7 +39,7 @@ def test_verify_stage_records_checkpoint_without_cutting_round(monkeypatch, tmp_
     assert agent.current_round is agent.rounds[0]
     assert agent.rounds[0]["end_state"] == "open"      # 轮继续
     assert "不因验收分割" in out
-    assert agent.task.todo["milestone"] is None
+    assert agent.task.plans_index()[registry_module.MAIN_AGENT_ID]["milestone"] is None
     # 验收证据进了 TaskState 账本（词表：阶段）
     assert any("阶段一" in c for c in task.get_state().completed)
     assert task.get_state().completed[-1].startswith("[阶段]")
@@ -71,7 +71,7 @@ def test_stage_actions_accept_legacy_aliases(monkeypatch, tmp_path):
     agent._open_or_reuse_round("干活")
 
     assert "OK" in agent.todo(action="start_milestone", goal="甲", acceptance=["可跑"])
-    assert task.todo["milestone"]["id"] == "M1"
+    assert task.plans_index()[registry_module.MAIN_AGENT_ID]["milestone"]["id"] == "M1"
     assert "OK" in agent.todo(action="add_step", text="工作项一")
     assert "OK" in agent.todo(action="check_step", text="工作项一")
     assert "阶段" in agent.todo(action="verify_milestone", evidence="测试全绿")
@@ -110,7 +110,7 @@ def test_todo_stage_item_lifecycle(monkeypatch, tmp_path):
     # 结构闸门：从未拆过工作项 → verify 拒绝（阶段是推进增量，阶段内必须拆）
     out = agent.todo(action="verify_stage", evidence="测试全绿")
     assert "还没有拆过工作项" in out
-    assert task.todo["milestone"]["goal"] == "多会话版"  # 阶段仍在进行
+    assert task.plans_index()[registry_module.MAIN_AGENT_ID]["milestone"]["goal"] == "多会话版"  # 阶段仍在进行
 
     assert "OK" in agent.todo(action="add_item", text="会话数据结构")
     assert "OK" in agent.todo(action="check_item", text="会话数据结构")
@@ -135,9 +135,9 @@ def test_todo_stage_item_lifecycle(monkeypatch, tmp_path):
     out = agent.todo(action="start_stage", goal="搜索功能",
                      acceptance=["关键词命中高亮"])
     assert "OK" in out
-    assert task.todo["milestone"]["goal"] == "搜索功能"
+    assert task.plans_index()[registry_module.MAIN_AGENT_ID]["milestone"]["goal"] == "搜索功能"
     assert task.todo["steps"] == []
-    assert task.todo["milestone"]["planned"] is False   # 新阶段待拆
+    assert task.plans_index()[registry_module.MAIN_AGENT_ID]["milestone"]["planned"] is False   # 新阶段待拆
 
     # 证据闸门：无证据 verify 拒绝（在结构闸门之前判定）
     agent.todo(action="add_item", text="高亮渲染")
@@ -218,15 +218,50 @@ def test_start_stage_acceptance_cap_and_started_seq(monkeypatch, tmp_path):
         acceptance=["a", "b", "c", "d"],
     )
     assert "硬上限" in out
-    assert (task.todo or {}).get("milestone") is None
+    assert (task.plans_index().get(registry_module.MAIN_AGENT_ID) or {}).get("milestone") is None
 
     out = agent.todo(
         action="start_stage", goal="收窄的阶段",
         acceptance=["a", "b", "c"],
     )
     assert "OK" in out
-    assert task.todo["milestone"]["started_seq"] == 1  # 当前轮 R1
-    assert task.todo["milestone"]["id"] == "M1"        # 阶段编号
+    assert task.plans_index()[registry_module.MAIN_AGENT_ID]["milestone"]["started_seq"] == 1  # 当前轮 R1
+    assert task.plans_index()[registry_module.MAIN_AGENT_ID]["milestone"]["id"] == "M1"        # 阶段编号
+
+
+def test_plans_are_per_agent_and_others_are_read_only(tmp_path, monkeypatch):
+    """**计划是每个 agent 独立的**（2026-09-22 用户："不然同时运行容易串……只要保证
+    不强占、可以分清各自"）：各开各的阶段、互不覆盖；别人的只能用 `show` 只读看。"""
+    from wovra.agent import Agent
+    from wovra.task import Task
+    from ._helpers import _StubLLM
+
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
+    task = Task.create(goal="g")
+    agent = Agent(llm=_StubLLM(), tools=[], task=task)
+    r1 = {"seq": 1, "active_view": "甲", "events": [], "end_state": "open"}
+    r2 = {"seq": 2, "active_view": "乙", "events": [], "end_state": "open"}
+    task.rounds = [r1, r2]
+    agent.rounds = task.rounds
+
+    agent.current_round = r1
+    assert "OK" in agent.todo(action="start_stage", goal="甲的活", acceptance=["a"])
+    agent.current_round = r2
+    assert "OK" in agent.todo(action="start_stage", goal="乙的活", acceptance=["b"])
+
+    plans = task.plans_index()
+    assert (plans["甲"]["milestone"] or {}).get("goal") == "甲的活"
+    assert (plans["乙"]["milestone"] or {}).get("goal") == "乙的活"
+
+    # 甲看乙：只读、标题写明归属；读别人的**不会**建/改它那本
+    agent.current_round = r1
+    seen = agent.todo(action="show", agent="乙")
+    assert "只读" in seen and "乙的活" in seen
+    assert (task.plans_index()["乙"]["milestone"] or {}).get("goal") == "乙的活"
+    # 甲再开阶段：被自己那本挡住（乙的不受任何影响）
+    assert "已有进行中的阶段" in agent.todo(action="start_stage", goal="甲的二阶段",
+                                            acceptance=["c"])
+    assert (task.plans_index()["乙"]["milestone"] or {}).get("goal") == "乙的活"
 
 
 def test_stage_map_lines_rounds_to_stages(monkeypatch, tmp_path):
@@ -254,7 +289,8 @@ def test_stage_map_lines_rounds_to_stages(monkeypatch, tmp_path):
     lines = agent._milestone_map_lines(agent.rounds)
     assert "  R1 ← 阶段『M1 阶段甲』（已验收）" in lines
     assert "  R2 ← 阶段『M2 阶段乙』（已验收）" in lines
-    assert "  R3 ← 阶段『M3 阶段丙』（进行中）" in lines
+    # 进行中的阶段标出**归属**（计划按 agent 分：这样一眼看出是谁那本在跑）
+    assert "  R3 ← 阶段『M3 阶段丙（Main）』（进行中）" in lines
 
     # 旧数据兼容：无 started_seq 时按上一阶段闭合轮 +1 推断，区间不重叠
     for e in task.todo["history"]:
@@ -262,7 +298,8 @@ def test_stage_map_lines_rounds_to_stages(monkeypatch, tmp_path):
     lines2 = agent._milestone_map_lines(agent.rounds)
     assert "  R1 ← 阶段『M1 阶段甲』（已验收）" in lines2
     assert "  R2 ← 阶段『M2 阶段乙』（已验收）" in lines2
-    assert "  R3 ← 阶段『M3 阶段丙』（进行中）" in lines2
+    # 进行中的阶段标出**归属**（计划按 agent 分：这样一眼看出是谁那本在跑）
+    assert "  R3 ← 阶段『M3 阶段丙（Main）』（进行中）" in lines2
 
     # 无阶段记录：返回空列表，指令不注入映射段
     agent2 = Agent(llm=_StubLLM(), tools=[], task=Task.create(goal="g2"))

@@ -714,6 +714,14 @@ _TODO_SCHEMA: dict = {
                     "type": "string",
                     "description": "drop_stage：作废原因，必填（计划可证伪，留死亡原因）",
                 },
+                "agent": {
+                    "type": "string",
+                    "description": (
+                        "只配合 action=show：看**别人**的计划（只读，标题写明归属）。"
+                        "**计划是每个 agent 独立的**——start/add/check/verify 等动作"
+                        "永远只动自己那本，不许替别人改。"
+                    ),
+                },
             },
             "required": ["action"],
         },

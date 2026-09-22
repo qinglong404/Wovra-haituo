@@ -297,7 +297,7 @@ class _AssemblyMixin:
                 "获取现状，通读时用大 num_lines 一次读完）"
             )
             block += file_map
-        todo_lines = self._todo_tail_lines()
+        todo_lines = self._todo_tail_lines(view_name)
         if todo_lines:
             block = todo_lines + block
 
@@ -443,7 +443,7 @@ class _AssemblyMixin:
                 "获取现状，通读时用大 num_lines 一次读完）"
             )
             block += file_map
-        todo_lines = self._todo_tail_lines()
+        todo_lines = self._todo_tail_lines(view_name)
         if todo_lines:
             block = todo_lines + block
         if v4_enabled() and self.task is not None and self._split_happened():
@@ -647,7 +647,7 @@ class _AssemblyMixin:
             # 主 agent 起手：把规则层的起点建议摆给它（2026-09-12 用户口径：
             # 每轮都是"主 agent 先触发 → 路由原话 → 子 agent 回复"）。
             block.extend(self._route_hint_lines())
-        lines = self._todo_tail_lines()
+        lines = self._todo_tail_lines(view_name)
         if lines:
             # 前置而不是**覆盖**（2026-09-12 修）：视图路径这里原写作
             # `block = list(lines)`，于是只要有待办尾巴就把上面那条
@@ -955,16 +955,40 @@ class _AssemblyMixin:
                 parts.append(body)
         return " ".join(parts).strip()
 
-    def _todo_tail_lines(self) -> list[str]:
+    @staticmethod
+    def _other_plan_lines(others: dict) -> list[str]:
+        """他域计划的一行索引（谁 / 到哪一步）——看得见、认得清，但不许替它改。"""
+        out: list[str] = []
+        for name, todo in sorted((others or {}).items()):
+            ms = (todo or {}).get("milestone") or {}
+            if not ms:
+                continue
+            steps = (todo or {}).get("steps") or []
+            done = sum(1 for x in steps if x.get("done"))
+            out.append(
+                f"[他域计划] {name}：{ms.get('id') or ''} {ms.get('goal') or ''}"
+                f"（工作项 {done}/{len(steps)}）——只读；要细节用 todo(show, agent=)"
+            )
+        return out
+
+    def _todo_tail_lines(self, view_name: str = "") -> list[str]:
         """当前阶段 / 工作项进度的尾部展示（跨轮续跑的工作记忆；空则不占位）。
 
         词表见 worklog §53：大步 → **阶段**（M{n}），小步 → **工作项**；
         "步"从此只指执行步数。
+
+        **计划按 agent 分**（2026-09-22 用户："计划是每个agent独立的，不然同时运行容易串
+        ……只要保证不强占、可以分清各自"）：这里给的是**本域那本**（要动手的那本），
+        末尾附一行他域计划索引——别人的看得见、分得清，但改不了。
         """
-        todo = (self.task.todo or {}) if self.task is not None else {}
+        if self.task is None:
+            return []
+        plans = self.task.plans_index()
+        todo = dict(plans.get(str(view_name or "").strip()) or {})
+        others = {k: v for k, v in plans.items() if k != str(view_name or "").strip()}
         milestone = todo.get("milestone")
         if not milestone:
-            return []
+            return self._other_plan_lines(others)
         steps = todo.get("steps") or []
         done_n = sum(1 for s in steps if s["done"])
         stage_id = f"{milestone.get('id')} " if milestone.get("id") else ""
@@ -983,7 +1007,7 @@ class _AssemblyMixin:
             lines.append(
                 f"[挂起人工验收] {len(deferred)} 项，阶段收尾一次性呈交"
             )
-        return lines
+        return lines + self._other_plan_lines(others)
 
     def _milestone_map_lines(self, rounds: list[dict]) -> list[str]:
         """轮 ↔ 阶段映射（整理/分域指令的现状归属辅助）。
@@ -994,10 +1018,13 @@ class _AssemblyMixin:
         （迁移前的旧数据）时按"上一阶段闭合轮 +1"推断，保证区间无重叠。
         无阶段记录返回空列表。
         """
-        todo = (self.task.todo or {}) if self.task is not None else {}
+        plans = self.task.plans_index() if self.task is not None else {}
         spans: list[tuple[int, Optional[int], str, str]] = []
         prev_end = 0
-        for e in todo.get("history") or []:
+        history: list[dict] = []
+        for plan in plans.values():                     # 计划按 agent 分：阶段历史合并看
+            history += list((plan or {}).get("history") or [])
+        for e in history:
             end = e.get("closed_seq")
             if end is None:
                 continue
@@ -1007,13 +1034,16 @@ class _AssemblyMixin:
             label = f"{e.get('id')} " if e.get("id") else ""
             spans.append((start, end, label + str(e.get("goal") or ""), "已验收"))
             prev_end = end
-        m = todo.get("milestone")
-        if m and m.get("started_seq"):
-            start = m["started_seq"]
+        # 进行中的阶段：**每本计划各看一次**（计划按 agent 分），标注归属
+        for owner, plan in sorted(plans.items()):
+            m = (plan or {}).get("milestone")
+            if not m or not m.get("started_seq"):
+                continue
+            start = int(m["started_seq"])
             if start <= prev_end:
                 start = prev_end + 1
             label = f"{m.get('id')} " if m.get("id") else ""
-            spans.append((start, None, label + str(m.get("goal") or ""), "进行中"))
+            spans.append((start, None, f"{label}{m.get('goal') or ''}（{owner}）", "进行中"))
         if not spans:
             return []
         lines = [
