@@ -1,0 +1,123 @@
+"""清掉会话里**与现行机制口径不统一**的记录（2026-09-22 用户"将现在不统一的数据记录删了，
+我重新聊，看是否可以继续跟着节点画域"）。
+
+清什么（只清**机制流水**，不动对话与账目）：
+
+* `history` 里 kind ∈ {maintenance, fold, note, ownership, route} 且文本带旧措辞（分裂/拆）
+  的行——它们是改名前的机制留痕，或者我手工修数据时留下的注解；混在时间线上就是"两块牌子"；
+* 轮上与注册表里我手工写进说明文字的旧措辞（`domains[].description` 等）。
+
+**不清**：对话（user_input / tool_call / tool_result / final_answer / file_change）、
+账单（llm_call / usage）、结构（轮上的域树、注册表、public_files）——那三样是"要继续跟着
+节点画域"要用的东西。工具结果里引用旧文档出现的"分裂"字样属于对话原文，保留。
+
+用法（项目根执行）：
+
+    uv run --no-sync python scripts/clean_session_records.py <会话id>           # 只打印会删什么
+    uv run --no-sync python scripts/clean_session_records.py <会话id> --apply    # 落在会话上（先备份）
+
+`--apply` 前把整份 `task.json` 备份成 `task.json.bak-<时间戳>`，并把整目录拷进
+`tasks/.archive/<会话id>-<时间戳>/`（`tasks/.archive/` 不在会话扫描路径上）。
+脚本不删（§0.3）。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import shutil
+import sys
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
+
+from wovra import task as task_module            # noqa: E402
+
+STALE_WORDS = ("分裂", "拆")
+MECH_KINDS = {"maintenance", "fold", "note", "ownership", "route", "summary"}
+
+
+def _stale(line: dict) -> bool:
+    if str(line.get("kind")) not in MECH_KINDS:
+        return False
+    detail = str(line.get("detail") or "")
+    return any(w in detail for w in STALE_WORDS)
+
+
+def _fix_text(text: str) -> str:
+    out = str(text or "").replace("分裂", "分域")
+    for a, b in (("拆不拆", "分不分"), ("不拆", "不分"), ("裂一层", "分一层"),
+                 ("裂出来", "分出来")):
+        out = out.replace(a, b)
+    return out
+
+
+def _scrub_domains(rounds: list) -> int:
+    """轮上域树与注册表里**说明文字**的旧措辞（名字/路径/状态一个字不动）。"""
+    n = 0
+    for r in rounds:
+        for d in (r.get("domains") or []):
+            if not isinstance(d, dict):
+                continue
+            for k in ("description",):
+                v = str(d.get(k) or "")
+                if v and _fix_text(v) != v:
+                    d[k] = _fix_text(v)
+                    n += 1
+    return n
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="清掉与现行机制口径不统一的会话记录")
+    ap.add_argument("session_id")
+    ap.add_argument("--apply", action="store_true", help="落在会话上（默认只打印）")
+    args = ap.parse_args()
+
+    src = task_module.TASKS_ROOT / args.session_id
+    tf = src / "task.json"
+    if not tf.is_file():
+        raise SystemExit(f"会话不存在：{src}")
+    data = json.loads(tf.read_text(encoding="utf-8"))
+
+    stale = [h for h in (data.get("history") or []) if _stale(h)]
+    print(f"会话 {args.session_id}")
+    print(f"  history 共 {len(data.get('history') or [])} 条，其中机制流水带旧措辞/手工注解 "
+          f"{len(stale)} 条要清：")
+    for h in stale[:8]:
+        print(f"    · {h.get('time', '')[-8:]} [{h.get('kind')}] {str(h.get('detail'))[:90]}")
+    if len(stale) > 8:
+        print(f"    · …另 {len(stale) - 8} 条")
+    desc_hits = sum(
+        1 for r in (data.get("rounds") or []) for d in (r.get("domains") or [])
+        if isinstance(d, dict) and _fix_text(str(d.get("description") or ""))
+        != str(d.get("description") or "")
+    )
+    print(f"  轮上域树说明文字里的旧措辞：{desc_hits} 处（改成新措辞，名字与结构不动）")
+    print(f"  保留：对话/账单/结构（轮上域树 {sum(1 for r in data.get('rounds') or [] if r.get('domains'))} 轮"
+          f"、注册表 {len(data.get('registry') or [])} 条）")
+    if not args.apply:
+        print("（演练：要真清，加 --apply）")
+        return 0
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    shutil.copy2(tf, src / f"task.json.bak-{stamp}")
+    arc = task_module.TASKS_ROOT / ".archive" / f"{args.session_id}-{stamp}"
+    arc.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src, arc)
+    print(f"已备份：{src / f'task.json.bak-{stamp}'}")
+    print(f"已归档整目录：{arc}")
+
+    data["history"] = [h for h in (data.get("history") or []) if not _stale(h)]
+    desc_n = _scrub_domains(data.get("rounds") or [])
+    for e in (data.get("registry") or []):
+        if isinstance(e, dict):
+            v = str(e.get("description") or "")
+            if v and _fix_text(v) != v:
+                e["description"] = _fix_text(v)
+    tf.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"已清 {len(stale)} 条机制流水；域树/注册表说明文字改了 {desc_n} 处")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
