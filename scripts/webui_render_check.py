@@ -2899,6 +2899,47 @@ resetLive();
     problems.push('BF: 合并后的节点名不对');
   for (const f of ['docs/one.md','src/x.py','tests/y.py'])
     if (!html.includes(f)) problems.push('BF: 合并节点没带全各桶的历史文件（缺 ' + f + '）');
+console.log('场景 BJ｜分裂结构树按"世代"分块：二次分裂的结果要看得见（2026-09-21 用户"我根本看不出其二次分裂的结果"）');
+// 用户两条：① 只画最后一版 → "二次分裂"整件事在界面上根本不存在；② 树上不必再逐条列
+// 每个 agent 的**活性文件**（上面「多 agent 职责划分」那张卡已经有了）。
+// 这条场景给两版产物：R1 两个域（甲/乙），R5 合并成一个域（名字是把两个拼起来）——
+// 必须两版都在、且标出"由 2 个域合并"，同时树上**不出现活性文件的 chip**。
+{
+  META = { id:'s1', round_list:[
+      {seq:1, split:{domains:[
+          {name:'甲', files:['src/a.py'], description:'甲这一摊'},
+          {name:'乙', files:['src/b.py'], description:'乙这一摊'}],
+        live_files:['src/a.py','src/b.py'], unassigned:[], assessment:{}}},
+      {seq:5, split:{domains:[
+          {name:'甲＋乙', files:['src/a.py','src/b.py'], history_files:['docs/old.md'],
+           description:'两摊并成一摊'}],
+        live_files:['src/a.py','src/b.py'], unassigned:[], assessment:{}}}],
+    registry:[
+      {id:'A', name:'甲', status:'active', files:['src/a.py'], history_files:[]},
+      {id:'B', name:'甲＋乙', status:'active', files:['src/a.py','src/b.py'],
+       history_files:['docs/old.md']}],
+    chat:[], public_files:[] };
+  TREE = { files:[], root:'/x', truncated:false, cur:'s1' };
+  TREESEL = new Set(); VIEWSIZES = null;
+  // **只看这一节**（`ctxViz()` 的返回值）：`renderProject` 的正文里还有注册表卡片，
+  // 那些卡片本来就该列各 agent 的文件——按整页判"树上还列着活性文件"会误报
+  renderProject(byId('content'));
+  const viz = ctxViz();
+  if (!viz.includes('分裂 #1') || !viz.includes('分裂 #2'))
+    problems.push('BJ: 没有按世代分块（第一版被第二版盖掉了——"二次分裂"看不见）');
+  if (!viz.includes('2 次分裂')) problems.push('BJ: 没报出"共几次分裂"');
+  if (!viz.includes('上次 2 个')) problems.push('BJ: 第二版没标"上次几个域"（看不出 2→1）');
+  if (!viz.includes('由 2 个域合并')) problems.push('BJ: 没标出合并的来路（二次分裂的关键动作）');
+  if (!viz.includes('R1') || !viz.includes('R5')) problems.push('BJ: 两版的分裂轮号没显示');
+  // **活性文件不再逐条列**：这一节里的 .fd chip 应当只剩历史文件那 1 个
+  const fds = (viz.match(/class="fd"/g) || []).length;
+  if (fds !== 1) problems.push('BJ: 树上还列着活性文件（.fd chip ' + fds + ' 个，应只剩历史文件的 1 个）');
+  if (!viz.includes('docs/old.md')) problems.push('BJ: 历史文件没保留（它是记录，不是活性清单）');
+  // 计数与归属仍要给（名字 + 活/历史 + 归到谁）
+  if (!viz.includes('2 活')) problems.push('BJ: 域节点没给活性文件计数');
+  if (!viz.includes('→ B')) problems.push('BJ: 域节点没标归到哪个 agent');
+  console.log('   BJ 世代=2 合并来路=有 活性文件chip=' + fds + '（只剩历史文件）');
+}
   console.log('   BF 合并归类=' + autoCount + '处 历史文件齐全');
   console.log('   BF 有主不报=true 没人管要报=true 公共区不报=true 摘牌时机=写/改那刻'
     + ' 两个面=活性↔只读/已删');
@@ -3203,7 +3244,7 @@ Promise.all(__deferred).then(()=>{
     process.exitCode = 1;
     return;
   }
-  console.log('渲染核对：通过（64 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 工具卡不许被自己吞掉 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量/主题切换全查）');
+  console.log('渲染核对：通过（65 个场景，无 undefined/NaN，正文无机制说明词，直播区四症状 + 工具卡不许被自己吞掉 + 收尾/轮号/整理态 + 缓存补齐/未闭合条/维护进度条/跟随尾部不变量/主题切换全查）');
 });
 """
 

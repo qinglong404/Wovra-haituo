@@ -3738,15 +3738,20 @@ function ctxViz(){
       <span class="mono" style="color:var(--tx3);font-size:10px;flex-shrink:0">${e.calls} 次 · ${fmtN(e.prompt)} tok · ${pct.toFixed(1)}%</span></div>`;
   }).join('')||'<div class="empty" style="padding:8px 0">无调用账</div>';
   // ④ 分裂结构树（多层级：内部节点=语义层，叶子=活性文件；叶子下挂非 LIVE/保底块/用户块）
-  const splitRounds=rl.filter(r=>r.split);
-  const lastSplit=splitRounds.length?splitRounds[splitRounds.length-1].split:null;
-  let splitHtml='<div class="empty" style="padding:8px 0">本会话尚无分裂分析产物</div>';
-  if(lastSplit){
-    let doms=(lastSplit.domains||[]).filter(d=>d&&d.name);
-    // **多个「Runtime 自动归类」桶合并成一块显示**（2026-09-20 用户："最后一个是只读
-    // 或者不存在文件，其统一显示到一块就可以来，不用分开显示三个"）。它们都是同一类：
-    // 只读/已删的历史文件按顶层目录先挂着的机械桶，分开画三个节点只会让人以为有
-    // 三摊活。只合并显示层，不改数据。
+  // ── 分裂结构树：**按世代分块**（每次分裂一版产物一块，最新在上）──────────────
+  // 用户口径（2026-09-21）："分裂结构树一点都不直观，我根本看不出其二次分裂的结果，
+  // 同时其也不需要写每个 agent 的活性文件了，因为上面写有：多 agent 职责划分"。
+  // 两条落法：
+  //   ① 不再只画**最后一版**——那样"二次分裂"整件事在界面上根本不存在（第二版把它盖掉了）。
+  //      现在每次分裂一块，块头给"几个域 · 上次几个域"，并把**合并/并入的来路**标出来，
+  //      于是"2 个域 → 1 个域"这种结果一眼可见。
+  //   ② 节点只给 **名字 ＋ 活/历史计数 ＋ 归到哪个 agent**；活性文件清单交给上面那张
+  //      「多 agent 职责划分」卡（同一份事实不列两遍）。历史文件仍留着（它是记录，职责卡
+  //      里也有，但树上"挂在哪"本身是信息）。
+  const splitRounds=rl.filter(r=>r.split&&((r.split.domains||[]).length));
+  // 一版产物 → {seq, split, doms, names, tops}（把多个「Runtime 自动归类」桶并成一块）
+  const genOf=(r)=>{
+    let doms=(r.split.domains||[]).filter(d=>d&&d.name);
     const autoB=doms.filter(d=>d.runtime_auto);
     if(autoB.length>1){
       const merged={name:'只读/已删文件（Runtime 自动归类）',
@@ -3758,59 +3763,99 @@ function ctxViz(){
       });
       doms=doms.filter(d=>!d.runtime_auto).concat([merged]);
     }
+    const names=new Set(doms.map(d=>d.name));
+    const tops=doms.filter(d=>{const p=String(d.parent||'').trim();return !p||!names.has(p)});
+    return {seq:r.seq, split:r.split, doms, names, tops};
+  };
+  const gens=splitRounds.map(genOf);
+  // 一个域名下的**活性**文件（计数与归属都按它算；逐条清单不在这里画）
+  const liveOf=(d)=>[...new Set([...(d.file?[d.file]:[]),...(d.files||[]),...(d.file_domains||[])])].filter(Boolean);
+  // 归属：先认名字（名字即身份），名字对不上就按**文件重叠**机械比对
+  const ownerOf=(d)=>{
+    const mine=new Set(liveOf(d).map(String));
+    let byName='',byFile='',hit=0;
+    (reg||[]).forEach(e=>{
+      if(!e||!(e.id||e.name))return;
+      if(e.name===d.name||e.file===d.name||e.id===d.name)byName=String(e.id||'');
+      const h=[...(e.files||[]),...(e.file_domains||[])].map(String).filter(f=>mine.has(f)).length;
+      if(h>hit){byFile=String(e.id||'');hit=h}
+    });
+    return {id:byName||byFile,hit};
+  };
+  let splitHtml='<div class="empty" style="padding:8px 0">本会话尚无分裂分析产物</div>';
+  if(gens.length){
+    const lastGen=gens[gens.length-1], lastSplit=lastGen.split;
     const un=(lastSplit.unassigned||[]), a=lastSplit.assessment||{};
-    // 机械核对（与 Runtime 同口径）：**没进树的活性文件不再算缺陷**
-    // （2026-09-18 用户："不是说不卡那么死了吗？如果有这样的就放到公共里面"）。
-    // 现在只把"**既没进树、也没有人认领、还不在公共区**"报成问题——那才是真没人管。
-    // 此前这里把"没进树"直接说成"Runtime 会拒收整批"，而那条拒收逻辑已经拆掉了：
-    // 漏认的进公共区（谁都能先动手，第一次写/改的 agent 得所有权），产物照常落地。
+    // 机械核对（与 Runtime 同口径）：**没进树的活性文件不再算缺陷**——现在只把
+    // "既没进树、也没有人认领、还不在公共区"报出来（那才是真没人管）；漏认的进公共区。
     const inTree=new Set();
-    doms.forEach(d=>{ if(d.file) inTree.add(d.file);
-                      (d.files||[]).forEach(f=>inTree.add(f));
-                      (d.file_domains||[]).forEach(f=>inTree.add(f)); });
+    lastGen.doms.forEach(d=>liveOf(d).forEach(f=>inTree.add(String(f))));
     const owned=new Set();
-    reg.forEach(e=>{ (e.files||[]).forEach(f=>owned.add(String(f)));
+    (reg||[]).forEach(e=>{ (e.files||[]).forEach(f=>owned.add(String(f)));
                      (e.file_domains||[]).forEach(f=>owned.add(String(f))); });
     const pub=new Set((META.public_files||[]).map(String));
-    // 无主活性文件（不在树/注册表/公共区）→ 已在项目页"公共文件"卡片显示（2026-09-20
-    // 口径：无主=待认领，不再报 ⛔）。这里只算它，用来把"有归属但没进树"的提示**滤掉**
-    // 无主部分（避免与公共卡片重复列出）。
     const missing=(lastSplit.live_files||[])
       .filter(f=>!inTree.has(f)&&!owned.has(f)&&!pub.has(f));
-    const notInTree=(lastSplit.live_files||[]).filter(f=>!inTree.has(f));
-    const notInTreeOwned=notInTree.filter(f=>missing.indexOf(f)<0);
-    // 结构树正文（2026-09-14 用户："上下文与整理可视化里面的内容别动"——复原）
-    const regNames=new Set(reg.map(e=>e.name));
-    const byParent=new Map(), names=new Set(doms.map(d=>d.name));
-    doms.forEach(d=>{ const p=String(d.parent||'').trim();
-                      const k=names.has(p)?p:'';
-                      if(!byParent.has(k))byParent.set(k,[]);
-                      byParent.get(k).push(d); });
-    const nodeHtml=(d,depth)=>{
+    const notInTreeOwned=(lastSplit.live_files||[]).filter(f=>!inTree.has(f))
+      .filter(f=>missing.indexOf(f)<0);
+    // 一个节点的渲染：名字 + 归到谁 + 计数 + 看文件（**不列活性文件**）
+    const nodeHtml=(d,depth,kidsOf)=>{
       const isLeaf=!!d.file;
       const label=isLeaf?String(d.file).split('/').pop():d.name;
-      const merged=regNames.has(d.name)||regNames.has(d.file||'');
-      const att=[];
-      (d.files||[]).forEach(f=>att.push(`<span class="fd">${esc(f)}</span>`));
-      (d.file_domains||[]).forEach(f=>att.push(`<span class="fd">${esc(f)}</span>`));
-      const hist=(d.history_files||[]);
-      if(hist.length) att.push(`<details class="hist" style="display:inline-block"><summary style="font-size:10.5px;color:var(--tx3)">↳ 历史文件 ${hist.length}</summary>
-        <div style="margin-top:3px">${hist.map(f=>`<span class="fd" style="opacity:.6">${esc(f)}</span>`).join('')}</div></details>`);
-      const ids=(arr,lab)=>{ if(!(arr||[]).length)return;
-        att.push(`<span class="mono" style="color:var(--tx3);font-size:10.5px">${lab} ${arr.length}：${esc(arr.slice(0,5).join('、'))}${arr.length>5?'…':''}</span>`); };
-      ids(d.chat_block_ids,'保底块'); ids(d.user_block_ids,'用户块');
-      const kids=(byParent.get(d.name)||[]).map(k=>nodeHtml(k,depth+1)).join('');
+      const live=liveOf(d), hist=(d.history_files||[]);
+      const ow=ownerOf(d);
+      const kids=(kidsOf.get(d.name)||[]).map(k=>nodeHtml(k,depth+1,kidsOf)).join('');
+      const focus=live[0]||'';
       return `<div style="margin:3px 0 0 ${depth*16}px">
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap${isLeaf?';min-width:0':''}">
-          <span style="color:var(--tx3)">${isLeaf?'📄':'▸'}</span><b style="font-size:11.5px;${isLeaf?'white-space:nowrap;overflow:hidden;text-overflow:ellipsis':''}">${esc(label)}</b>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;${isLeaf?'min-width:0':''}">
+          <span style="color:var(--tx3)">${isLeaf?'📄':'▸'}</span>
+          <b style="font-size:11.5px;${isLeaf?'white-space:nowrap;overflow:hidden;text-overflow:ellipsis':''}">${esc(label)}</b>
+          ${(!isLeaf&&ow.id)?`<span class="chip" style="font-size:10px" title="归属：按名字，名字对不上就按文件重叠机械比对注册表">→ ${esc(ow.id)}</span>`:''}
           ${d.main_agent?'<span class="fbadge" style="background:var(--bg3);color:var(--tx2)">归主 agent</span>':''}
-          ${(!d.main_agent&&merged)?'<span class="fbadge t-create">已入注册表</span>':''}
-          ${(!isLeaf&&d.description)?`<span style="color:var(--tx3);font-size:10.5px">${esc(String(d.description).slice(0,120))}</span>`:''}
+          <span class="mono" style="color:var(--tx3);font-size:10.5px">${live.length} 活${hist.length?` · ${hist.length} 历史`:''}</span>
+          ${(!isLeaf&&focus)?`<span class="chip" style="font-size:10px;cursor:pointer" title="在左边的项目文件树里只看这个域的文件${live.length>1?'（按首个文件过滤）':''}" onclick="document.getElementById('tree-q').value='${esc(focus)}';window._treeQ='${esc(focus)}';renderTab()">看文件</span>`:''}
         </div>
-        ${att.length?`<div style="margin:2px 0 3px 18px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">${att.join('')}</div>`:''}
+        ${(!isLeaf&&d.description)?`<div style="margin:1px 0 2px 18px;color:var(--tx3);font-size:10.5px">${esc(String(d.description).slice(0,140))}</div>`:''}
+        ${hist.length?`<div style="margin:2px 0 3px 18px"><details class="hist" style="display:inline-block"><summary style="font-size:10.5px;color:var(--tx3)">↳ 历史文件 ${hist.length}（被取代/只读/已删——挂它下面当记录）</summary>
+          <div style="margin-top:3px">${hist.map(f=>`<span class="fd" style="opacity:.6">${esc(f)}</span>`).join('')}</div></details></div>`:''}
         ${kids}</div>`;
     };
-    const roots=(byParent.get('')||[]).map(d=>nodeHtml(d,0)).join('');
+    // 一版产物的渲染（块头给"几个域 · 上次几个"+合并来路；旧版默认收起）
+    const genHtml=(g,i)=>{
+      const prev=i>0?gens[i-1]:null;
+      const kidsOf=new Map();
+      g.doms.forEach(d=>{ const p=String(d.parent||'').trim();
+        const k=(p&&g.names.has(p))?p:'';
+        if(!kidsOf.has(k))kidsOf.set(k,[]);
+        kidsOf.get(k).push(d); });
+      const roots=(kidsOf.get('')||[]).map(d=>nodeHtml(d,0,kidsOf)).join('');
+      // **相对上次的变化**：合并/并入的来路——"二次分裂的结果"就靠这几行看得见
+      const moves=[];
+      if(prev){
+        const prevTops=prev.tops.map(t=>t.name);
+        g.tops.forEach(t=>{
+          const ab=prevTops.filter(n=>n!==t.name&&String(t.name).includes(n));
+          if(ab.length>1)moves.push(`由 ${ab.length} 个域合并：${ab.map(n=>`「${n}」`).join('')}`);
+        });
+        const gone=prevTops.filter(n=>!g.names.has(n)
+          &&!g.tops.some(t=>String(t.name).includes(n)));
+        if(gone.length)moves.push(`已并入别处：${gone.map(n=>`「${n}」`).join('')}`);
+      }
+      return `<details ${i===gens.length-1?'open':''} style="margin:6px 0 0">
+        <summary style="cursor:pointer;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span class="fbadge ${i===gens.length-1?'t-create':''}">分裂 #${i+1}</span>
+          <span class="mono" style="color:var(--tx3);font-size:10.5px">R${g.seq}</span>
+          <span class="mono" style="font-size:11px">${g.tops.length} 个域</span>
+          ${prev?`<span class="mono" style="color:var(--tx3);font-size:10px">（上次 ${prev.tops.length} 个）</span>`:''}
+          ${i===gens.length-1?'<span class="chip acc" style="font-size:10px">最近</span>':''}
+        </summary>
+        ${moves.length?`<div style="margin:4px 0 0 12px;font-size:11px;color:var(--gold)">↳ ${moves.map(esc).join('　')}</div>`:''}
+        <div style="margin-top:4px;max-height:340px;overflow:auto">${roots||'<div class="empty" style="padding:6px 0">（本版树为空）</div>'}</div>
+        ${i===gens.length-1&&un.length?`<div style="margin-top:4px;font-size:11px;color:var(--tx3)">未归属块 ${un.length}：${esc(un.slice(0,8).join('、'))}${un.length>8?'…':''}（归主 agent）</div>`:''}
+        ${i===gens.length-1&&a.reason?`<details class="hist" style="margin-top:4px"><summary style="font-size:11px">模型说明</summary>
+          <div class="ev"><pre>${esc(a.reason)}</pre></div></details>`:''}
+      </details>`;
+    };
     splitHtml=`<div class="split-head">
       <span class="fbadge t-create">结构树</span>
       ${(VIEWSIZES&&VIEWSIZES.shared)
@@ -3819,11 +3864,9 @@ function ctxViz(){
         ?`<span class="chip acc" style="cursor:pointer;margin-left:auto" title="各 agent 首次激活（fork）后各自一份：公共快照 ＋ 自己的职责，之后自己干的轮全量、别人干的轮一段话" onclick="openPendingView('Main')">各自上下文（fork 后）</span>`
         :`<span class="chip" style="cursor:pointer;margin-left:auto" title="分裂重组生效前的完整上下文（整理后全量装配）" onclick="openPendingView('__alt__')">重组前上下文</span>
       <span class="chip acc" style="cursor:pointer" title="重组后各 agent 各看到什么（主 agent / A / B）" onclick="openPendingView('Main')">重组后上下文</span>`}
-      <span class="mono" style="color:var(--tx3);font-size:10px">${doms.length} 节点 · 活性文件 ${(lastSplit.live_files||[]).length} · 未归属块 ${un.length}</span></div>`
-      +(notInTreeOwned.length?`<div style="margin-top:6px;color:var(--tx3);font-size:11px">另有 ${notInTreeOwned.length} 个活性文件没进这棵树，但**有归属**（在注册表名下或在公共区）——正常，不需要处理：${esc(notInTreeOwned.slice(0,8).join('、'))}${notInTreeOwned.length>8?'…':''}</div>`:'')
-      +`<div style="margin-top:6px;max-height:420px;overflow:auto">${roots||'<div class="empty" style="padding:6px 0">（树为空）</div>'}</div>`
-      +(a.reason?`<details class="hist" style="margin-top:6px"><summary style="font-size:11px">说明</summary>
-        <div class="ev"><pre>${esc(a.reason)}</pre></div></details>`:'');
+      <span class="mono" style="color:var(--tx3);font-size:10px">${gens.length} 次分裂 · 最近 ${lastGen.tops.length} 个域 · 活性文件 ${(lastSplit.live_files||[]).length}</span></div>`
+      +gens.map((g,i)=>genHtml(g,i)).reverse().join('')
+      +(notInTreeOwned.length?`<div style="margin-top:6px;color:var(--tx3);font-size:11px">另有 ${notInTreeOwned.length} 个活性文件没进这棵树，但**有归属**（在注册表名下或在公共区）——正常，不需要处理：${esc(notInTreeOwned.slice(0,8).join('、'))}${notInTreeOwned.length>8?'…':''}</div>`:'');
   }
   return `<h3 class="sec">上下文与整理可视化</h3>
     <div class="viz-card">

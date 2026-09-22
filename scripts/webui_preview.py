@@ -95,12 +95,20 @@ BOOT = {
                    " PROVS = {current:'deepseek', providers:[{id:'deepseek', name:'DeepSeek',"
                    " models:['%s','deepseek-chat','deepseek-reasoner']}]};"
                    " CUR = DATA.meta.id; renderHeader(); }, 80);" % (_LONG_MODEL, _LONG_MODEL)),
+    # **项目页（真会话数据，配合 --session）**：TAB 切到 project，喂真 registry/round_list
+    # 与真文件树——"分裂结构树的世代分块"这类改动光看渲染桩的字串判不出来，要真看。
+    "project": ("setTimeout(function(){ META = DATA.meta; CUR = DATA.meta.id;"
+                " TREE = DATA.tree; VIEWSIZES = DATA.views || null;"
+                " buildReg(); renderHeader(); setTab('project'); }, 80);"),
 }
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--view", choices=sorted(BOOT), default="config")
+    ap.add_argument("--session", default="", metavar="会话ID",
+                    help="用**真会话数据**渲染（含真注册表/真文件树/真分裂产物；"
+                         "配 --view project 看分裂结构树）")
     ap.add_argument("--theme", choices=["dark", "light"], default="dark",
                     help="生成的预览页用哪个主题（light 会在 <html> 上挂 data-theme）")
     args = ap.parse_args()
@@ -110,13 +118,36 @@ def main() -> int:
     from wovra import settings as settings_module   # 真参数表，别造假
 
     data = {"settings": settings_module.describe(), "providers": PROVIDERS, "meta": META}
+    if args.session:
+        # **真会话数据**：口径与 `wovra serve` 同源（同一个 session_meta / project_tree），
+        # 不另造一套——否则预览里看到的好看，线上不是那样。
+        from wovra import serve as serve_module
+        from wovra import task as task_module
+        raw = serve_module._load_task(args.session) if hasattr(serve_module, "_load_task") else None
+        if raw is None:
+            import json as _json
+            tf = task_module.TASKS_ROOT / args.session / "task.json"
+            if not tf.is_file():
+                print(f"会话不存在：{tf}", file=sys.stderr)
+                return 1
+            raw = _json.loads(tf.read_text(encoding="utf-8"))
+        data["meta"] = serve_module.session_meta(args.session, raw)
+        data["tree"] = serve_module.project_tree(
+            str(raw.get("workspace") or str(ROOT)), raw)
+        try:
+            data["views"] = serve_module.view_sizes(args.session)
+        except Exception:  # noqa: BLE001——投影算不出来不该挡住预览
+            data["views"] = None
+        if args.view == "config":
+            args.view = "project"          # --session 默认就是来看项目页的
     html = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
     stub = STUB % (json.dumps(data, ensure_ascii=False), BOOT[args.view])
     marker = '<script>\n"use strict";'
     if marker not in html:
         print("找不到主脚本入口，预览未生成", file=sys.stderr)
         return 1
-    out = ROOT / "output" / f"_preview_{args.view}_{args.theme}.html"
+    tag = f"_{args.session}" if args.session else ""
+    out = ROOT / "output" / f"_preview_{args.view}{tag}_{args.theme}.html"
     out.parent.mkdir(parents=True, exist_ok=True)
     html = html.replace(marker, stub + marker, 1)
     if args.theme == "light":
