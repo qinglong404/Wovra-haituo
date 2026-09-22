@@ -1584,9 +1584,7 @@ class _MaintenanceMixin:
                     "role": "assistant", "content": org_content or "",
                 })
         else:
-            messages = list(
-                base_messages or self._org_fallback_base(rounds)
-            )
+            messages = list(base_messages or [])
 
         # 输入只有**活性文件**（路径 ＋ 首行说明）——没有块地图、没有用户块/
         # 环境块/保底块、没有非 LIVE 挂载、没有视图水位；其余全由代码算。
