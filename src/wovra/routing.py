@@ -37,20 +37,6 @@ from .registry import MAIN_AGENT_ID
 # 视图分化的总开关（2026-09-12 用户拍板：**默认开**——「先追求效果，再考虑
 # 成本」）。主 agent 与子域走同一套装配分叉；显式给 0/false/no/off 才退回
 # 单体全量装配（对照实验与出问题时的退路）。
-ACTIVE_VIEW_ENV = "WOVRA_ACTIVE_VIEW"
-
-
-def active_view_enabled() -> bool:
-    """视图分化开关（**默认开**，2026-09-12 用户拍板「先追求效果」）。
-
-    只有显式给 `0/false/no/off` 才关回旧路径（单体全量装配）——关掉时
-    路由结果不影响装配，字节与视图分化上线前逐字节相同，供对照实验与
-    出问题时的退路用。
-    """
-    value = (os.environ.get(ACTIVE_VIEW_ENV) or "").strip().lower()
-    return value not in ("0", "false", "no", "off")
-
-
 def _entries(registry: Optional[Iterable[dict]]) -> list[dict]:
     return [e for e in (registry or []) if isinstance(e, dict) and e.get("name")]
 

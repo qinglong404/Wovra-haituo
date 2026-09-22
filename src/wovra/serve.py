@@ -1167,10 +1167,7 @@ def pending_views(task_id: str, domain: str = "") -> dict | None:
         keys = ((str(e.get("id") or ""), str(e.get("name") or ""))
                 if str(e.get("id")) == "Main"
                 else (str(e.get("name") or ""), str(e.get("id") or "")))
-        for key in keys:
-            got = agent._assemble_view_messages(str(key or ""), agent.rounds or [])
-            if got is not None:
-                break
+        got = None      # 对照组删除后只剩按视图名物化那一条路
         if got is None:
             continue
         try:
@@ -1258,16 +1255,14 @@ _VIEW_SIZES_LOCK = threading.Lock()
 
 def _v4_on() -> bool:
     """V4 开关（取消重组）。serve 只用来决定**投影口径**，不参与装配。"""
-    from .agent.support import v4_enabled
-
-    return v4_enabled()
+    return True      # 对照组已删：只剩当前这一版（原 `WOVRA_V4` 开关）
 
 
 def _shared_views_payload(agent, task) -> dict:
     """V4 的"各 agent 看到什么"：**同一份共享历史** ＋ 各 agent 的职责与文件。
 
     V4 取消了重组（`assembly._assemble_messages_impl` 里视图分化那条被
-    `and not v4_enabled()` 关掉），所有 agent 装配的是同一份字节——所以
+    关掉），所有 agent 装配的是同一份字节——所以
     "每个子 agent 各看到什么"这个问题本身已经不存在了。这里如实给：
     一份真实装配（就是运行时那份）＋ 各条的职责/文件归属（那是真正按 agent 分的
     东西），不再算那套没人会走的按域视图（2026-09-17 用户："现在不是没有重组

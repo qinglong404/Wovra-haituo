@@ -62,7 +62,6 @@ def _route_call(agent: str, reason: str = "改了 tools 层", call_id: str = "c1
 
 def test_route_to_switches_view_within_same_turn(monkeypatch):
     """主 agent 转交后，目标在**同一回合**的下一步接手并产出最终回答。"""
-    monkeypatch.delenv(routing_module.ACTIVE_VIEW_ENV, raising=False)
     task = _task_with_domains([_mk_file_round(1, "写工具层", ["src/wovra/tools/safety.py"])])
     stub = _StubLLM([
         [_route_call("工具层")],            # 主 agent：转交
@@ -87,7 +86,6 @@ def test_route_to_switches_view_within_same_turn(monkeypatch):
 
 def test_route_to_only_registers_intent_until_batch_finishes(monkeypatch):
     """工具方法体只登记意图：`active_view` 在批次跑完后才改。"""
-    monkeypatch.delenv(routing_module.ACTIVE_VIEW_ENV, raising=False)
     task = _task_with_domains([_mk_file_round(1, "写工具层", ["src/wovra/tools/safety.py"])])
     agent = Agent(llm=_StubLLM(), tools=[], task=task)
     agent._open_or_reuse_round("随便说句")
@@ -109,7 +107,6 @@ def test_route_to_only_registers_intent_until_batch_finishes(monkeypatch):
 
 def test_route_to_refuses_past_hop_limit(monkeypatch):
     """跳数上限：踢皮球链必须收口（宁可交回用户，也不烧光一轮步数）。"""
-    monkeypatch.delenv(routing_module.ACTIVE_VIEW_ENV, raising=False)
     task = _task_with_domains([_mk_file_round(1, "写工具层", ["src/wovra/tools/safety.py"])])
     agent = Agent(llm=_StubLLM(), tools=[], task=task)
     agent._open_or_reuse_round("这活归谁")
@@ -125,7 +122,6 @@ def test_route_to_refuses_past_hop_limit(monkeypatch):
 
 def test_route_to_rejects_self_and_unknown_target(monkeypatch):
     """转给自己（主 agent）或职责表里没有的名字都不接受。"""
-    monkeypatch.delenv(routing_module.ACTIVE_VIEW_ENV, raising=False)
     task = _task_with_domains([_mk_file_round(1, "写工具层", ["src/wovra/tools/safety.py"])])
     agent = Agent(llm=_StubLLM(), tools=[], task=task)
     agent._open_or_reuse_round("随便说句")
@@ -139,7 +135,6 @@ def test_route_to_rejects_self_and_unknown_target(monkeypatch):
 
 def test_handoff_target_does_not_see_router_steps(monkeypatch):
     """接手方看不到"路由器那一步"（R10 实测：复述回执就收工，问题没人答）。"""
-    monkeypatch.delenv(routing_module.ACTIVE_VIEW_ENV, raising=False)
     task = _task_with_domains([_mk_file_round(1, "写工具层", ["src/wovra/tools/safety.py"])])
     stub = _StubLLM([
         [_chunk(_delta(content="我先转给工具层。", tool_calls=[_fragment(
@@ -171,7 +166,6 @@ def test_handoff_target_does_not_see_router_steps(monkeypatch):
 
 def test_main_agent_still_sees_its_own_route_step(monkeypatch):
     """反向保险：剥离只对**接手方**生效，主 agent/其它路径的消息不被误删。"""
-    monkeypatch.delenv(routing_module.ACTIVE_VIEW_ENV, raising=False)
     task = _task_with_domains([_mk_file_round(1, "写工具层", ["src/wovra/tools/safety.py"])])
     agent = Agent(llm=_StubLLM(), tools=[], task=task)
     agent._open_or_reuse_round("这活归谁")
@@ -199,7 +193,6 @@ def test_two_hop_handoff_answers_in_same_turn(monkeypatch):
     R10 现场就是这条形状：接手方判定"这不是我的活"，再转出去。链式转交
     必须每跳都换视图、重新调模型；跳数如实累加到 2；最终回答只认最后一手。
     """
-    monkeypatch.delenv(routing_module.ACTIVE_VIEW_ENV, raising=False)
     task = _task_with_domains([_mk_file_round(1, "写工具层", ["src/wovra/tools/safety.py"])])
     stub = _StubLLM([
         [_route_call("工具层", "安全层归它")],                    # 主 agent：第一跳

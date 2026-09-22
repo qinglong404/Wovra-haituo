@@ -96,20 +96,6 @@ def test_route_sticky_to_main_agent_is_not_reported_as_sticky():
     assert "粘滞" not in out["reason"]
 
 
-def test_active_view_switch_defaults_on(monkeypatch):
-    """开关默认开（2026-09-12 用户拍板「先追求效果」）。
-
-    只有显式给 0/false/no/off 才退回单体全量装配——那是退路，不是缺省。
-    """
-    monkeypatch.delenv(routing_module.ACTIVE_VIEW_ENV, raising=False)
-    assert routing_module.active_view_enabled() is True
-    for value in ("0", "false", "no", "off", "OFF", " false "):
-        monkeypatch.setenv(routing_module.ACTIVE_VIEW_ENV, value)
-        assert routing_module.active_view_enabled() is False, value
-    monkeypatch.setenv(routing_module.ACTIVE_VIEW_ENV, "1")
-    assert routing_module.active_view_enabled() is True
-
-
 def test_route_without_registry_falls_back_to_main_agent():
     assert routing_module.route("干活", [])["view"] == routing_module.MAIN_AGENT_ID
 

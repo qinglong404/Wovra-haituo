@@ -19,7 +19,6 @@ from ..tools import eyes as eyes_module
 from ..tools import safety as tools_module
 from . import note as note_module
 from .support import (
-    v4_enabled,
     state_render_budget,
     _runtime_reminder,
 )
@@ -84,13 +83,10 @@ class _AssemblyMixin:
         不更新 `last_context_estimate`：水位触发判定继续用"本轮真实装配体量"，
         维护输入口径不参与水位判定（两个口径不可混用，见 worklog §44.3-6）。
         """
-        if v4_enabled():
-            # 视图分化关掉之后，`_assemble_messages()` 与 force_full 版本走同一段代码
-            # （同一个分支）——但**主 agent 的路由裁剪必须让路**（见 `full_material`）。
-            # `deliver=False`：维护调用不是"某人的回合"，**不许取件**。
-            return self._assemble_messages(deliver=False, full_material=True)
-        return self._assemble_messages_impl(force_full=True, deliver=False,
-                                            full_material=True)
+        # 维护/分域要的是"所有轮的全部材料"，裁过的输入会让它们看不到料（§44 的老病）；
+        # `deliver=False`：维护调用不是"某人的回合"，**不许取件**（取件是破坏性的
+        # ——`inbox` 送达即清，在维护提示词里清掉等于把传话丢了）。
+        return self._assemble_messages(deliver=False, full_material=True)
 
     def _assemble_messages_impl(self, *, force_full: bool = False,
                                 deliver: bool = True,
@@ -108,16 +104,10 @@ class _AssemblyMixin:
         """
         past = [r for r in self.rounds if r is not self.current_round]
 
-        # ---- 视图分化（Level 1 第二/三步）【对照组，待删】----
-        # 路由到谁，装配就只给谁那份料（`WOVRA_ACTIVE_VIEW=0` 时走下面旧路径、逐字节不变）。
+        # **取消重组**：所有 agent 看同一份共享历史（段落档 ＋ 近期原文），不按域重切
+        # （"树与上下文不一致"整类问题从源头消失）。对照组（`WOVRA_V4=0` / 按域视图装配）
+        # 2026-09-22 用户拍板删除。
         view_name = self._active_view()
-        # V4：**取消重组**——所有 agent 看同一份共享历史（段落档 ＋ 近期原文），
-        # 不再按域重切（"树与上下文不一致"整类问题从源头消失）。
-        if (view_name and not force_full and routing_module.active_view_enabled()
-                and not v4_enabled()):
-            msgs = self._assemble_view_messages(view_name, past)
-            if msgs is not None:
-                return msgs
 
         # 账本渲染（**两条路都要**：todo/拍板/已知问题就是"计划与结论的持久账本"）
         state_render = ""
@@ -195,7 +185,7 @@ class _AssemblyMixin:
         # R6 的工具输出）→ 裁剪后 7,167 tok。
         # **维护/预览不受影响**（`full_material=True`）：整理与分域要的是全量材料，
         # 裁过的输入会让它们看不到料（§44 的老病）。
-        router_only = (not full_material and v4_enabled()
+        router_only = (not full_material
                        and str(view_name or "") == views_module.MAIN_AGENT_ID)
         for r in past:
             # **还在跑的那一轮不进任何视图的历史**（2026-09-22 用户："为什么 A 在跑，main
@@ -226,24 +216,10 @@ class _AssemblyMixin:
                     and evs[-1]["message"].get("tool_calls")
                     else None
                 )
-            elif r.get("org_state") == "done":
-                # 已整理：紧凑视图（原文+意图+精修索引；细节可 expand_history 取回）
-                organized_rounds.append(r)
-                if r.get("org_generation", 1) >= keep_min:
-                    compact = self._render_compact(r)
-                else:
-                    compact = self._render_collapsed(r, ledger)
-                if compact is not None:
-                    view_msgs.append({"role": "user", "content": r["user_input"]["original"]})
-                    view_msgs.append({"role": "assistant", "content": compact})
-                prev_was_compact = True
-                prev_compact_tail = (
-                    evs[-1]["message"]
-                    if evs and evs[-1]["message"].get("role") == "assistant"
-                    and evs[-1]["message"].get("tool_calls")
-                    else None
-                )
             else:
+                # 没写成段落（note 未落）的轮：原文全量——**分辨率损失只允许来自整理
+                # （段话），不来自装配**。（旧链路那支"已整理＝紧凑视图/降档"随对照组
+                # 删除，2026-09-22：那套读的是 org 产物的 block_summaries/refined_index。）
                 # 未整理：原文全量——分辨率损失只允许来自整理，不来自装配
                 #
                 # 协议补缝（2026-09-12 实测 400）：里程碑检查点把轮闭在
@@ -268,7 +244,7 @@ class _AssemblyMixin:
             block.append(state_render)
         # V4：不注入文件地图——它要回答的"有哪些文件、碰过几次"已由"段落 ＋ 检索窗口
         # ＋ 尾部职责表（按域列文件）"覆盖，而它随文件变动会作废信封（180~1,000 tok/次）。
-        file_map = [] if v4_enabled() else self._file_map_lines(organized_rounds)
+        file_map: list[str] = []
         if file_map:
             block.append(
                 "[历史涉及文件]（这些轮次的原文已整理收纳，修改前先 read_file "
@@ -294,7 +270,7 @@ class _AssemblyMixin:
         # 职责和分别？"）：这三样都是**多 agent 才有意义**的东西——没有别的 agent，
         # 职责表只有 Main 一条（`responsibility_lines` 只要注册表非空就返回）、
         # 执行者索引也只有 Main 自己、身份卡那套"只做路由不干活"的纪律更是无的放矢。
-        # 原先只要 `v4_enabled()` 就注入，于是**未分域的会话每轮都收到**"[全局职责表]
+        # 原先只要分域过就注入，于是**未分域的会话每轮都收到**"[全局职责表]
         # [执行者索引]"和路由纪律，模型被迫回"收到执行者索引——本会话就是 Main"
         # （实测会话 20260921-153950-afe98d 续跑时反复出现）。
         # 判据 = **有子 agent 条目 或 有域树**（见 `_split_happened`）：注册表条目是
@@ -302,7 +278,7 @@ class _AssemblyMixin:
         # **只在 V4 注入**：旧链路（`WOVRA_V4=0`）仍走视图装配，身份/职责表在那里
         # 已经由 `_assemble_view_messages` 给过；这里再加会重复、且破坏"开关关掉 =
         # 字节与旧版一致"的退路契约（test_active_view_off_uses_legacy_assembly）。
-        if v4_enabled() and self.task is not None and self._split_happened():
+        if self.task is not None and self._split_happened():
             identity = routing_module.identity_card(view_name, self.task.registry)
             if identity:
                 block = list(identity) + block
@@ -332,7 +308,7 @@ class _AssemblyMixin:
         # **只在 V4 取件**：旧链路的视图装配（`_assemble_view_messages`）自己取，
         # 这条路只在它降级时才走到——在这里再取一次会破坏"开关关掉 = 字节与
         # 旧版一致"的退路契约。
-        if v4_enabled() and deliver:
+        if deliver:
             thread_lines = self._thread_lines(view_name)
             if thread_lines:
                 block = thread_lines + block
@@ -414,7 +390,7 @@ class _AssemblyMixin:
             block.append(state_render)
         # V4：不注入文件地图——它要回答的"有哪些文件、碰过几次"已由"段落 ＋ 检索窗口
         # ＋ 尾部职责表（按域列文件）"覆盖，而它随文件变动会作废信封（180~1,000 tok/次）。
-        file_map = [] if v4_enabled() else self._file_map_lines(organized_rounds or [])
+        file_map: list[str] = []
         if file_map:
             block.append(
                 "[历史涉及文件]（这些轮次的原文已整理收纳，修改前先 read_file "
@@ -424,7 +400,7 @@ class _AssemblyMixin:
         todo_lines = self._todo_tail_lines(view_name)
         if todo_lines:
             block = todo_lines + block
-        if v4_enabled() and self.task is not None and self._split_happened():
+        if self.task is not None and self._split_happened():
             identity = routing_module.identity_card(view_name, self.task.registry)
             if identity:
                 block = list(identity) + block
@@ -441,7 +417,7 @@ class _AssemblyMixin:
                     ] + index + block)
             if str(view_name or "") == views_module.MAIN_AGENT_ID:
                 block = self._route_hint_lines() + block
-        if v4_enabled() and deliver:
+        if deliver:
             thread_lines = self._thread_lines(view_name)
             if thread_lines:
                 block = thread_lines + block
@@ -498,7 +474,7 @@ class _AssemblyMixin:
         那条路不再走；fork 分支与 managed 分支现在都经这里，不再各漏一处。
         """
         cur = self._current_round_messages()
-        if v4_enabled() and str(view_name or "") != views_module.MAIN_AGENT_ID:
+        if str(view_name or "") != views_module.MAIN_AGENT_ID:
             return self._strip_router_steps(cur)
         return cur, None
 
@@ -520,196 +496,15 @@ class _AssemblyMixin:
         return bool(views_module.latest_domains(self.rounds))
 
     def _active_view(self) -> str:
-        """本轮生效的视图名（无标记或开关关闭时返回主 agent）。
+        """本轮生效的视图名（无标记时返回主 agent）。
 
-        缺省 = 主 agent = 今天的装配——这是"步 1 行为零变化"的实现点。
+        缺省 = 主 agent；对照组（`WOVRA_ACTIVE_VIEW`）已删，只剩标记这条路。
         """
-        from .. import routing as routing_module
-
-        if not routing_module.active_view_enabled():
-            return views_module.MAIN_AGENT_ID
         if self.current_round is None:
             return views_module.MAIN_AGENT_ID
         name = str(self.current_round.get("active_view") or "").strip()
         return name or views_module.MAIN_AGENT_ID
 
-    def _assemble_view_messages(
-        self, view_name: str, past: list[dict]
-    ) -> Optional[list[dict]]:
-        """按视图装配（纯函数派生，零 LLM）。返回 None 表示降级回旧路径。
-
-        这是"视图物化"的读取侧：视图字节不单独落盘，而是**从材料层确定性
-        派生**（同一份 rounds+registry 必得同一串字节，故可随时重建、不会
-        损坏），随轮持久化的只有 `active_view` 这一个标记。冻结性来自材料
-        的性质——本视图只含自己名下的块，别的域整理生效不会改到它的字节。
-        """
-        from .. import routing as routing_module
-
-        if self.task is None:
-            return None
-        domains = views_module.latest_domains(past)
-        if not domains:
-            return None  # 还没有分域产物：无机可用，降级回全量装配
-        index = views_module.block_index(past)
-        owners = views_module.ownership(domains, index)
-        hits = views_module.view_blocks_by_round(past, domains, view_name, index, owners)
-
-        msgs: list[dict] = []
-        # **系统提示词只留公共人设**（2026-09-15 修）：职责表原先拼在这里，
-        # 而它渲染每个域的文件清单/计数/状态——agent 在轮内边干边认领文件
-        # （ownership 落地）就改一次 → 它**之后的一切**（历史 + 当前轮，占
-        # prompt 的 90%+）随之作废：实测会话 0d3875 R7 09:20:11 命中 7.1%、
-        # 单次浪费 112K tok。职责表已挪进尾部运行时信封（高频变化状态放尾部，
-        # §19 布局纪律；`cli/prompt.py` 里本来就写着"全局职责表在尾部"）。
-        if self.system_prompt:
-            msgs.append({"role": "system", "content": self.system_prompt})
-
-        # [2] 本视图历史：命中轮才成段（轮头 + 用户块 → user；本域块 → assistant）
-        # 分档基准取自**本视图命中轮**（不是全局最新代次）：别的域整理不会
-        # 移动这条线，故本视图字节不因他人整理而漂（plan §2/§5.1 不变量）。
-        keep_min = views_module.view_keep_min(
-            rec["round"] for rec in hits.values()
-        )
-        for seq in sorted(hits):
-            rec = hits[seq]
-            r = rec["round"]
-            if r.get("merged_skip"):
-                # 合并组成员：组首（anchor）已把组内用户原文合并显示，
-                # 成员轮不再单独成段（2026-09-14 修：此前 [R1-2] 后面又跟
-                # 一个 [R2]，看起来既重复又乱）
-                continue
-            msgs.append({
-                "role": "user",
-                "content": "\n".join(self._view_round_head(r, rec, index)),
-            })
-            msgs.append({
-                "role": "assistant",
-                "content": "\n".join(
-                    self._view_round_detail(r, rec, index, keep_min)
-                ),
-            })
-        if not hits:
-            msgs.append({
-                "role": "user",
-                "content": "[本视图历史]（无——本域尚无命中轮）",
-            })
-
-        # [3] 身份与域卡
-        identity = routing_module.identity_card(view_name, self.task.registry)
-        if identity:
-            msgs.append({"role": "user", "content": "\n".join(identity)})
-
-        # [4] 运行时信封（绝对尾部）
-        block: list[str] = []
-        # **全局职责表**（跨 agent 唯一公共信息；路由与转交都以此为依据）：
-        # 放信封里而不是系统提示词——它是**高频变化状态**（每个域的文件清单/
-        # 计数/状态随轮内文件认领与归属落地随时变），信封不在历史里，改它只
-        # 作废信封本身（~1-2K），不会连累历史与当前轮（见系统段处的注释）。
-        # **分域后才注入**（2026-09-21）：没有别的 agent 时职责表只有 Main 一条、
-        # 索引只有 Main 自己——那是噪音，还会让模型以为有分工（见 V4 分支处的注释）。
-        resp = (routing_module.responsibility_lines(self.task.registry)
-                if self._split_happened() else [])
-        if resp:
-            block.append("[全局职责表]（跨 agent 唯一公共信息；"
-                         "路由与转交都以此为依据）")
-            block.extend(resp)
-            # **执行者索引**（事实态，2026-09-17 用户口径"做了吧"）：谁**实际**碰过哪些
-            # 文件、在哪些轮——零 LLM、从分块与 `route_to` 分段直接算，不采信模型的说法。
-            # 与上面那张声明态的职责表互补：找人问细节、把活转给谁，靠这张更准。
-            index = views_module.executor_index_lines(self.rounds)
-            if index:
-                block.append("[执行者索引]（事实态：谁实际碰过哪些文件 → 哪几轮；"
-                             "与上面的职责表对不上时，以这张为准）")
-                block.extend(index)
-        if str(view_name) == views_module.MAIN_AGENT_ID:
-            # 主 agent 起手：把规则层的起点建议摆给它（2026-09-12 用户口径：
-            # 每轮都是"主 agent 先触发 → 路由原话 → 子 agent 回复"）。
-            block.extend(self._route_hint_lines())
-        lines = self._todo_tail_lines(view_name)
-        if lines:
-            # 前置而不是**覆盖**（2026-09-12 修）：视图路径这里原写作
-            # `block = list(lines)`，于是只要有待办尾巴就把上面那条
-            # `[路由建议]` 丢掉——主 agent 明明有建议却看不到它，与全量
-            # 装配路径（`todo_lines + block`）不一致。
-            block = list(lines) + block
-        # **传话 / 对齐线程**（2026-09-12 用户口径：像聊天软件）：只把"发给我的"
-        # 消息摆进来，看不到对方历史；送达即清（收件箱是投递箱，`task.chat`
-        # 才是那条公开线程）。放在运行时信封里（绝对尾部），故投递只作废信封
-        # 本身，历史前缀不动。
-        thread_lines = self._take_thread_lines(view_name)
-        if thread_lines:
-            block = thread_lines + block
-        state = self.task.get_state()
-        node = next(
-            (d for d in domains if str(d.get("name")) == view_name), None
-        )
-        sharded = views_module.slice_state(
-            state, (node or {}).get("file_domains") or []
-        )
-        if sharded:
-            labels = {
-                "goal": "目标", "current_status": "现状", "escalations": "决策升级",
-                "experiments": "待办实验", "decisions": "已决策",
-                "known_issues": "已知问题", "open_questions": "待解决问题",
-            }
-            block.append("[本域账本]（按文件域切片；全局节永不切）")
-            for field, items in sharded.items():
-                block.append(
-                    f"{labels.get(field, field)}：" + "；".join(str(x) for x in items)
-                )
-        if block:
-            # **内容先备好、末尾再挂**（2026-09-15 修）：信封内容里 todo/状态/
-            # 文件地图/职责表都是**高频变化状态**，而它原先挂在 `cur_msgs`
-            # **之前**（与全量路径"信封绝对尾部"不一致）——信封一变，它后面的
-            # **整个当前轮**（长轮能占 prompt 的大头）随之作废。实测会话
-            # d9fde7 R4（视图路径、当前轮 13 万字符）：一次文件认领作废
-            # 152K tok；挂到绝对尾部后同样一次认领只作废信封本身（~1-2K）。
-            envelope: Optional[dict] = _runtime_reminder("\n\n".join(block))
-        else:
-            envelope = None
-        # 整条装配即将收尾、图片放最尾——视图路径的图片暂时不能放这里：
-        # 下面还要补协议缝（prev_tail / cur_msgs），会把 user 图片挤到中间。
-        # 故把图片留到 return 前追加（见本函数末尾）。
-        # 协议补缝（与主装配同款）：检查点轮边界的 tool_call 留在上一轮、
-        # 结果落在本轮开头，而视图历史全是 user/assistant 文本对——补上
-        # 上一轮的收尾 tool_call 原文，避免 tool 消息悬空被严格端点 400
-        cur_msgs = self._current_round_messages()
-        handoff: Optional[dict] = None
-        if view_name != views_module.MAIN_AGENT_ID:
-            # 接手方看到的当前轮里不能留"路由器那一步"（2026-09-12 实测缺陷，
-            # 见 `_strip_router_steps`）——那一步的回执会被接手方当成本轮答复。
-            cur_msgs, handoff = self._strip_router_steps(cur_msgs)
-        prev_tail = None
-        if past:
-            last_evs = past[-1].get("events") or []
-            if (last_evs and last_evs[-1]["message"].get("role") == "assistant"
-                    and last_evs[-1]["message"].get("tool_calls")):
-                prev_tail = last_evs[-1]["message"]
-        if cur_msgs and cur_msgs[0].get("role") == "tool":
-            if prev_tail is not None:
-                msgs.append(prev_tail)
-            else:
-                while cur_msgs and cur_msgs[0].get("role") == "tool":
-                    cur_msgs = cur_msgs[1:]
-        msgs.extend(cur_msgs)
-        if handoff is not None:
-            # 转交说明放在绝对尾部（runtime-reminder 通道）：接手方因此知道
-            # "这一轮为什么在我手上、用户原话在哪、要直接干活"。
-            msgs.append(
-                _runtime_reminder("\n".join(self._handoff_lines(view_name, handoff)))
-            )
-        if envelope is not None:
-            # **绝对尾部**（与全量装配路径同口径）：信封是高频变化状态（todo/
-            # 本域账本/职责表每步都可能变），放最后 = 变一次只作废它自己。
-            msgs.append(envelope)
-        # 图片注入：必须最后一条（协议缝与转交说明都已就位），见 `_eye_image_message`
-        attach = self._attachment_message()
-        if attach is not None:
-            msgs.append(attach)
-        eye = self._eye_image_message()
-        if eye is not None:
-            msgs.append(eye)
-        return msgs
 
     def _fork_baseline(self, view_name: str, past: list[dict]) -> Optional[list[dict]]:
         """fork 过的子 agent 的**基线**：自己还在动的轮全量 ＋ 其余的轮一段话（V4 §3.8）。

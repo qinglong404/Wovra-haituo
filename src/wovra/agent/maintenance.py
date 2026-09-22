@@ -22,7 +22,6 @@ from ..task import _PATCH_LIST_FIELDS
 from . import note as note_module
 from .support import (
     MODE_MANAGED,
-    v4_enabled,
     compress_threshold,
     _clip_quote,
     maint_tools,
@@ -366,8 +365,8 @@ class _MaintenanceMixin:
             # 过，挡掉本次会话第一次补整理（F 组实证：6 轮 pending 续跑，
             # R7/R8 闭合被连挡，压缩迟迟不开始）。
             return  # 两次维护之间至少安静 _org_cooldown 轮，防高频
-        if v4_enabled():
-            # V4：写＝水位处**攒批结算**（一批轮一次调用，§6.1），水位只驱动这两件事
+        if True:      # 对照组已删：只剩"水位处攒批结算"这一条路
+            # 写＝水位处**攒批结算**（一批轮一次调用，§6.1），水位只驱动这两件事
             # ＋ 结构树——不再跑整理那一路（org 那套成为历史）。换档在同一次轮闭合里
             # 由 `close_round` 的 `_advance_fold_line` 接手，读的就是刚写下的产物。
             #
@@ -464,8 +463,8 @@ class _MaintenanceMixin:
             # 故不复制一份条件，直接委托——两处口径不可能再走岔。
             self._maybe_organize_batch()
             return
-        if v4_enabled():
-            # V4 收尾：绕开水位闸门，把还没结算的轮一次补齐 ＋ 补一次分域分析。
+        if True:      # 对照组已删：只剩"V4 收尾"这一条路
+            # 绕开水位闸门，把还没结算的轮一次补齐 ＋ 补一次分域分析。
             # 仍走追加式调用（不动历史字节、不断前缀）。
             self._settle_round_notes()
             self._maybe_split_v4()
@@ -1310,7 +1309,7 @@ class _MaintenanceMixin:
                     )
                     landed += 1
                 continue
-            if v4_enabled():
+            if True:      # 对照组已删：只剩"增量演进"这一条路
                 # **增量演进**（2026-09-17 用户口径："只有后面不得不分时才分这么细……名字即身份"）：
                 # V4 不再"重划 + 两级替换"——按**名字**匹配既有条目就地更新（保留 id 与身份），
                 # 新名字才发新 id（发最小空闲字母，不用位置），**不退休任何既有条目**。
@@ -2018,8 +2017,8 @@ class _MaintenanceMixin:
                 base_messages or self._org_fallback_base(rounds)
             )
 
-        if v4_enabled():
-            # V4：输入只有**活性文件**（路径 ＋ 首行说明）——没有块地图、没有用户块/
+        if True:      # 对照组已删：分裂输入只有活性文件这一条路
+            # 输入只有**活性文件**（路径 ＋ 首行说明）——没有块地图、没有用户块/
             # 环境块/保底块、没有非 LIVE 挂载、没有视图水位；其余全由代码算。
             all_ids: set = set()      # V4 输入里没有块，块引用校验自然空过
             # 归属落地仍要这两张表（按路径机械绑定），但它们**不进输入**。
@@ -3890,15 +3889,13 @@ class _MaintenanceMixin:
             item["tokens"] = base
             item["degraded"] = True
             try:
-                msgs = (self._fork_baseline(name, self.rounds)
-                        if v4_enabled()
-                        else self._assemble_view_messages(name, self.rounds))
+                msgs = self._fork_baseline(name, self.rounds)
             except Exception:  # noqa: BLE001——派生失败退回材料口径（带标注）
                 msgs = None
             if msgs:
                 item["tokens"] = int(self._estimate_messages(msgs))
                 item["degraded"] = False
-            elif v4_enabled():
+            else:
                 # 未 fork 的 agent → 与共享装配逐字节相同（不是"派生失败"）
                 try:
                     item["tokens"] = int(self._estimate_messages(

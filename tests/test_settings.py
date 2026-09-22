@@ -136,9 +136,9 @@ def test_apply_secret_blank_keeps_and_nul_clears(monkeypatch, tmp_path):
 def test_apply_normalises_bool(monkeypatch, tmp_path):
     p = _env(tmp_path)
     monkeypatch.setenv("WOVRA_ENV_FILE", str(p))
-    settings_module.apply({"WOVRA_V4": "off"})
-    assert envfile.load_pairs(p)["WOVRA_V4"] == "0"
-    assert os.environ["WOVRA_V4"] == "0"
+    settings_module.apply({"WOVRA_ROUND_NOTE": "off"})
+    assert envfile.load_pairs(p)["WOVRA_ROUND_NOTE"] == "0"
+    assert os.environ["WOVRA_ROUND_NOTE"] == "0"
 
 
 def test_every_spec_key_is_documented_in_env_example():

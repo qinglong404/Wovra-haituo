@@ -55,20 +55,6 @@ def context_limit() -> int:
     return _env_int("WOVRA_CONTEXT_LIMIT", 1000000)
 
 
-def v4_enabled() -> bool:
-    """V4 行为开关（默认开）。
-
-    三件事一起生效：① **取消重组**（所有 agent 看同一份共享历史，不再按域重切）；
-    ② **整理停用**（每轮的叙事由轮闭合处的 note 承担，org 那一路不再跑）；
-    ③ **分域按活性文件画树**（不再带块地图/块归属）。
-    `WOVRA_V4=0` 退回旧链路（对照与回滚用）——**这条对照组正在拆**（2026-09-22 用户口径），
-    拆完这个函数连同分支一起删。
-    """
-    return (os.environ.get("WOVRA_V4", "1") or "1").strip().lower() not in (
-        "0", "false", "no", "off",
-    )
-
-
 def compress_threshold() -> float:
     """窗口保底折叠阈值（占窗口比例）。"""
     return _env_float("WOVRA_COMPRESS_THRESHOLD", 0.8)

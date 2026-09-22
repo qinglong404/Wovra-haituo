@@ -554,9 +554,8 @@ def report(task_id: str) -> None:
 
 def _v4_on() -> bool:
     """V4 开关（取消重组 ＋ 整理停用）：仪器据此换压缩口径。"""
-    from wovra.agent.support import v4_enabled
 
-    return v4_enabled()
+    return True      # 对照组已删：只剩当前这一版
 
 
 def main() -> int:

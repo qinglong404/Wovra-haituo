@@ -66,7 +66,6 @@ def main() -> int:
                     help="新建一个空会话真跑 N 轮（验证'每轮一段话 → 换档 → 段落进装配'整条链）")
     args = ap.parse_args()
 
-    os.environ["WOVRA_V4"] = "1"          # 取消重组 ＋ 整理停用 ＋ 分域按活性文件
     if args.fresh:
         return _fresh(args)
     src = task_module.TASKS_ROOT / args.session_id

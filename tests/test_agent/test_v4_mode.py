@@ -15,7 +15,6 @@ from ._helpers import _StubLLM
 
 
 def _agent(monkeypatch, tmp_path, rounds, **agent_kw):
-    monkeypatch.setenv("WOVRA_V4", "1")
     monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
     task = Task.create(goal="g")
     task.rounds = rounds
@@ -46,19 +45,6 @@ def _rounds_with_file(path: str, seq: int = 1) -> list[dict]:
         ],
         "refined_index": {}, "end_state": "completed", "org_state": "",
     }]
-
-
-def test_v4_skips_view_divergence(monkeypatch, tmp_path):
-    """取消重组：V4 下不再走视图分化装配（所有 agent 看同一份共享历史）。"""
-    agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("a.py"))
-    monkeypatch.setattr(agent, "_active_view", lambda: "A")
-
-    def boom(*_args, **_kwargs):
-        raise AssertionError("V4 下不该走视图分化装配")
-
-    monkeypatch.setattr(agent, "_assemble_view_messages", boom)
-    text = "\n".join(str(m.get("content")) for m in agent._assemble_messages())
-    assert "写好了" in text          # 共享历史在
 
 
 def test_v4_does_not_run_organization_but_does_split(monkeypatch, tmp_path):
@@ -902,8 +888,6 @@ def test_spawned_agent_gets_its_duty_from_its_own_round(monkeypatch, tmp_path):
 def test_serve_meta_exposes_awaiting_user(monkeypatch):
     """`awaiting_user` 上屏：serve 的轮元数据要把它透出去（前端据此渲染 ⏳ 行）。"""
     from wovra import serve as serve_module
-
-    monkeypatch.setenv("WOVRA_V4", "1")
     meta = serve_module._round_meta({
         "seq": 1, "folded": False, "org_state": "", "events": [],
         "note": {"seq": 1, "sentence": "给了八条", "failures": [],

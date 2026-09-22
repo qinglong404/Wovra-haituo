@@ -105,8 +105,6 @@ SPECS: tuple[Spec, ...] = (
     Spec("WOVRA_NOTE_BATCH_MAX", "单批结算轮数", "maint", "int", "12", lo=1, hi=200),
     Spec("WOVRA_MAINT_TIMEOUT", "维护硬上限（秒）", "maint", "float", "900",
          lo=1, hi=7200),
-    Spec("WOVRA_V4", "V4 上下文模型", "maint", "bool", "1",
-         hint="0=退回旧链路（按域重组 + 整理演进）"),
     Spec("WOVRA_MAINT_NARROW_TOOLS", "维护收窄工具集", "maint", "bool", "0",
          hint="1=维护调用只带出口工具（会打散前缀缓存，默认关）"),
     # ---- 工具与输出 ----

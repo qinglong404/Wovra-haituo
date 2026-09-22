@@ -12,40 +12,6 @@ from wovra.task import Task
 # 共享夹具/工具（_helpers.py 是原文件的公共头部）
 from ._helpers import *  # noqa: F401,F403
 
-def test_open_round_merges_interrupted_runs(monkeypatch, tmp_path):
-    """轮闭合规则：中断/异常不闭合 Round，多条用户输入并入同一开放轮。"""
-    monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
-    org_json = json.dumps({
-        "rounds": [{
-            "seq": 1,
-            "normalized_user_input": "用户想把 ICP 调试完（合并了两条输入的意图）",
-            "refined_index": [],
-        }],
-        "state_patch": {},
-    }, ensure_ascii=False)
-    responses = [
-        [_chunk(_delta(content="继续干"))],
-        [_chunk(_delta(content=org_json))],
-    ]
-    task = Task.create(goal="ICP 调试")
-    agent = Agent(llm=_StubLLM(responses), tools=[], task=task, org_watermark=0, org_grace_rounds=0, org_cooldown_rounds=0)
-
-    # 第一次 run 模拟被中断：不闭合（仅持久化，轮保持开放）
-    agent._open_or_reuse_round("开始调试 ICP")
-    agent._record_event("user", {"role": "user", "content": "开始调试 ICP"})
-    agent.finalize_round("open")
-    # 第二次 run 续上同一个开放轮直到最终回答
-    agent.run("继续，把 ICP 调试完")
-
-    assert len(task.rounds) == 1  # 两条输入属于同一个 Round
-    user_events = [e for e in task.rounds[0]["events"] if e["type"] == "user"]
-    assert len(user_events) == 2  # 两条原始输入都保留为事件
-    # 整理产物：合并澄清后的意图覆盖整个开放轮（暂存生效后可见）
-    agent._promote_org_results()
-    assert task.rounds[0]["user_input"]["normalized"] == "用户想把 ICP 调试完（合并了两条输入的意图）"
-    assert task.rounds[0]["end_state"] == "completed"
-
-
 def test_agent_records_events_into_task(monkeypatch, tmp_path):
     from wovra import task as task_module
     from wovra.task import Task
@@ -273,31 +239,6 @@ def test_new_input_into_open_round_also_gets_a_fresh_budget(monkeypatch, tmp_pat
     assert len(task.rounds) == 1                   # 没新开一轮
     assert task.rounds[-1]["end_state"] == "completed"
     assert task.rounds[-1]["steps_used"] == 2
-
-
-def test_step_count_excludes_organization_calls(monkeypatch, tmp_path):
-    """步数只统计干活的步；整理成本走维护账本，随 usage 行落盘不漏记。"""
-    monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
-    org_json = json.dumps({
-        "rounds": [{"seq": 1, "normalized_user_input": "意图", "refined_index": []}],
-        "state_patch": {"completed": ["完成"]},
-    }, ensure_ascii=False)
-    responses = [
-        [_chunk(_delta(content="干完了"))],
-        # 整理调用（水位触发时同步执行），带 usage 验证分账
-        [_chunk(_delta(content=org_json)), _chunk(usage=_usage(60, 30, 90))],
-    ]
-    task = Task.create(goal="目标")
-    agent = Agent(llm=_StubLLM(responses), tools=[], task=task, org_watermark=0, org_grace_rounds=0, org_cooldown_rounds=0)
-
-    agent.run("问")
-
-    assert agent.last_stats["llm_calls"] == 1  # 只有干活的 1 步
-    assert agent.last_stats["total_tokens"] == 0  # 整理成本不混进干活的账
-    assert agent.last_maint["organization"]["total"] == 90  # 记账时取走的快照（展示层用）
-    recorded = [e for e in task.history if e["kind"] == "usage"][-1]["detail"]
-    assert "org=90" in recorded  # usage 记账发生在 drain 之后，成本落盘
-    assert agent.drain_maintenance_usage()["organization"]["total"] == 0  # 账已清零不重复记
 
 
 def test_task_state_wrapped_in_runtime_reminder_envelope(monkeypatch):

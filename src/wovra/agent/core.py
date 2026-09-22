@@ -26,7 +26,6 @@ from .. import views as views_module
 from .support import (
     MODE_MANAGED,
     _MAINTENANCE_PURPOSES,
-    v4_enabled,
     context_limit as _env_context_limit,
     fold_target as _env_fold_target,
     image_view_hard as _env_image_views_max,
@@ -594,7 +593,7 @@ class _CoreMixin:
         target = round_ if round_ is not None else self.current_round
         if target is None:
             return views_module.MAIN_AGENT_ID
-        if self.task is None or not routing_module.active_view_enabled():
+        if self.task is None:
             target["active_view"] = views_module.MAIN_AGENT_ID
             target["route_hint"] = {}
             return views_module.MAIN_AGENT_ID
@@ -663,7 +662,7 @@ class _CoreMixin:
         """
         from .. import routing as routing_module
 
-        if self.task is None or not routing_module.active_view_enabled():
+        if self.task is None:
             return 0
         if not views_module.latest_domains(self.rounds):
             return 0
@@ -869,10 +868,9 @@ class _CoreMixin:
         """
         if self.task is None or self.current_round is None:
             return False
-        if v4_enabled():
-            # V4：这份地图（追加进历史那条）与"段落 ＋ 尾部职责表"重复，且它一变就是
-            # 一次历史追加（前缀变化）——停用。
-            return False
+        # 这份地图（追加进历史那条）与"段落 ＋ 尾部职责表"重复，且它一变就是一次历史
+        # 追加（前缀变化）——**停用**（对照组删除后，这里只剩这一条口径）。
+        return False
         subs = [e for e in (self.task.registry or [])
                 if isinstance(e, dict) and e.get("name")
                 and str(e.get("id") or "") != registry_module.MAIN_AGENT_ID]

@@ -92,7 +92,6 @@ def main() -> int:
     task_module.TASKS_ROOT = ROOT
     task = task_module.Task.load(args.session_id)
 
-    os.environ["WOVRA_V4"] = "1"
     os.environ["WOVRA_ROUND_NOTE"] = "1"
     agent = _build_agent(task, mode=task.mode or MODE_MANAGED, async_organization=False)
     agent.rounds = task.rounds

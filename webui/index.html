@@ -2807,7 +2807,7 @@ async function ensureViewSizes(force){
     const d=await api(`/api/sessions/${want}/view-sizes`);
     if(CUR!==want)return;                // 期间切走了：结果已过期，丢掉
     /* **`forked` 必须一起存**（2026-09-21 修）：后端给出的三个标志是一组
-       （`shared`＝所有 agent 同一份／`forked`＝首次激活后各自一份／两者皆假＝旧链路
+       （`shared`＝所有 agent 同一份／`forked`＝首次激活后各自一份。旧链路口径已删，
        按域重组）。此前只存了 `shared`，`forked` 被丢掉 → `VIEWSIZES.forked` 恒假 →
        有 agent 真的 fork 过之后，状态栏、结构树、注册表仍按"共享上下文"渲染
        （用户："现在不是A在工作了吗？"——A 确实在干，是显示没跟上）。 */
@@ -4201,7 +4201,7 @@ function ctxMsgHtml(messages){
   }).join('')||'<div class="empty">空</div>';
 }
 async function openPendingView(name){
-  // 上下文预览抽屉：共享历史（V4）／各自上下文（fork 后）／旧链路按域视图
+  // 上下文预览抽屉：共享历史／各自上下文（fork 后）——旧链路按域视图已删
   $('#drawer').classList.add('open');$('#mask').classList.add('open');
   $('#d-title').textContent='上下文（V4：共享历史 / 各自上下文）';
   $('#d-sub').textContent='装配中…';
