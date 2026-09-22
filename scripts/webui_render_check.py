@@ -1617,9 +1617,10 @@ META.round_list = [{seq:7, active_view:'Main', events:4, steps_used:2}];
 
 function DOC_HAS_LIVEBOX(){ return !!DOM.content.querySelector('.livebox'); }
 
-console.log('场景 AR｜分域状态落到轮头：待生效 / 已回入水位都要看得见');
+console.log('场景 AR｜分域状态落到轮头：已回入水位 / 失败看得见，待生效已取消');
 // 2026-09-15：维护状态原先只写 history（并发写时会被覆盖），现在落到轮的
-// `split_state` 并由 serve 透出——轮头要有 chip，否则用户只能看到"分域没结束"。
+// `split_state` 并由 serve 透出——轮头要有 chip。2026-09-22 用户口径：
+// "分域待生效去掉，没有用了"——ready/deferred 不再显示 chip。
 resetLive();
 CONV = {session:'s1', seqs:[7], cache:{7:{seq:7, blocks:[], events:[
   {id:'R7-E01', type:'user', role:'user', content:'干活', time:''},
@@ -1629,7 +1630,12 @@ META.round_list = [{seq:7, active_view:'Main', events:2, steps_used:1,
 drawConv(DOM.content, false);
 {
   const html = String(DOM.content.innerHTML || '');
-  if (!/分域待生效/.test(html)) problems.push('AR: split_state=deferred 没显示"分域待生效"');
+  if (/分域待生效/.test(html)) problems.push('AR: split_state=deferred 不该再显示"分域待生效"');
+  META.round_list = [{seq:7, active_view:'Main', events:2, steps_used:1,
+                      org_state:'done', split_state:'ready'}];
+  drawConv(DOM.content, false);
+  const html1 = String(DOM.content.innerHTML || '');
+  if (/分域待生效/.test(html1)) problems.push('AR: split_state=ready 不该再显示"分域待生效"');
   META.round_list = [{seq:7, active_view:'Main', events:2, steps_used:1,
                       org_state:'done', split_state:'stale'}];
   drawConv(DOM.content, false);
@@ -1640,7 +1646,7 @@ drawConv(DOM.content, false);
   drawConv(DOM.content, false);
   const html3 = String(DOM.content.innerHTML || '');
   if (/分域/.test(html3)) problems.push('AR: split_state=done 不该再显示分域 chip');
-  console.log(`   AR deferred=${/分域待生效/.test(html)} stale=${/已回入水位/.test(html2)} done静默=${!/分域/.test(html3)}`);
+  console.log(`   AR ready静默=${!/分域待生效/.test(html1)} deferred静默=${!/分域待生效/.test(html)} stale=${/已回入水位/.test(html2)} done静默=${!/分域/.test(html3)}`);
 }
 
 console.log('场景 AM｜续轮：直播块必须挂在"最后一段"，不许跑到用户消息上面');
@@ -2487,6 +2493,12 @@ console.log('场景 AU｜时间线卡片要带上**与对话流轮头同一套**
   }
   if (!html.includes('产物里的 R2 不在这批轮里'))
     problems.push('AU: 分域失败的原因没挂进 title');
+  if (html.includes('分域待生效'))
+    problems.push('AU: 时间线不该再显示"分域待生效"（seq1 是 ready，用户 2026-09-22 口径）');
+  if (!html.includes('title="把 attach 端点加到 serve.py"'))
+    problems.push('AU: 段落行 hover 没显示每轮一段话的具体内容');
+  if (html.includes('title="每轮一段话：'))
+    problems.push('AU: 段落行 hover 还是旧说明文案（要具体内容）');
   if (html.includes('已折叠'))
     problems.push('AU: 又冒出"已折叠"——折叠要并进整理状态，不单列（用户口径）');
   console.log('   AU 时间线徽标：' + brief.slice(0, 150));

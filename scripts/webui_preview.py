@@ -100,6 +100,24 @@ BOOT = {
     "project": ("setTimeout(function(){ META = DATA.meta; CUR = DATA.meta.id;"
                 " TREE = DATA.tree; VIEWSIZES = DATA.views || null;"
                 " buildReg(); renderHeader(); setTab('project'); }, 80);"),
+    # **对话流（2026-09-22）**：轮头徽标区——ready/deferred 不再显示"分域待生效"，
+    # 段落行 hover 显示每轮一段话的具体内容（肉眼核对徽标区清不清净）
+    "conv-split": ("setTimeout(function(){ META = DATA.meta; CUR = DATA.meta.id;"
+                   " CONV = {session:'s1', seqs:[7], cache:{7:{seq:7, blocks:[], events:["
+                   "{id:'R7-E01',type:'user',role:'user',content:'干活',time:''},"
+                   "{id:'R7-E02',type:'final_answer',role:'assistant',agent:'Main',content:'完成',time:''}]}}};"
+                   " META.round_list = [{seq:7, active_view:'Main', events:2, steps_used:1,"
+                   " org_state:'done', split_state:'deferred',"
+                   " note:{seq:7, sentence:'把待生效徽标去掉、气泡显示每轮一段话的具体内容',"
+                   " executor:'Main', failures:[]}, awaiting_user:'', note_state:'done'}];"
+                   " renderConv($('#content')); }, 80);"),
+    # **时间线（2026-09-22）**：同一轮在时间线卡片里，待生效徽标同样不显示
+    "tl-split": ("setTimeout(function(){ META = DATA.meta; CUR = DATA.meta.id;"
+                 " META.round_list = [{seq:7, active_view:'Main', aid:'Main', landing:'Main',"
+                 " events:2, steps_used:1, org_state:'done', split_state:'ready', stage:0,"
+                 " note:{seq:7, sentence:'时间线卡片：待生效徽标去掉、气泡显示具体内容',"
+                 " executor:'Main', failures:[]}}];"
+                 " renderTimeline($('#content')); }, 80);"),
 }
 
 

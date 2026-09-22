@@ -1203,12 +1203,10 @@ function renderTab(){
 }
 
 /* 分域状态徽标（2026-09-15）：维护把状态落到轮上（`split_state`），这里显示成轮头 chip。
-   "待生效"=产物就绪但还在等轮闭合（口径：生效都在轮边界）；"已回入水位"=材料过期、
-   下批重整（不是根基缺陷）。 */
+   ready/deferred（旧"待生效"）2026-09-22 起不再显示（用户："分域待生效去掉，没有用了"）；
+   "已回入水位"=材料过期、下批重整（不是根基缺陷）。 */
 const SPLIT_BADGE={
   running:['<span class="seg" title="分域分析进行中：模型正在产出域树（与整理同一次维护的第二阶段）">分域中…</span>',''],
-  ready:['<span class="seg" style="color:var(--gold)" title="分域产物已就绪，等待本轮闭合后生效（生效只在轮边界，轮内不改历史字节）">分域待生效</span>',''],
-  deferred:['<span class="seg" style="color:var(--gold)" title="分域产物已就绪；有轮正在进行，按轮边界纪律等它闭合后生效">分域待生效</span>',''],
   stale:['<span class="seg bad" title="分域产物按旧材料做的、已过期：批次已回入水位，下批重整（不是根基缺陷，无需人工介入）">分域过期·已回入水位</span>',''],
   rejected:['<span class="seg bad" title="分域产物被拒收（根基缺陷：文件重叠/空域等），需人工查整理/分域">分域被拒收</span>',''],
   skipped:['<span class="seg" title="本次未分域：产物被截断或覆盖不全（不可信），已放弃——保留整理后的结构，等下一次水位再判断是否分域（口径：错误分域不如不分域）">本次未分域</span>',''],
@@ -3466,7 +3464,8 @@ function noteLinesHtml(row){
   const parts=((row.noteSegments||[]).length?row.noteSegments:[row.note]).filter(x=>x&&x.sentence);
   let html=parts.map(pt=>{
     const exec=String(pt.executor||''),nf=((pt.failures||[]).length);
-    return `<div class="sysline" style="text-align:left" title="每轮一段话：这一步的机械事实由代码给锚、模型写成一句话；整理之后它就是装配里的那一段（一轮多 agent 就分段拼接）">◆ ${exec&&exec!=='Main'?`〔${esc(exec)}〕`:''}${esc(String(pt.sentence||''))}${nf?` <span style="color:var(--gold)">⚠ ${nf} 条失败</span>`:''}</div>`;
+    const tip=String(pt.sentence||'').slice(0,300);
+    return `<div class="sysline" style="text-align:left" title="${esc(tip)}">◆ ${exec&&exec!=='Main'?`〔${esc(exec)}〕`:''}${esc(String(pt.sentence||''))}${nf?` <span style="color:var(--gold)">⚠ ${nf} 条失败</span>`:''}</div>`;
   }).join('');
   const waiting=String(row.awaitingUser||(row.note&&row.note.awaiting_user)||'').trim();
   if(waiting)html+=`<div class="sysline" style="text-align:left" title="这一轮结尾把选项摆给用户了——下一轮要从这里接着聊（防脱节）">⏳ 等你答复：${esc(waiting)}</div>`;
