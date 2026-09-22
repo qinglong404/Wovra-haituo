@@ -1042,6 +1042,10 @@ class _MaintenanceMixin:
                 )
         if self._open_round_on_disk() is None:
             self._advance_fold_line(with_catch_up=True)
+            try:
+                self._refresh_view_observations()   # 折档改了共享线 → 观测跟着重算
+            except Exception:  # noqa: BLE001
+                pass
 
     def _product_parent_id(self, parent: str) -> str:
         """产物挂在哪条职责线下（嵌套分裂时 = 被再裂的那个子域条目 id）。"""

@@ -993,3 +993,60 @@ def test_main_router_sees_paragraphs_not_raw_work(monkeypatch, tmp_path):
     agent.messages = [e["message"] for e in agent.current_round["events"]]
     worker = _json.dumps(agent._assemble_messages(deliver=False), ensure_ascii=False)
     assert "write_file" in worker, "干活的 agent 该看到自己那几轮的原文"
+
+
+def test_view_observations_refresh_when_material_changes_under_an_agent(monkeypatch, tmp_path):
+    """观测量要在"材料变了"的边界重算（2026-09-21 用户："上下文窗口显示延迟"）。
+
+    `ctx_cur` 原先只在**它自己真装配**时更新——折档/落地/改名/回落之后它本人没跑，
+    界面就一直挂着旧数（实测会话 20260918-165925-fe2e72：真实 7.8K 却显示 113.6K，
+    不整页刷新永不更新）。口径与显示侧一致：主 agent → 共享那条线；已激活 → 它自己的
+    fork 基线；**未激活的不动**（显示侧据此说"未激活（零成本待命）"）。
+    """
+    rounds = _rounds_with_file("src/a.py", 1) + _rounds_with_file("src/b.py", 2)
+    for r in rounds:
+        r["note_state"] = "done"
+        r["note"] = {"seq": r["seq"], "sentence": f"R{r['seq']} 一句话",
+                     "failures": [], "awaiting_user": ""}
+        r["active_view"] = "附件"
+    agent, task = _agent(monkeypatch, tmp_path, rounds)
+    task.registry.append({"id": "A", "name": "附件", "files": ["src/a.py"],
+                          "status": "active", "forked_at": 1,
+                          "ctx_cur": 999999, "ctx_peak": 999999, "window": 1000000})
+    task.registry.append({"id": "B", "name": "后端", "files": ["src/b.py"],
+                          "status": "active", "ctx_cur": 0, "window": 0})
+    agent.rounds = rounds
+    agent.current_round = None
+    agent.last_context_estimate = 4242          # 水位判定用的值，巡检不许碰
+
+    agent._refresh_view_observations()
+    # **先验这条**：下面几条断言自己会调 `_assemble_messages`（那会改写它），顺序不能反
+    assert agent.last_context_estimate == 4242, "巡检不许动水位判定用的体量"
+
+    a = next(e for e in task.registry if e["id"] == "A")
+    b = next(e for e in task.registry if e["id"] == "B")
+    main = next(e for e in task.registry if e["id"] == "Main")
+    assert a["ctx_cur"] == agent._estimate_messages(agent._fork_baseline("附件", rounds))
+    assert a["ctx_cur"] < 999999, "旧的大数没被重算掉（界面会一直挂着它）"
+    assert main["ctx_cur"] == agent._estimate_messages(
+        agent._assemble_messages(deliver=False))
+    assert b["ctx_cur"] == 0, "未激活的不该被写数（显示侧要说'未激活'）"
+    assert a["window"] and int(a["window"]) > 0
+
+
+def test_close_round_recomputes_view_observations(monkeypatch, tmp_path):
+    """轮闭合收尾要顺手重算观测量——否则折档/回落后界面还挂着旧数（不刷新不动）。"""
+    import json as _json
+
+    agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("src/a.py"))
+    calls = []
+    real = agent._refresh_view_observations
+
+    def spy():
+        calls.append(1)
+        return real()
+
+    monkeypatch.setattr(agent, "_refresh_view_observations", spy)
+    agent._open_or_reuse_round("干活")
+    agent.close_round()
+    assert calls, "close_round 没有重算观测量（折档/回落后界面会一直显示旧数）"

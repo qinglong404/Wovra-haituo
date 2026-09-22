@@ -948,6 +948,61 @@ class _CoreMixin:
         （2026-09-12 用户纠正：展示口径应为 16.8K/1M，而不是 /100K）。"""
         return int(self.context_limit)
 
+    def _refresh_view_observations(self) -> int:
+        """把各 agent 的 `ctx_cur` 重算成**"它现在会看到多少"**（纯函数、零 LLM）。
+
+        为什么需要（2026-09-21 用户："咋感觉上面的上下文窗口，怎么又慢了一拍，现在被 A
+        也被压缩了，怎么看上下文窗口现在还是 11% 的量"）：`ctx_cur` 原先**只在它自己真装配
+        时**更新——材料在它脚下变了（折档、分裂落地、改名、回落）它却不知道，界面上就一直
+        挂着旧数。实测会话 20260918-165925-fe2e72：折档 + 改名之后 A 的真实上下文是 7.8K，
+        界面还写着 113.6K（11%），**不整页刷新永远不更新**。
+
+        口径与显示侧一致（`renderCtxbar` 的 fork 支路）：
+        * 主 agent → 共享那条线（它不 fork，看到的永远是公共上下文）；
+        * 已激活（`forked_at > 0`）的子 agent → 它的 fork 基线；
+        * **未激活的不动**（留 0）——显示侧据此说"未激活（零成本待命）"，不是"没数据"。
+
+        只在本轮材料**变过**的边界调（轮闭合、维护补齐）：那时旧观测已经不代表任何东西了，
+        重算一次（毫秒级）比让界面骗人便宜。**不动 `last_context_estimate`**——水位判定用的
+        是"本轮真实装配体量"，不能被这趟巡检带偏。
+        """
+        if self.task is None:
+            return 0
+        saved = self.last_context_estimate
+        try:
+            rounds = self.rounds or []
+            shared_tok = 0
+            try:
+                shared_tok = self._estimate_messages(self._assemble_messages(deliver=False))
+            except Exception:  # noqa: BLE001——量不出来就保持原值，不写坏观测
+                return 0
+            updated = 0
+            for entry in (self.task.registry or []):
+                if not isinstance(entry, dict):
+                    continue
+                eid = str(entry.get("id") or "")
+                if eid == registry_module.MAIN_AGENT_ID:
+                    tok = shared_tok
+                elif int(entry.get("forked_at") or 0) > 0:
+                    base = None
+                    try:
+                        base = self._fork_baseline(str(entry.get("name") or ""), rounds)
+                    except Exception:  # noqa: BLE001
+                        base = None
+                    tok = self._estimate_messages(base) if base else shared_tok
+                else:
+                    continue                    # 未激活：留 0，显示侧说"未激活"
+                if int(entry.get("ctx_cur") or 0) != int(tok):
+                    entry["ctx_cur"] = int(tok)
+                    updated += 1
+                if int(tok) > int(entry.get("ctx_peak") or 0):
+                    entry["ctx_peak"] = int(tok)
+                if not int(entry.get("window") or 0):
+                    entry["window"] = self._agent_window()
+            return updated
+        finally:
+            self.last_context_estimate = saved
+
     def _touch_view_context(self, view: str, size: int) -> None:
         """记下某视图这次装配的体量（3a：每个 agent 自己的上下文与占比）。
 
@@ -1340,6 +1395,13 @@ class _CoreMixin:
             try:
                 self._maybe_fall_back_to_public(closed[-1] if closed else None)
             except Exception:  # noqa: BLE001——回落失败不影响闭合
+                pass
+            # **各 agent 的上下文观测量重算一次**（2026-09-21）：上面的整理/生效/折档/回落
+            # 都在改"它现在会看到多少"，而这几个 agent 本人没跑——不重算，界面就一直挂着旧数，
+            # 非要整页刷新才动（用户："上下文窗口显示延迟"；实测真实 7.8K 却显示 113.6K）。
+            try:
+                self._refresh_view_observations()
+            except Exception:  # noqa: BLE001——量体量失败不该影响闭合
                 pass
         self._round_schemas = None          # 轮闭合：解冻（下一轮按新阶段重新冻结）
 
