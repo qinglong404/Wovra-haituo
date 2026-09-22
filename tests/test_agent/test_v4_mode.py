@@ -109,6 +109,36 @@ def test_v4_split_reads_live_files_not_block_map(monkeypatch, tmp_path):
     assert any(str(e.get("name")) == "A" for e in (task.registry or []))   # 产物落注册表
 
 
+def test_forked_agent_gets_the_same_tail_envelope(monkeypatch, tmp_path):
+    """**fork 过的 agent 也要拿到尾部信封**（2026-09-22 用户："不是有 todo 吗？咋不用呢？"）。
+
+    原先 fork 那条路**直接 return**：凡激活过的子 agent，手上只有"自己的轮 ＋ 别人的段落"，
+    拿不到 `[todo]`/账本（`[任务状态]`）、身份卡、职责表、执行者索引、传话、文件变更通知，
+    连用户粘贴的附件与刚看到的图都送不到——计划与拍板无处可查，只能每步在思考里重推
+    （实测 R7：41 步、思考 213,551 字符、27.5 分钟）。这里钉住"两条路同一套尾部"。
+    """
+    rounds = [_round_writing(1, "a/one.py"), _round_writing(2, "a/two.py")]
+    agent, task = _agent(monkeypatch, tmp_path, rounds)
+    task.registry.append({"id": "A", "name": "甲", "files": ["a/one.py", "a/two.py"],
+                          "forked_at": 1})
+    # 账本里放一条"已决策"，todo 里放一个进行中的阶段——这两样必须能进它的上下文
+    task.task_state = {"goal": "把甲这条线做完",
+                       "decisions": ["甲的口径按 X（R1·Main）"]}
+    task.todo = {"milestone": {"goal": "甲第一阶段", "acceptance": ["跑通"],
+                               "status": "active"},
+                 "steps": [{"text": "先改 a/one.py", "done": False}]}
+    rounds[1]["active_view"] = "甲"
+    agent.rounds = rounds
+    agent.current_round = rounds[1]
+    agent.messages = []
+
+    text = json.dumps(agent._assemble_messages(deliver=False), ensure_ascii=False)
+
+    assert "[任务状态]" in text, "账本（已决策/已知问题）没进 fork 过的 agent"
+    assert "[当前阶段]" in text and "甲第一阶段" in text, "todo 段落没进（计划无处可放）"
+    assert "[当前身份]" in text and "[全局职责表]" in text, "身份卡/职责表没进"
+
+
 def test_open_round_does_not_leak_into_other_views(monkeypatch, tmp_path):
     """**还在跑的那一轮不进别人的视图**（2026-09-22 用户："为什么 A 在跑，main 对应的
     上下文也在涨？其只需要等 A 整理好之后增加一次就可以吧"）。

@@ -667,6 +667,8 @@ _TODO_SCHEMA: dict = {
             "后才能 verify（结构闸门：未拆过工作项或带未完成工作项的验收"
             "会被拒绝）。验收 = 轮内**检查点**（带 {round, event, block} "
             "锚点），**不切轮**——轮 = 一次用户输入到最终回答。"
+            "**多步活开工前先 start_stage ＋ add_item**：计划放在账本里（它每步都在"
+            "上下文尾部），做完一项 check_item——不要靠回忆推进度。"
         ),
         "parameters": {
             "type": "object",

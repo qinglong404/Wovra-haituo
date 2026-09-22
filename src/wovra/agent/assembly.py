@@ -141,29 +141,7 @@ class _AssemblyMixin:
             if msgs is not None:
                 return msgs
 
-        # ---- fork：激活过的子 agent 看**自己那份**上下文（V4 §3.8）----
-        # 未激活的 agent 不在装配路径上（它没在干活）；激活过（`forked_at > 0`）的：
-        #   * **自己干的轮** → 全量原文（自己那几轮是它的工作集）；
-        #   * **别人干的轮** → 只进**那一段话**（轮简述 ＋ 用户原话逐字）——"内容可丢，
-        #     存在性不可丢"；没有产物的轮按原文进（fail-safe，宁可多花 token）。
-        # 从 fork 那一刻起只追加，所以它的前缀是稳定的（fold 只动公共那条线）。
-        fork_base = self._fork_baseline(view_name, past)
-        if fork_base is not None:
-            msgs = list(fork_base)
-            cur_msgs, handoff = self._current_round_for(view_name)
-            msgs.extend(cur_msgs)
-            if handoff is not None:
-                msgs.append(_runtime_reminder(
-                    "\n".join(self._handoff_lines(view_name, handoff))
-                ))
-            return msgs
-
-        # ---- managed：未整理全量，已整理紧凑视图 --------------------
-        # 前缀纪律（2026-09-07 用户拍板）：**只有整理生效才破坏前缀**。
-        # 未整理轮次原文全量在上下文里；已整理轮次渲染为紧凑视图——
-        # 视图替换只发生在 promotion（新轮开启）那一刻，除此之外装配
-        # 严格追加。V2 三档滑窗废除：它每轮在装配中部改写历史，
-        # 实测把命中率从 83.7% 砸到 49.9%（R7→R8）。
+        # 账本渲染（**两条路都要**：todo/拍板/已知问题就是"计划与结论的持久账本"）
         state_render = ""
         if self.task is not None:
             # 传字符预算：TaskState 的 7 个列表上限合计 1400 条且每轮都进
@@ -176,6 +154,34 @@ class _AssemblyMixin:
                 state_render_budget(), sections=_MODEL_SIDE_SECTIONS
             )
 
+        # ---- fork：激活过的子 agent 看**自己那份**上下文（V4 §3.8）----
+        # 未激活的 agent 不在装配路径上（它没在干活）；激活过（`forked_at > 0`）的：
+        #   * **自己干的轮** → 全量原文（自己那几轮是它的工作集）；
+        #   * **别人干的轮** → 只进**那一段话**（轮简述 ＋ 用户原话逐字）——"内容可丢，
+        #     存在性不可丢"；没有产物的轮按原文进（fail-safe，宁可多花 token）。
+        # 从 fork 那一刻起只追加，所以它的前缀是稳定的（fold 只动公共那条线）。
+        fork_base = self._fork_baseline(view_name, past)
+        if fork_base is not None:
+            # **尾部那一套两条路共用**（2026-09-22 用户："不是有 todo 吗？咋不用呢？"）：
+            # 原先这条支路**直接 return**，于是 fork 过的 agent（凡激活过的子 agent 都是）
+            # 拿不到：`[todo]` 与账本（`[任务状态]`）、身份卡/职责表/执行者索引、传话取件、
+            # **§3.7 文件变更通知**、**用户粘贴的附件与刚看到的图**。它手上只有"自己的轮 ＋
+            # 别人的段落"，计划与拍板无处可查 → 只能每步在思考里重推（实测 R7：41 步、
+            # 思考 213,551 字符、27.5 分钟）。这里补上同一套尾部（顺序与共享路径逐字一致）。
+            msgs = list(fork_base)
+            cur_msgs, handoff = self._current_round_for(view_name)
+            msgs.extend(self._tail_messages(
+                view_name, cur_msgs, handoff, state_render=state_render,
+                deliver=deliver,
+            ))
+            return msgs
+
+        # ---- managed：未整理全量，已整理紧凑视图 --------------------
+        # 前缀纪律（2026-09-07 用户拍板）：**只有整理生效才破坏前缀**。
+        # 未整理轮次原文全量在上下文里；已整理轮次渲染为紧凑视图——
+        # 视图替换只发生在 promotion（新轮开启）那一刻，除此之外装配
+        # 严格追加。V2 三档滑窗废除：它每轮在装配中部改写历史，
+        # 实测把命中率从 83.7% 砸到 49.9%（R7→R8）。
         msgs: list[dict] = []
         if self.system_prompt:
             msgs.append({"role": "system", "content": self.system_prompt})
@@ -354,8 +360,6 @@ class _AssemblyMixin:
                 block = thread_lines + block
 
         msgs.extend(view_msgs)
-        # 当前轮与上一已整理轮之间的同一处补缝（检查点把 tool_call 留在
-        # 上轮、结果落在本轮开头的形态）
         cur_msgs, handoff_here = self._current_round_for(view_name)
         # 补缝先算（判据是 cur_msgs[0] 是不是 tool 结果），通知后插——通知是
         # user 消息，先插会把 tool 结果挤到它后面，撞 tool 悬空（严格端点 400）。
@@ -366,37 +370,104 @@ class _AssemblyMixin:
             else:
                 while cur_msgs and cur_msgs[0].get("role") == "tool":
                     cur_msgs = cur_msgs[1:]
-        cur_msgs = self._with_file_change_notice(cur_msgs)
-        msgs.extend(cur_msgs)
-        if handoff_here is not None:
+        msgs.extend(self._tail_messages(
+            view_name, cur_msgs, handoff_here, block=block,
+            state_render=state_render, deliver=deliver,
+        ))
+        return msgs
+
+    def _tail_messages(self, view_name: str, cur_msgs: list[dict],
+                       handoff, *, block: list[str] | None = None,
+                       state_render: str = "",
+                       deliver: bool = True,
+                       organized_rounds: list[dict] | None = None) -> list[dict]:
+        """**两条装配路共用的尾部**（2026-09-22）：文件变更通知 → 当前轮 → 接手说明 →
+        运行时信封（todo/账本 ＋ 身份卡/职责表/执行者索引 ＋ 路由依据 ＋ 传话）→ 附件 → 图片。
+
+        为什么必须共用：fork 那条路（激活过的子 agent，凡干过活的都走它）原先**直接 return**，
+        上面这几样一个都没有——子 agent 看不到 todo/账本，计划与拍板无处可查，只能每步在
+        思考里重推；附件与图也送不到它手里。这里收成一处，两条路同源，顺序与旧的 managed
+        尾部逐字一致（前缀缓存布局不动：信封仍在绝对尾部）。
+        """
+        out: list[dict] = []
+        for m in self._with_file_change_notice(list(cur_msgs)):
+            out.append(m)
+        if handoff is not None:
             # 接手说明放当前轮尾部（同视图路径）：告诉它"这活现在在你手上、
             # 用户原话就是上一条、直接动手干完"。
-            msgs.append(
-                _runtime_reminder("\n".join(self._handoff_lines(view_name, handoff_here)))
-            )
-        # 信封绝对尾部（2026-09-08 用户拍板，D 组实证）：todo/TaskState/
-        # 文件地图是高频变化状态，放在当前轮事件之前时每次变化都作废其
-        # 后全部前缀——D 段1 26 次 todo 变化把命中率砸到 77.5%（段2/3
-        # 零变化 99.2-99.5%）。放尾部后状态变化只作废信封本身（~1-2K），
-        # 事件追加与状态变化互不破坏；跨轮边界时前缀还能保留到整段历史
-        # 末尾。位置仍在响应之前，信息与时机不变，纯缓存布局修正。
+            out.append(_runtime_reminder(
+                "\n".join(self._handoff_lines(view_name, handoff))
+            ))
+        if block is None:
+            block = self._tail_envelope(view_name, state_render=state_render,
+                                        organized_rounds=organized_rounds or [],
+                                        deliver=deliver)
         if block:
+            # 信封绝对尾部（2026-09-08 用户拍板，D 组实证）：todo/TaskState/
+            # 文件地图是高频变化状态，放在当前轮事件之前时每次变化都作废其
+            # 后全部前缀——D 段1 26 次 todo 变化把命中率砸到 77.5%（段2/3
+            # 零变化 99.2-99.5%）。放尾部后状态变化只作废信封本身（~1-2K），
+            # 事件追加与状态变化互不破坏；跨轮边界时前缀还能保留到整段历史
+            # 末尾。位置仍在响应之前，信息与时机不变，纯缓存布局修正。
             # 运行时专属通道（zcode-borrowings.md 1.1）：机制信息用
             # <runtime-reminder> 信封注入，与用户发言语义分离——模型
             # 分得清"用户要的"和"机制给的"（系统提示词里声明该约定）
-            msgs.append(_runtime_reminder("\n\n".join(block)))
+            out.append(_runtime_reminder("\n\n".join(block)))
         attach = self._attachment_message()
         if attach is not None:
             # 用户粘贴的附件（内容已展开）摆在图片之前：两者都在绝对尾部，
             # 但附件是"用户说的话"，图片是"上一眼看到的东西"。
-            msgs.append(attach)
+            out.append(attach)
         eye = self._eye_image_message()
         if eye is not None:
             # 图片放在**绝对尾部**（在运行时信封之后）：信封每轮变，图片
             # 天然只能在尾部；且它必须在最后一条 user 消息里，模型才把
             # 它当"刚看到的东西"。不放前面 = 不破坏任何已缓存前缀。
-            msgs.append(eye)
-        return msgs
+            out.append(eye)
+        return out
+
+    def _tail_envelope(self, view_name: str, *, state_render: str = "",
+                       organized_rounds: list[dict] | None = None,
+                       deliver: bool = True) -> list[str]:
+        """运行时信封的内容（顺序即注入顺序）：传话 → 路由依据 → 执行者索引 → 职责表 →
+        身份卡 → todo 尾巴 → 账本 → 历史涉及文件（旧链路）。"""
+        block: list[str] = []
+        if state_render:
+            block.append(state_render)
+        # V4：不注入文件地图——它要回答的"有哪些文件、碰过几次"已由"段落 ＋ 检索窗口
+        # ＋ 尾部职责表（按域列文件）"覆盖，而它随文件变动会作废信封（180~1,000 tok/次）。
+        file_map = [] if v4_enabled() else self._file_map_lines(organized_rounds or [])
+        if file_map:
+            block.append(
+                "[历史涉及文件]（这些轮次的原文已整理收纳，修改前先 read_file "
+                "获取现状，通读时用大 num_lines 一次读完）"
+            )
+            block += file_map
+        todo_lines = self._todo_tail_lines()
+        if todo_lines:
+            block = todo_lines + block
+        if v4_enabled() and self.task is not None and self._split_happened():
+            identity = routing_module.identity_card(view_name, self.task.registry)
+            if identity:
+                block = list(identity) + block
+            resp = routing_module.responsibility_lines(self.task.registry)
+            if resp:
+                block = ([
+                    "[全局职责表]（跨 agent 唯一公共信息；路由与转交都以此为依据）"
+                ] + resp + block)
+                index = views_module.executor_index_lines(self.rounds)
+                if index:
+                    block = ([
+                        "[执行者索引]（事实态：谁实际碰过哪些文件 → 哪几轮；"
+                        "与上面的职责表对不上时，以这张为准）"
+                    ] + index + block)
+            if str(view_name or "") == views_module.MAIN_AGENT_ID:
+                block = self._route_hint_lines() + block
+        if v4_enabled() and deliver:
+            thread_lines = self._thread_lines(view_name)
+            if thread_lines:
+                block = thread_lines + block
+        return block
 
     def _thread_lines(self, view_name: str, *, deliver: bool = True) -> list[str]:
         """本轮的传话行（**轮内冻结**，见 `_take_thread_lines`）。
