@@ -224,7 +224,11 @@ function mkEl(tag){
   e.classList = mkClassList(e);
   Object.defineProperty(e,'innerHTML',{
     get(){ return e._html; },
-    set(v){ e._html=String(v); parseInto(e, e._html); },
+    /* **真 DOM 的语义：重新赋 innerHTML 会把旧的文本与子节点一起清掉**（2026-09-22 修）。
+       桩里原先只清 `_html` 与 `children`，`textContent` 留着——于是 `el.innerHTML=''`
+       之后 `domAllText(el)` 还能读到上一次的文本，断言会误报"没清干净"（场景 BM 复现到：
+       `rl._html="" children=0` 却仍读出"思考中…"）。 */
+    set(v){ e._html=String(v); e.textContent=''; parseInto(e, e._html); },
   });
   // `<select>` 的 `options` / `selectedIndex`（2026-09-18 加）：真 DOM 里这两个
   // 是标准读数，产品代码按"选中项文本"量宽（`fitModelPick`）。桩里缺了它们，
@@ -3127,8 +3131,56 @@ console.log('场景 BL｜回答完在整理这一轮：轮头挂小标看得见�
   let purgeOk = true;
   try { purgeLiveDom(); } catch (e) { purgeOk = false; }
   if (!purgeOk) problems.push('BL: LIVE.keep 是对象形态时 purgeLiveDom 抛异常（直播区清不掉）');
+  // **整条 liveDetach 必须走到底**（2026-09-22 用户报"切换会话还显示'思考中…'"的真根因）：
+  // 保活态是对象时 `purgeLiveDom` 抛异常，而 `resetSessionView` 里那句是
+  // `try{liveDetach()}catch(e){}`——一抛就被吞，**它后面那几行清理全不执行**：
+  // runline（"思考中…"）、runbar、⏹ 终止、document.title 全留着。所以这里按
+  // "切会话那一刻正是保活态"这条真实路径验一遍：detach 之后运行条必须干净。
+  LIVE.job='j9'; LIVE.cur=CUR; LIVE.keep={boxes:[], provs:[]};
+  const rl2 = document.getElementById('runline');
+  rl2.classList.add('on'); rl2.innerHTML = '思考中…';
+  document.getElementById('runbar').classList.add('on');
+  document.getElementById('stop').style.display = '';
+  let detachOk = true;
+  try { liveDetach(); } catch (e) { detachOk = false; }
+  if (!detachOk) problems.push('BL: liveDetach 在保活态抛异常（后面的清理全不执行）');
+  if (/思考中/.test(domAllText(rl2)) || rl2.classList.contains('on'))
+    problems.push('BL: 保活态下切会话，运行条"思考中…"没清掉');
+  if (document.getElementById('runbar').classList.contains('on'))
+    problems.push('BL: 保活态下切会话，runbar 没清');
+  if (document.getElementById('stop').style.display !== 'none')
+    problems.push('BL: 保活态下切会话，⏹ 终止 没藏');
   console.log('   BL 轮头小标=true 消息可见=true 禁发=true 结束恢复=true 清直播区两种形态=true');
   META=_bl.META; CONV=_bl.CONV; MAINT=_bl.MAINT;   // 原样还回去（异步场景还要用）
+}
+
+console.log('场景 BM｜切会话：上一个会话的"思考中…"运行条不许跟着走（2026-09-22 用户报）');
+// 用户报："现在切换会话，怎么状态还没清，还在显示'思考中……'这样的那个运行会话显示的内容？"
+{
+  const _bm = {META:META, CONV:CONV, MAINT:MAINT, CUR:CUR, TAB:TAB};
+  resetLive();
+  TAB = 'conv';
+  // ① 会话 A 正在跑：runline 亮着"思考中…"、runbar 亮、⏹ 终止 可见
+  CUR = 'A'; META = {id:'A', round_list:[]};
+  LIVE.job = 'jobA'; LIVE.cur = 'A'; LIVE.status = '思考中…';
+  LIVE.seq = 2; LIVE.agent = 'Main'; LIVE.startedAt = Date.now();
+  const rl = document.getElementById('runline');
+  rl.classList.add('on'); rl.innerHTML = '思考中…';
+  document.getElementById('runbar').classList.add('on');
+  document.getElementById('stop').style.display = '';
+  document.title = 'Wovra · 现场';
+  // ② 切到会话 B
+  resetSessionView('B');
+  const leaked = [];
+  if (/思考中/.test(domAllText(rl))) leaked.push('runline 还写着"思考中…"');
+  if (rl.classList.contains('on')) leaked.push('runline 还亮着');
+  if (document.getElementById('runbar').classList.contains('on')) leaked.push('runbar 还亮着');
+  if (document.getElementById('stop').style.display !== 'none') leaked.push('⏹ 终止 还露着');
+  if (LIVE.job) leaked.push('LIVE.job 没清');
+  if (LIVE.cur) leaked.push('LIVE.cur 没清');
+  if (leaked.length) problems.push('BM: 切会话没清运行态：' + leaked.join('、'));
+  console.log('   BM 运行条清=' + (!leaked.length) + ' 残留=' + (leaked.join('；') || '无'));
+  META=_bm.META; CONV=_bm.CONV; MAINT=_bm.MAINT; CUR=_bm.CUR; TAB=_bm.TAB; resetLive();
 }
 
 Promise.all(__deferred).then(()=>{
