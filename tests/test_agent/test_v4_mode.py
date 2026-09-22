@@ -953,3 +953,43 @@ def test_thread_delivery_lands_and_stays_frozen_under_v4(monkeypatch, tmp_path):
     main.setdefault("inbox", []).append({"from": "B", "message": "第二条"})
     agent._assemble_full_messages()                 # 维护快照：不取件
     assert len(main["inbox"]) == 1, "维护快照不许把传话取走"
+
+
+def test_main_router_sees_paragraphs_not_raw_work(monkeypatch, tmp_path):
+    """主 agent 只看**段落档**（2026-09-21 用户："活都是A在干，其就路由一下"）。
+
+    Main 只做路由，需要的是"每轮讲了什么"（段落 ＋ 执行者 ＋ 轮号），不是别人工作的
+    原文。而段落**有 note 就有**——不必等水位折档（`folded` 是"什么时候断前缀"的账，
+    不是"有没有产物"的账）。不裁的话，未折档轮的原文（一轮实测 63K 的工具输出）会挂在
+    共享历史里，Main 每次起手都得付费（实测会话 20260918-165925-fe2e72 的 R7 起手：
+    81,955 tok → 7,167 tok）。
+    """
+    import json as _json
+
+    rounds = _rounds_with_file("src/a.py", 1) + _rounds_with_file("src/b.py", 2)
+    for r in rounds:
+        r["note_state"] = "done"          # 有产物，但**没折档**（水位没到）
+        r["note"] = {"seq": r["seq"], "sentence": f"R{r['seq']} 一句话结论",
+                     "failures": [], "awaiting_user": ""}
+        r["active_view"] = "A"
+        r.pop("folded", None)
+    agent, task = _agent(monkeypatch, tmp_path, rounds)
+    task.registry.append({"id": "A", "name": "前端", "files": ["src/a.py"],
+                          "status": "active", "forked_at": 1})
+    agent.current_round = None            # 没有开放轮 → 视图名落到主 agent
+
+    router = _json.dumps(agent._assemble_messages(deliver=False), ensure_ascii=False)
+    assert "R1 一句话结论" in router and "R2 一句话结论" in router   # 段落进了
+    assert "write_file" not in router, "主 agent 不该拿到别人工作的原文（工具调用）"
+
+    # **维护快照必须仍是全量材料**：整理/分裂要拿原文干活（§44 的老病：裁过的输入
+    # 会让维护看不到料）
+    full = _json.dumps(agent._assemble_full_messages(), ensure_ascii=False)
+    assert "write_file" in full, "维护快照被裁了——整理/分裂会看不到料"
+
+    # 干活的 agent 照旧：自己干的轮全量（fork 基线）
+    agent._open_or_reuse_round("接着干")
+    agent.current_round["active_view"] = "A"
+    agent.messages = [e["message"] for e in agent.current_round["events"]]
+    worker = _json.dumps(agent._assemble_messages(deliver=False), ensure_ascii=False)
+    assert "write_file" in worker, "干活的 agent 该看到自己那几轮的原文"

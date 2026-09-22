@@ -51,14 +51,17 @@ def _content_chars(content) -> int:
 
 
 class _AssemblyMixin:
-    def _assemble_messages(self, *, deliver: bool = True) -> list[dict]:
+    def _assemble_messages(self, *, deliver: bool = True,
+                           full_material: bool = False) -> list[dict]:
         """装配本轮请求的上下文，并记录体量估算（终端展示与窗口保底同口径）。
 
         `deliver=False`：**不取件**（不投递、不清空收件箱）——维护快照与诊断
         端点走这条路。收件箱是"送达即清"的破坏性动作，只有真正发给某个 agent
         的那一次装配才该做（见 `_take_thread_lines`）。
+        `full_material=True`：不做主 agent 的路由裁剪（维护/预览要全量材料）。
         """
-        msgs = self._assemble_messages_impl(deliver=deliver)
+        msgs = self._assemble_messages_impl(deliver=deliver,
+                                            full_material=full_material)
         self.last_context_estimate = self._estimate_messages(msgs)
         # 3a：per-agent 上下文账（每个 agent 自己的体量与窗口占比）——记的是
         # **本轮真实生效的那个视图**（开关关掉时 = 主 agent）。
@@ -83,15 +86,18 @@ class _AssemblyMixin:
         维护输入口径不参与水位判定（两个口径不可混用，见 worklog §44.3-6）。
         """
         if v4_enabled():
-            # 视图分化关掉之后，`_assemble_messages()` 与 force_full 版本**字节等价**
-            # （同一段代码、同一个分支）——合并成"算一次、两处用"，省一次装配（纯 CPU）。
+            # 视图分化关掉之后，`_assemble_messages()` 与 force_full 版本走同一段代码
+            # （同一个分支）——但**主 agent 的路由裁剪必须让路**（见 `full_material`）：
+            # 整理/分裂要的是"所有轮的全部材料"，裁过的输入会让维护看不到料（§44 的老病）。
             # `deliver=False`：维护调用不是"某人的回合"，**不许取件**（取件是破坏性的
             # ——`inbox` 送达即清；在维护提示词里清掉等于把传话丢了，见下面信封处）。
-            return self._assemble_messages(deliver=False)
-        return self._assemble_messages_impl(force_full=True, deliver=False)
+            return self._assemble_messages(deliver=False, full_material=True)
+        return self._assemble_messages_impl(force_full=True, deliver=False,
+                                            full_material=True)
 
     def _assemble_messages_impl(self, *, force_full: bool = False,
-                                deliver: bool = True) -> list[dict]:
+                                deliver: bool = True,
+                                full_material: bool = False) -> list[dict]:
         """按变化频率排序装配上下文（缓存友好布局）。
 
         [1] system 人设（静态）
@@ -100,6 +106,7 @@ class _AssemblyMixin:
         [4] 当前 Round 事件（追加式全量，轮内赦免）
 
         `force_full=True` 时跳过视图分化分支（见 `_assemble_full_messages`）。
+        `full_material=True` 时**不做主 agent 的路由裁剪**（维护/预览要全量材料）。
         `deliver=False` 时不取件（见 `_assemble_messages`）。
         """
         past = [r for r in self.rounds if r is not self.current_round]
@@ -194,12 +201,26 @@ class _AssemblyMixin:
         # 协议补缝状态：上一已整理轮的收尾 tool_call 原文（见循环内注释）
         prev_compact_tail: Optional[dict] = None
         prev_was_compact = False
+        # **主 agent 只看段落档**（2026-09-21 用户口径："活都是 A 在干，其就路由一下"
+        # ——凭什么背着别人那 6 万工具输出）：
+        # 它只做路由，需要的是"每轮讲了什么"（段落 ＋ 执行者 ＋ 轮号），不是工作的
+        # 原文。而段落是**有 note 就有**——不必等水位折档（`folded` 是"什么时候断前缀"
+        # 的账，不是"有没有产物"的账）。故这里给它一条更快生效的线：**已闭合轮只要
+        # 写成了 note 就按段落渲染**（没写成 note 的轮仍给原文——fail-safe，存在性不丢）。
+        # 实测会话 20260918-165925-fe2e72 的 R7 起手：现状 81,955 tok（其中 63,186 是
+        # R6 的工具输出）→ 裁剪后 7,167 tok。
+        # **维护/预览不受影响**（`full_material=True`）：整理与分裂要的是全量材料，
+        # 裁过的输入会让它们看不到料（§44 的老病）。
+        router_only = (not full_material and v4_enabled()
+                       and str(view_name or "") == views_module.MAIN_AGENT_ID)
         for r in past:
             evs = r.get("events") or []
-            if r.get("folded") and str(r.get("note_state") or "") == "done":
+            if (str(r.get("note_state") or "") == "done"
+                    and (r.get("folded") or router_only)):
                 # 段落档（V4 §3.2/§6.3）：轮闭合时判定并落成的 `folded` 标志说了算，
                 # 装配只读标志、不现场重算——于是 note 迟到或 fold 线不动都不会在
                 # 轮次中部改历史字节。用户原话逐字（含轮内追加）＋ 一句话 ＋ 失败。
+                # （主 agent 另按 `router_only` 提前生效，见上。）
                 organized_rounds.append(r)
                 view_msgs.append({"role": "user", "content": note_module.user_slot(r)})
                 view_msgs.append({"role": "assistant", "content": note_module.render_note(r)})
