@@ -752,11 +752,6 @@ def stage_plan(rounds: Iterable[dict] | None) -> dict:
     return {"boundaries": sorted(gens), "carriers": sorted(carriers)}
 
 
-def stage_boundaries(rounds: Iterable[dict] | None) -> list[int]:
-    """**分域生效点**的整理代次（升序）——`stage_plan` 的薄封装（旧调用点）。"""
-    return stage_plan(rounds)["boundaries"]
-
-
 def stage_index(
     r: dict, plan: Iterable[int] | dict | None
 ) -> int:

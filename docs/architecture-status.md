@@ -159,12 +159,19 @@
 
 | 东西 | 位置 | 状态与理由 |
 |---|---|---|
-| `_stage_org_state` | `maintenance.py:1432` | **无调用点**（全仓 grep 无引用）。它是旧 org 产物键（`normalized` / `key_constraints` / `block_summaries` / `merged_anchor` / `merged_skip` / `state_patch`）的**唯一写入方**；消费方 `_promote_org_results`（活）仍会应用这些键（老会话数据兼容）。可删，待拍板 |
-| 残留轮字段：`org_state` / `org_generation` / `block_summaries` / `merged_anchor` / `merged_skip` / `user_input.normalized` / `user_input.key_constraints` | 各轮 dict | **没人写、仍有人读**：`org_state`（`_maybe_organize_batch` 的冷却闸门、`serve` 展示）、`org_generation`（`views` 代次、`assembly` 注释口径）、其余由 `views` / `ui` / `expand_history` / `serve` 的材料层展示读 |
+| 残留轮字段：`org_state` / `org_generation` / `block_summaries` / `merged_anchor` / `merged_skip` / `user_input.normalized` / `user_input.key_constraints` | 各轮 dict | **没人写、仍有人读**（老会话数据的兼容读路径）：`org_state`（`_maybe_organize_batch` 的冷却闸门、`serve` 展示）、`org_generation`（`views` 代次）、其余由 `views` / `ui` / `expand_history` / `serve` 的材料层展示读。`_stage_org_state`（唯一写入方）已随 2.5 删除，故新会话不会再产这些键 |
 | `views.py` 的**视图物化**那一半（`build_views` / `human_report` / `slice_state` / `view_blocks_by_round`） | `views.py` | 运行时装配不用（V4 取消重组），但 CLI `wovra views` 与仪器 `maint_health` 仍在用；同一模块的 `executor_index_lines` / `agent_ledger` / `stage_plan` / `coverage_gap` / `files_by_domain` / `event_owners` / `round_account` / `ownership` 是**生产活代码**（`latest_domains` 在 `registry.py`） |
-| `WOVRA_MAINT_NARROW_TOOLS` 开关 | `support.py` / `settings.py` | 维护调用"收窄成单一出口工具"的对照/回滚档，默认关（复议结论：收窄不划算）；留着是回滚杠杆，删它要拍板 |
+| **文件地图**那条链：`views.file_map_lines` ＋ `Task.file_map_sig` ＋ `core._inject_file_map_if_changed`（现为 `return False` 空壳，轮开启时仍被调一次） | `views.py` / `task.py` / `core.py` | V4 决定不注入文件地图（内容由"段落 ＋ 尾部职责表"覆盖，且它一变就作废一次前缀）。生产没有调用点，只剩 `tests/test_agent/test_alignment.py` 三个用例在测。**删它等于把这条已停用的机制整段摘掉（含那条"为什么停用"的注释），要不要做待拍板** |
 | 旧流水线脚本 7 个 | `scripts/` | 已挂退役横幅，按"脚本不删"纪律保留 |
 | `blocks/` 包 | `blocks/` | 仍服务文件生命周期账本（`segment_round_by_file` → `FileLedger`）；不喂模型（V4 取消块地图） |
+
+### 2.5 已删除（§229 之后的残渣批，cleanup 第二轮）
+
+| 东西 | 位置 | 依据 |
+|---|---|---|
+| `_stage_org_state`（旧 org 产物键的唯一写入方） | `maintenance.py` | 全仓 grep 无调用点。删除后 `_promote_org_results` 里对应分支**保留**（`if pending.get(...)` 守卫，只对老会话数据生效） |
+| `WOVRA_MAINT_NARROW_TOOLS` 开关（env ＋ `settings.py` 条目 ＋ `.env.example` 行） | `support.py` / `settings.py` / `.env.example` | 用户口径"只有这一个版本、不要对照组"——它自述就是"对照实验/回滚用"。`maint_tools` 随之简化为"返回工作数组的副本"（提交工具名参数一并去掉） |
+| `views.stage_boundaries` | `views.py` | 全仓零引用（`stage_plan` 的薄封装，调用点早已消失） |
 
 ---
 
@@ -172,11 +179,9 @@
 
 ### 3.1 可继续清理的残渣（需拍板）
 
-1. `_stage_org_state`（§2.4）与它写的那些残留字段：删函数之后，`_promote_org_results` 里
-   对应的分支可以一起收掉（老会话数据不会再产这些键）；
-2. `WOVRA_MAINT_NARROW_TOOLS`：用户口径是"只有这一个版本、不要对照组"——这个开关属于同类
-   （"对照实验/回滚用"），要不要一起删；
-3. `wovra views` 的展示口径（见 3.3）。
+1. §2.4 的**文件地图那条链**（`views.file_map_lines` ＋ `Task.file_map_sig` ＋
+   `_inject_file_map_if_changed` 空壳 ＋ 3 个用例）：机制已停用，生产无调用点；
+2. `wovra views` 的展示口径（见 3.3）。
 
 ### 3.2 已拍板未实现（用户口径）
 

@@ -562,7 +562,7 @@ class _MaintenanceMixin:
             "role": "user",
             "content": _ROUND_NOTE_INSTRUCTION + "\n\n[锚]\n" + "\n".join(anchors),
         })
-        tools = maint_tools(self._stage_schemas(), _ROUND_NOTE_SUBMIT)
+        tools = maint_tools(self._stage_schemas())
         box: dict = {}
 
         def run() -> None:
@@ -1428,110 +1428,6 @@ class _MaintenanceMixin:
             time.sleep(0.1)
         return self._org_queue.unfinished_tasks == 0
 
-
-    def _stage_org_state(
-        self, state: Optional[dict], rounds: list[dict], round_blocks: dict,
-        merged_groups: Optional[list[dict]] = None,
-    ) -> int:
-        """把整理产物写进各轮的 pending_org 暂存区，返回匹配到轮的数量。
-
-        轮匹配三级：item["seq"] 整数 → 字符串数字强转 → 一一对应声明下
-        按位置兜底（GLM 实测会整字段省略 seq，2026-09-08 复测发现）。
-        全都对应不上由调用方判失败，不静默吞掉。
-        """
-        if not isinstance(state, dict):
-            return 0
-        rounds_by_seq = {r["seq"]: r for r in rounds}
-        items = [it for it in (state.get("rounds") or []) if isinstance(it, dict)]
-        staged = 0
-        for idx, item in enumerate(items):
-            r = None
-            try:
-                r = rounds_by_seq.get(int(item.get("seq")))
-            except (TypeError, ValueError):
-                r = None
-            if r is None and len(items) == len(rounds):
-                r = rounds[idx]
-            if r is None:
-                continue
-            staged += 1
-            # 暂存区：不直写正式字段——本轮对话期间的装配由这些字段
-            # 组成，动它们就是"下一步替换"，会破坏连贯性和缓存前缀
-            pending = r["pending_org"] = {}
-            if item.get("normalized_user_input"):
-                pending["normalized"] = str(item["normalized_user_input"])
-            if item.get("key_constraints"):
-                pending["key_constraints"] = str(item["key_constraints"])
-            blocks = round_blocks.get(r["seq"]) or []
-            blocks_by_id = {b["id"]: b for b in blocks}
-            summaries = {}
-            for bs in item.get("block_summaries") or []:
-                if (
-                    isinstance(bs, dict)
-                    and str(bs.get("id") or "") in blocks_by_id
-                    and bs.get("summary")
-                ):
-                    summaries[str(bs["id"])] = str(bs["summary"])
-            if blocks_by_id:
-                # 完整性兜底：LLM 漏标的块用确定性路由行补齐——视图里
-                # 不允许出现没有描述的块（用户拍板：保证完整的细节描述）
-                for bid, b in blocks_by_id.items():
-                    if bid not in summaries:
-                        parts = [f"{b['start_event']}~{b['end_event']}"]
-                        if b["kind"] == "file":
-                            parts.append(b["file"])
-                        elif b.get("wrote_files"):  # 旧 v2 块兼容
-                            parts.append("写: " + ", ".join(b["wrote_files"]))
-                        if b.get("command_types"):
-                            parts.append("命令[" + ", ".join(b["command_types"]) + "]")
-                        summaries[bid] = "（LLM 未标注，仅路由）" + " · ".join(parts)
-                pending["block_summaries"] = summaries
-                if not r.get("blocks"):
-                    pending["blocks"] = blocks  # 旧轮现场算出的块结构一并落盘
-            valid_ids = {e["id"] for e in r["events"]}
-            for line_item in item.get("refined_index") or []:
-                if (
-                    isinstance(line_item, dict)
-                    and line_item.get("id") in valid_ids
-                    and line_item.get("line")
-                ):
-                    pending.setdefault("refined_index", {})[line_item["id"]] = str(
-                        line_item["line"]
-                    )
-        patch = state.get("state_patch")
-        if isinstance(patch, dict) and rounds:
-            if state.get("is_done") is not None and "is_done" not in patch:
-                patch["is_done"] = bool(state["is_done"])
-            # 批次级补丁挂在批内第一轮上：生效时只应用一次
-            rounds[0].setdefault("pending_org", {})["state_patch"] = patch
-        # 合并组广播（2026-09-10 用户拍板）：连续纯聊天轮合并为一个
-        # 结果——组内任一轮拿到合成块描述则全组共享；组首轮标记
-        # merged_anchor（视图显示 [R1-2] 锚点），非组首轮标记
-        # merged_skip（视图跳过，由组首合并显示）
-        for mg in merged_groups or []:
-            text = ""
-            for seq in mg["seqs"]:
-                r = rounds_by_seq.get(seq)
-                po = (r or {}).get("pending_org") or {}
-                s = po.get("block_summaries", {}).get(mg["bid"])
-                if s:
-                    text = s
-                    break
-            if not text:
-                continue  # 组内无人写（LLM 全跳）：保持各自兜底行
-            for seq in mg["seqs"]:
-                r = rounds_by_seq.get(seq)
-                if r is None:
-                    continue
-                po = r.setdefault("pending_org", {})
-                po["block_summaries"] = {mg["bid"]: text}
-                if seq == mg["first_seq"]:
-                    po["merged_anchor"] = mg["anchor"]
-                else:
-                    po["merged_skip"] = mg["anchor"]
-        return staged
-
-
     def _split_rounds(
         self, rounds: list[dict], exchange: Optional[tuple],
         base_messages: Optional[list[dict]] = None,
@@ -1601,7 +1497,7 @@ class _MaintenanceMixin:
         # 与 org 同策略：恒定 tools 数组（缓存复议结论，见 org 处注释）。
         # 开思考（不传 thinking disabled）：语义判断需要推理，实测
         # 不开思考不调工具、质量低（用户拍板）。
-        split_tools = maint_tools(self._stage_schemas(), _SPLIT_SUBMIT_TOOL)
+        split_tools = maint_tools(self._stage_schemas())
         content, ordered, _usage = self._stream_call(
             messages, tools=split_tools, purpose="split",
         )

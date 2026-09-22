@@ -121,13 +121,13 @@ def test_read_file_blocks_escape_from_project_root():
         read_file("../../etc/passwd")
 
 
-def test_maint_tools_default_is_full_array(monkeypatch):
-    """缓存复议（2026-09-11）：维护调用的 tools 默认 = 与工作调用**完全
-    相同的**数组。
+def test_maint_tools_are_the_working_array_itself():
+    """缓存复议（2026-09-11）：维护调用的 tools = 与工作调用**完全相同的**数组。
 
     tools 是请求前缀的一部分，数组一差分叉，整段前缀缓存即失效。实测收窄
-    的代价是 org 首跳命中 0.4%（≈0.6 元/批），而收益（防跑偏）不成立——
-    维护调用不执行工具，漂移只让这批没产物（已有带诊断重发兜底）。
+    的代价是首跳命中 0.4%（≈0.6 元/批），而收益（防跑偏）不成立——维护调用
+    不执行工具，漂移只让这批没产物（已有带诊断重发兜底）。原
+    `WOVRA_MAINT_NARROW_TOOLS` 开关已于 2026-09-22 随对照组删除。
     """
     from wovra.agent.support import maint_tools
 
@@ -136,29 +136,12 @@ def test_maint_tools_default_is_full_array(monkeypatch):
         {"type": "function", "function": {"name": "write_file"}},
         {"type": "function", "function": {"name": "submit_domains"}},
     ]
-    monkeypatch.delenv("WOVRA_MAINT_NARROW_TOOLS", raising=False)
-    tools = maint_tools(schemas, "submit_domains")
+    tools = maint_tools(schemas)
     assert [t["function"]["name"] for t in tools] == [
         "read_file", "write_file", "submit_domains"
     ]
     # 是副本而非原列表（调用方改动不污染 _schemas）
     assert tools is not schemas
-
-
-def test_maint_tools_narrow_mode_via_env(monkeypatch):
-    """回滚开关：WOVRA_MAINT_NARROW_TOOLS=1 切回收窄模式（只留单一出口）。"""
-    from wovra.agent.support import maint_tools
-
-    schemas = [
-        {"type": "function", "function": {"name": "read_file"}},
-        {"type": "function", "function": {"name": "submit_domains"}},
-    ]
-    for value in ("1", "true", "ON"):
-        monkeypatch.setenv("WOVRA_MAINT_NARROW_TOOLS", value)
-        tools = maint_tools(schemas, "submit_domains")
-        assert [t["function"]["name"] for t in tools] == ["submit_domains"]
-    monkeypatch.setenv("WOVRA_MAINT_NARROW_TOOLS", "0")
-    assert len(maint_tools(schemas, "submit_domains")) == 2
 
 
 def test_foreign_tool_calls_recorded(monkeypatch, tmp_path):
