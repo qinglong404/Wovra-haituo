@@ -67,10 +67,34 @@ def _scrub_domains(rounds: list) -> int:
     return n
 
 
+def _align_split_state(rounds: list) -> list[int]:
+    """把 `split_state` 对齐回"这一轮在哪一批里被分析过"（原地改，返回被改的轮号）。
+
+    机制事实：分域是**按批次**做的（闸门＝水位；一批 = 当时**所有还没分析过的已闭合轮**），
+    产物是一棵**整套材料的树**、只记在**落树的那一轮**上——所以"某几轮没有 `domains`"
+    是正常的（树不是每轮一棵），但那几轮的 `split_state` 必须是 `ready`（它们就在那批材料里）。
+    手工重建（`resplit_session --set-tree`）会把没碰到的轮清成空——看着就像"分析了两头、
+    不管中间"（用户 2026-09-22 报）。这里按"落树最晚那一轮及之前都算分析过"恢复。
+    """
+    tree_seqs = [int(r.get("seq") or 0) for r in rounds if r.get("domains")]
+    if not tree_seqs:
+        return []
+    upto = max(tree_seqs)
+    changed = []
+    for r in rounds:
+        seq = int(r.get("seq") or 0)
+        if seq <= upto and str(r.get("split_state") or "") != "ready":
+            r["split_state"] = "ready"
+            changed.append(seq)
+    return changed
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="清掉与现行机制口径不统一的会话记录")
     ap.add_argument("session_id")
     ap.add_argument("--apply", action="store_true", help="落在会话上（默认只打印）")
+    ap.add_argument("--align-split-state", action="store_true",
+                    help="只把 split_state 对齐回『这一轮在哪一批里分析过』（不动 history）")
     args = ap.parse_args()
 
     src = task_module.TASKS_ROOT / args.session_id
@@ -78,6 +102,34 @@ def main() -> int:
     if not tf.is_file():
         raise SystemExit(f"会话不存在：{src}")
     data = json.loads(tf.read_text(encoding="utf-8"))
+
+    if args.align_split_state:
+        rounds = data.get("rounds") or []
+        will = [int(r.get("seq") or 0) for r in rounds
+                if int(r.get("seq") or 0) <= max(
+                    [int(x.get("seq") or 0) for x in rounds if x.get("domains")] or [0])
+                and str(r.get("split_state") or "") != "ready"]
+        print(f"会话 {args.session_id}")
+        print(f"  落树最晚的轮：R{max([int(x.get('seq') or 0) for x in rounds if x.get('domains')] or [0])}"
+              f"；要对齐成 ready 的轮：{will or '（无）'}")
+        if not args.apply:
+            print("（演练：要真改，加 --apply）")
+            return 0
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        shutil.copy2(tf, src / f"task.json.bak-{stamp}")
+        print(f"已备份：{src / f'task.json.bak-{stamp}'}")
+        changed_seqs = _align_split_state(rounds)
+        data.setdefault("history", []).append({
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "kind": "maintenance",
+            "detail": "记录对齐："
+                      + "、".join(f"R{s}" for s in changed_seqs)
+                      + " 的分域状态恢复为 ready（它们本来就在落树那一批的材料里，"
+                        "前面的手工重建误清成空）",
+        })
+        tf.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"已对齐：{changed_seqs or '（无）'}")
+        return 0
 
     stale = [h for h in (data.get("history") or []) if _stale(h)]
     print(f"会话 {args.session_id}")
