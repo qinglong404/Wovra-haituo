@@ -85,6 +85,10 @@ BOOT = {
     "chat": ("setTimeout(function(){ META = DATA.meta; PROVS = DATA.providers;"
              " CUR = DATA.meta.id; renderHeader(); }, 80);"),
     "config": "setTimeout(function(){ openConfig(); }, 80);",
+    # **模型页（2026-09-22）**：顶部「模型与密钥参数」区块（从设置页移来，真参数表）
+    # + 下方渠道商卡片——肉眼核对两摊同页、密钥掩码、保存反馈位
+    "models": ("setTimeout(function(){ META = DATA.meta; PROVS = DATA.providers;"
+               " CUR = DATA.meta.id; renderHeader(); setTab('models'); }, 80);"),
     # 渠道商区块：**真点一下**「设为当前」——面板开着（看徽章挪没挪）／关掉（看顶栏清单）
     "prov-use": "setTimeout(" + (_CLICK_USE % {"close": "false"}) + ", 80);",
     "prov-use-chat": ("setTimeout(function(){ META = DATA.meta; PROVS = DATA.providers;"

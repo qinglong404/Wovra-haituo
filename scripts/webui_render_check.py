@@ -2546,15 +2546,17 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
     ['cfg-group', '没画分组'],
     ['立即生效', '缺少"立即生效"徽章'],
     ['重启后生效', '缺少"重启后生效"徽章'],
-    ['******9876', '密钥没回掩码占位'],
     ['data-row="WOVRA_ORG_WATERMARK"', '水位行没画出来'],
   ]) if (!html.includes(need)) problems.push('BA: ' + why + '（缺 ' + need + '）');
   if (!/1 项在 \.env 里改过/.test(msg())) problems.push('BA: 重启待办没提示');
+  // 模型与密钥组 2026-09-22 移入模型页：配置面板不许再出现
+  if (html.includes('Wovra_API_KEY') || html.includes('API 密钥') || html.includes('模型与密钥'))
+    problems.push('BA: 配置面板还显示模型与密钥参数（应已移入模型页）');
   if (html.includes('sk-')) problems.push('BA: 页面里漏出了明文密钥');
-  if (body().querySelector('.cfg-input[data-key="Wovra_API_KEY"]').value !== '')
-    problems.push('BA: 密钥输入框预填了值（留空才是"不改"）');
-  if (body().querySelectorAll('.cfg-badge.b-live').length !== 3)
-    problems.push('BA: 立即生效徽章数量不对（应 3）');
+  if (body().querySelector('.cfg-input[data-key="Wovra_API_KEY"]'))
+    problems.push('BA: 配置面板里还有 Wovra_API_KEY 输入框（应只在模型页）');
+  if (body().querySelectorAll('.cfg-badge.b-live').length !== 1)
+    problems.push('BA: 立即生效徽章数量不对（应 1——model 组移走后只剩 ctx）');
   if (body().querySelectorAll('.cfg-badge.b-restart').length !== 1)
     problems.push('BA: 重启后生效徽章数量不对（应 1）');
 
@@ -2643,11 +2645,43 @@ __deferred.push(Promise.all(__deferred.slice()).then(async () => {
       {id:'b', name:'乙', base_url:'https://b.example/v1', api_key:'', masked:'******9999',
        set:true, models:[{name:'m-b1',reasoning:'medium'}], reasoning_field:'thinking', missing:[]},
     ]};
-  renderProviders();   // 渲染到 #content 的独立「模型」页
+  // 2026-09-22：模型与密钥参数组也在这个页（从配置面板移来）——同步渲染进参数区块。
+  // **先设好 settings 桩再 renderProviders**：renderModels 会异步调 loadCfgForModels()
+  // 拉 /api/settings——内部那次与我们的 await 用同一个桩、同一份 CFG，结果才确定。
+  CFG = {env_file:'/repo/.env', pending_restart:[], groups:[
+      {id:'model', title:'模型与密钥'}, {id:'ctx', title:'上下文与水位'}],
+    items:[
+      {key:'Wovra_API_KEY', label:'API 密钥', group:'model', kind:'secret',
+       scope:'live', value:'', masked:'******9876', set:true, default:'', hint:''},
+      {key:'Wovra_MODEL', label:'模型', group:'model', kind:'str', scope:'live',
+       value:'gpt-4o-mini', masked:'', set:true, default:'gpt-4o-mini', hint:''},
+      {key:'WOVRA_MAX_TOKENS', label:'单次最大输出 tok', group:'model', kind:'int', scope:'live',
+       value:'393216', masked:'', set:true, default:'393216', hint:'', lo:1, hi:4000000},
+    ]};
+  global.fetch = (u) => {
+    if (String(u).indexOf('/api/settings') >= 0)
+      return Promise.resolve({ok:true, json:async()=>CFG});
+    return Promise.resolve({ok:true, json:async()=>PROV});
+  };
+  renderProviders();   // 渲染到 #content 的独立「模型」页（内部同步加载参数区块）
+  await loadCfgForModels();   // 等参数区块重画完再断言
 
   const prov = DOM.body.querySelector('#models-page');
   const html = String(prov && prov.innerHTML || '');
+  // 参数区块的行画在 #cfg-model-rows 子节点里（桩的 innerHTML 是快照，不反映
+  // 后续写进子节点的内容）——单独读它的 innerHTML 断言
+  const rowsBox = document.getElementById('cfg-model-rows');
+  const rowsHtml = String(rowsBox && rowsBox.innerHTML || '');
+  // 参数区块的行画在 #cfg-model-rows 子节点里（桩的 innerHTML 是快照，不反映
+  // 后续写进子节点的内容）——单独读它的 innerHTML 断言
   for (const [need, why] of [
+    ['data-row="Wovra_API_KEY"', '模型页参数区块缺 API 密钥行'],
+    ['data-row="WOVRA_MAX_TOKENS"', '模型页参数区块缺最大输出行'],
+    ['******9876', '模型页参数区块的密钥没回掩码占位'],
+  ]) if (!rowsHtml.includes(need)) problems.push('BB: ' + why + '（缺 ' + need + '）');
+  for (const [need, why] of [
+    ['模型与密钥参数', '模型页缺"模型与密钥参数"区块'],
+    ['data-cfg-msg', '模型页参数区块缺保存反馈位'],
     ['prov-card', '渠道商卡片没画出来'],
     ['data-prov="a"', '缺 id=a 的卡片'],
     ['******2345', '密钥没回掩码占位'],

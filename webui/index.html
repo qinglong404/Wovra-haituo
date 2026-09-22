@@ -678,9 +678,9 @@ details.hist .ev{padding:10px 14px 12px;font-size:12px;color:var(--tx2);line-hei
   <div class="cfg-card">
     <div class="cfg-head"><b>运行参数配置</b><span class="cfg-file" id="cfg-file"></span>
       <span class="chip" style="cursor:pointer" onclick="closeConfig()">✕ 关闭</span></div>
-    <div class="cfg-body" id="cfg-body"><div class="empty">加载中…</div></div>
+    <div class="cfg-body cfg-root" id="cfg-body"><div class="empty">加载中…</div></div>
     <div class="cfg-foot">
-      <span class="msg" id="cfg-msg"></span>
+      <span class="msg" id="cfg-msg" data-cfg-msg></span>
       <span class="chip" onclick="loadConfig()">↻ 重新读取</span>
       <span class="chip acc" onclick="saveConfig()">保存参数</span>
     </div>
@@ -4573,6 +4573,18 @@ function renderModels(c){
   }
   const list=(PROV.providers||[]);
   box.innerHTML=`<div id="models-page" style="padding:16px var(--pad-x) 40px">
+    <div class="cfg-group cfg-root" id="cfg-model-params" data-group="model-params">
+      <h5>模型与密钥参数</h5>
+      <div style="font-size:11.5px;color:var(--tx3);margin:-2px 0 10px;line-height:1.7">
+        全局默认的 LLM 调用参数（渠道商清单为空时的退化配置与默认值）：API 密钥 / 服务地址 / 模型 /
+        单次最大输出 / 读超时 / 分词器 / 缓存折扣。渠道商清单在下方按家维护。</div>
+      <div id="cfg-model-rows"></div>
+      <div class="cfg-foot" style="margin:12px -8px 0;padding:12px 8px;border-top:1px solid var(--line);background:var(--bg0)">
+        <span class="msg" data-cfg-msg></span>
+        <span class="chip" onclick="loadCfgForModels()">↻ 重新读取</span>
+        <span class="chip acc" onclick="saveModelParams()">保存参数</span>
+      </div>
+    </div>
     <div class="cfg-group" data-group="providers">
       <div class="models-toolbar">
         <label>当前渠道商</label>
@@ -4590,8 +4602,35 @@ function renderModels(c){
     </div>
   </div>`;
   bindProviders();
+  loadCfgForModels();   // 参数区块：拉 /api/settings 画 model 组（2026-09-22 从设置页移来）
 }
 function renderProviders(){ renderModels(); }   // 兼容旧调用点（历史路径/脚本）
+/* 模型页的「模型与密钥参数」区块（2026-09-22 用户："设置页面的模型与密钥相关的都移除，
+   移入到模型页面"）：复用 cfgRow/bindCfgRows/cfgChanged/saveConfig 同一套行与保存逻辑，
+   作用域就近——root=#cfg-model-params，消息进区块自己的 data-cfg-msg。 */
+async function loadCfgForModels(){
+  const root=document.getElementById('cfg-model-params');
+  const rowsBox=document.getElementById('cfg-model-rows');
+  if(!rowsBox)return;
+  try{ CFG=await api('/api/settings'); }catch(e){
+    rowsBox.innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>';return;
+  }
+  renderModelParams();
+}
+function renderModelParams(){
+  const root=document.getElementById('cfg-model-params');
+  if(!root||!CFG)return;
+  const rowsBox=document.getElementById('cfg-model-rows');
+  if(!rowsBox)return;
+  const items=(CFG.items||[]).filter(x=>x.group==='model');
+  rowsBox.innerHTML=items.map(cfgRow).join('')||'<div class="empty">无模型与密钥参数</div>';
+  bindCfgRows(root);
+  refreshCfgCount(root);
+}
+async function saveModelParams(){
+  const root=document.getElementById('cfg-model-params');
+  if(root)await saveConfig(root);
+}
 async function loadProvidersForModels(){
   try{
     const r=await api('/api/providers');
@@ -4787,57 +4826,69 @@ function renderConfig(){
   const groups=(CFG.groups||[]), items=CFG.items||[];
   let html='';
   for(const g of groups){
+    if(g.id==='model')continue;        // 模型与密钥 → 模型页（2026-09-22 用户："设置页面的模型与密钥相关的都移除，移入到模型页面"）
     const rows=items.filter(x=>x.group===g.id);
     if(!rows.length)continue;
     html+=`<div class="cfg-group" data-group="${esc(g.id)}"><h5>${esc(g.title)}</h5>`
       + rows.map(cfgRow).join('') + '</div>';
   }
   const body=$('#cfg-body');
-  // 渠道商/模型已独立成「模型」页（2026-09-20）：运行参数面板只留 .env 参数，
-  // 不再内嵌渠道商编辑（那套在 models 页里，全宽更好排）。
-  body.innerHTML=`<div class="cfg-group"><h5>模型渠道商</h5><div style="font-size:11.5px;color:var(--tx2);padding:4px 0 10px;line-height:1.7">渠道商端点/密钥、每个模型的属性（上下文窗口/最大输出/视觉/默认思考等级）与思考等级映射，统一在顶部「模型」页里编辑——已从本面板独立出去。</div></div>${html}`;
-  body.querySelectorAll('.cfg-input').forEach(el=>{
+  body.innerHTML=html||'<div class="empty">没有可配置项</div>';
+  bindCfgRows(body);
+  refreshCfgCount();
+}
+function bindCfgRows(root){
+  root.querySelectorAll('.cfg-input').forEach(el=>{
     // **显式把当前值写进控件**（不靠 HTML 的 value 属性）：密钥行一律留空
     // （留空=不改），其余行填现值——这样"脏值比对"有确定基线。
     const it=(CFG.items||[]).find(x=>String(x.key)===String(el.dataset.key));
     if(it)el.value=it.kind==='secret'?'':String(it.value==null?'':it.value);
     el.addEventListener(el.tagName==='SELECT'?'change':'input',()=>cfgChanged(el));
   });
-  body.querySelectorAll('[data-default]').forEach(el=>el.addEventListener('click',()=>{
-    const box=body.querySelector(`.cfg-input[data-key="${el.dataset.default}"]`);
+  root.querySelectorAll('[data-default]').forEach(el=>el.addEventListener('click',()=>{
+    const box=root.querySelector(`.cfg-input[data-key="${el.dataset.default}"]`);
     if(box){box.value=el.dataset.dv;cfgChanged(box)}
   }));
-  body.querySelectorAll('[data-clear]').forEach(el=>el.addEventListener('click',()=>{
-    const box=body.querySelector(`.cfg-input[data-key="${el.dataset.clear}"]`);
+  root.querySelectorAll('[data-clear]').forEach(el=>el.addEventListener('click',()=>{
+    const box=root.querySelector(`.cfg-input[data-key="${el.dataset.clear}"]`);
     if(box){box.value='\u0000';box.classList.add('dirty');toast('已标记清空：保存后从 .env 移除')}
   }));
-  refreshCfgCount();
 }
 function cfgChanged(el){
+  const root=(el.closest&&el.closest('.cfg-root'))||$('#cfg-body');
   const dirty=String(el.value)!==String(el.dataset.init||'');
   el.classList.toggle('dirty',dirty);
   el.classList.remove('bad');
-  const err=$('#cfg-body').querySelector(`[data-err="${el.dataset.key}"]`);
+  const err=root.querySelector(`[data-err="${el.dataset.key}"]`);
   if(err)err.textContent='';
-  $('#cfg-msg').dataset.lock='';      // 又动了 → 让位给"待保存"计数
-  refreshCfgCount();
+  const msg=cfgMsgOf(root);
+  if(msg)msg.dataset.lock='';      // 又动了 → 让位给"待保存"计数
+  refreshCfgCount(root);
 }
-function cfgDirty(){
-  return [...$('#cfg-body').querySelectorAll('.cfg-input')]
+function cfgMsgOf(root){
+  // 配置面板的 #cfg-msg 在 cfg-foot 里，是 #cfg-body 的**兄弟**（不在其内）；
+  // 模型页参数区块的 data-cfg-msg 在区块内。两处都找得到。
+  const inner=root&&root.querySelector('[data-cfg-msg]');
+  if(inner)return inner;
+  return document.getElementById('cfg-msg');
+}
+function cfgDirty(root){
+  return [...(root||$('#cfg-body')).querySelectorAll('.cfg-input')]
     .filter(el=>String(el.value)!==String(el.dataset.init||''));
 }
-function refreshCfgCount(){
-  const msg=$('#cfg-msg');
-  if(msg.dataset.lock)return;         // 保存结果说了话就不覆盖它
-  const n=cfgDirty().length;
+function refreshCfgCount(root){
+  const msg=cfgMsgOf(root||$('#cfg-body'));
+  if(!msg||msg.dataset.lock)return;   // 保存结果说了话就不覆盖它
+  const n=cfgDirty(root||$('#cfg-body')).length;
   if(n){msg.className='msg';msg.textContent=`${n} 项已改动，点「保存」写入 .env`}
 }
-async function saveConfig(){
-  const dirty=cfgDirty();
+async function saveConfig(root){
+  root=root||$('#cfg-body');
+  const dirty=cfgDirty(root);
   const values={};
   for(const el of dirty)values[el.dataset.key]=el.value;
   if(!Object.keys(values).length){toast('没有改动');return}
-  const msg=$('#cfg-msg');
+  let msg=cfgMsgOf(root);
   msg.className='msg';msg.textContent='保存中…';
   let r;
   try{
@@ -4846,19 +4897,22 @@ async function saveConfig(){
   }catch(e){msg.className='msg bad';msg.textContent='保存失败：'+e.message;return}
   const errs=r.errors||{};
   if(r.settings)CFG=r.settings;
-  renderConfig();
-  // **重画之后**再标注：`renderConfig` 整块重建，先标的行内提示会被抹掉；
-  // 顺带把用户刚输入的值写回（重建会把它换成服务端的现值）。
+  // 按作用域重画：配置面板整块重建；模型页的参区块重建（渠道商卡片不动）
+  if(root.id==='cfg-model-params'){renderModels();renderModelParams();}
+  else renderConfig();
+  msg=cfgMsgOf(root);   // 重画后元素已换，别拿旧引用写反馈
+  // **重画之后**再标注：整块重建先标的行内提示会被抹掉；顺带把用户刚输入的值写回
+  // （重建会把它换成服务端的现值）。
   for(const el of dirty){
     const k=el.dataset.key;
-    const box=$('#cfg-body').querySelector(`.cfg-input[data-key="${k}"]`);
+    const box=root.querySelector(`.cfg-input[data-key="${k}"]`);
     if(!errs[k])continue;
     if(box){box.value=el.value;box.classList.add('bad','dirty');
             box.dataset.init='\u0001'}    /* 与任何输入都不等 → 保持脏，改一改就能重存 */
-    const slot=$('#cfg-body').querySelector(`[data-err="${k}"]`);
+    const slot=root.querySelector(`[data-err="${k}"]`);
     if(slot)slot.textContent=errs[k];
   }
-  // 保存结果**说了话就锁住**：`renderConfig` 内部的"待保存计数"不许把它顶掉，
+  // 保存结果**说了话就锁住**：重画内部的"待保存计数"不许把它顶掉，
   // 直到用户再动某个输入框（`cfgChanged` 会解锁）。
   msg.dataset.lock='1';
   if(Object.keys(errs).length){
