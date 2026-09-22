@@ -77,8 +77,16 @@ def _set_tree(task, args, *, apply: bool) -> int:
     else:
         rounds_n, dropped = _reset_split_state(task, keep_agents=False)
         print(f"清掉旧产物：{rounds_n} 轮标记、注册表子 agent {dropped or '（无）'}")
+    # **只动目标那一轮**（2026-09-22 修）：早先这里连带把**其它轮**的域树也清了
+    # （`_reset_split_state` 会 pop 每一轮的 `domains`）——于是"恢复第一次分裂"时
+    # 第二次分裂的树被顺手抹掉，面板上只剩一次分裂（用户："不是两次分裂吗？"）。
+    # 现在：目标轮的树按给定内容替换，其它轮的树原样保留。
+    kept_trees = [int(r.get("seq") or 0) for r in rounds
+                  if r is not target and r.get("domains")]
     target["domains"] = domains
     target["split_state"] = "ready"
+    if kept_trees:
+        print(f"保留其它轮的域树：{['R%d' % s for s in kept_trees]}")
     for r in rounds:
         if int(r.get("seq") or 0) > seq and not r.get("domains"):
             r.pop("pending_org", None)
