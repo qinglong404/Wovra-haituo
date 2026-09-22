@@ -948,18 +948,19 @@ def test_unactivated_agent_shares_the_public_context(monkeypatch, tmp_path):
 
 
 def test_forked_agent_sees_own_rounds_raw_and_others_as_paragraphs(monkeypatch, tmp_path):
-    """fork 过：**自己还没整理的轮全量**、其余的轮只进那一段话（含用户原话逐字）。
+    """fork 过：**自己干的轮全量原文**（含已折档的）、其余的轮只进那一段话。
 
-    口径（2026-09-20 修）：**折过的轮对谁都算折过**——R2 是 A 自己干的，但它已被
-    整理成一段话（`folded`），那就按段落进（否则整理白做：实测会话
-    20260918-165925-fe2e72 的 R6 已折成段落、共享历史 9.7K，A 的 fork 基线却把 R6 的
-    92 个事件原文装回去 = 113.6K，用户："理完 A 还是 113.6K"）。判据与共享那份同一把
-    尺子（`r["folded"]`）：**有段落但没折档**的仍按原文进（那是它正在干的工作记忆）。
+    口径（v4-intent §3.8，2026-09-22 订正）：自己的轮**不因公共折档被压成段落**——
+    前缀冻结（"已 fork 的子 agent 不跟着这次折叠走"），公共那条线的 `folded` 只服务
+    公共上下文与**未来的** fork/回落。子 agent 自己的压缩走**回落**
+    （`_maybe_fall_back_to_public`：到**自己的**水位时重建为"当前公共上下文 ＋ 职责"）。
+    原先这里写着 `own and not folded`（2026-09-20 那次改动），把已折档的自己轮也压成
+    段落——于是子 agent 的上下文永远长不到自己的水位，`回落`/自己的分域判定永不触发。
     """
     agent, task, rounds = _fork_fixture(monkeypatch, tmp_path)
     next(e for e in task.registry if e["id"] == "A")["forked_at"] = 2
-    rounds[1]["folded"] = True          # R2：A 自己干的、**已折档** → 该按段落进
-    # R3：A 自己干的、还没折档的轮 → 该按原文进
+    rounds[1]["folded"] = True          # R2：A 自己干的、**已折档** → 对它仍按原文进
+    # R3：A 自己干的、还没折档的轮 → 同样按原文进
     rounds.append(_round_writing(3, "a/z.py"))
     rounds[2]["active_view"] = "A"
     rounds[2]["note_state"] = "done"
@@ -969,12 +970,29 @@ def test_forked_agent_sees_own_rounds_raw_and_others_as_paragraphs(monkeypatch, 
     base = agent._fork_baseline("A", rounds)
     text = "\n".join(str(m.get("content")) for m in base)
 
-    assert "已写入 a/z.py" in text                          # 自己在动、没折档的轮：全量原文
-    assert "A 建了 a/y.py" in text                          # 自己干的**已折档**轮：那一段话
-    assert "已写入 a/y.py" not in text                      # 折过的轮不再按原文复活
+    assert "已写入 a/z.py" in text                          # 自己干的轮：全量原文
+    assert "已写入 a/y.py" in text                          # 自己干的**已折档**轮：仍全量
     assert "主 agent 建了 a/x.py" in text                   # 别人的轮：**那一段话**
     assert "已写入 a/x.py" not in text                      # 别人的轮不是全量原文（只进段落）
     assert "👤 干活" in text                                # 用户原话逐字仍在
+
+
+def test_fork_baseline_starts_at_the_baseline_point(monkeypatch, tmp_path):
+    """`forked_at` 是基线点：**它之前**自己干过的轮也只进段落（那是接手时的公共快照）。"""
+    agent, task, rounds = _fork_fixture(monkeypatch, tmp_path)
+    next(e for e in task.registry if e["id"] == "A")["forked_at"] = 3
+    rounds[1]["active_view"] = "A"       # R2 也是 A 干的，但在基线点之前
+    rounds.append(_round_writing(3, "a/z.py"))
+    rounds[2]["active_view"] = "A"       # R3 = 基线点那一轮
+    rounds[2]["note_state"] = "done"
+    rounds[2]["note"] = {"seq": 3, "sentence": "A 建了 a/z.py", "failures": [],
+                         "executor": "A", "ledger_append": {}}
+
+    base = agent._fork_baseline("A", rounds)
+    text = "\n".join(str(m.get("content")) for m in base)
+
+    assert "已写入 a/y.py" not in text                      # 基线之前：按段落
+    assert "已写入 a/z.py" in text                          # 基线起：按原文
 
 
 def test_route_to_marks_the_first_activation(monkeypatch, tmp_path):

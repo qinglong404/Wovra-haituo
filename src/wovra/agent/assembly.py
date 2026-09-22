@@ -523,8 +523,13 @@ class _AssemblyMixin:
             if not own and str(r.get("end_state") or "") == "open":
                 # 别人**还在跑**的那一轮：同上，不进它的基线（等它闭合了再按段落进）
                 continue
-            if own and not r.get("folded"):
-                # fork 之后、自己干的、**还没整理**的轮：全量
+            if own:
+                # fork 之后、自己干的轮：**全量原文**（V4 §3.8）。公共那条线的折档
+                # （`folded`）只服务公共上下文与**未来的** fork/回落——已 fork 的 agent
+                # 前缀冻结（v4-intent：「已 fork 的子 agent 不跟着这次折叠走」），它的工作
+                # 记忆不因公共折档被压成段落。子 agent 自己的压缩走**回落**
+                # （`_maybe_fall_back_to_public`：到**自己的**水位时重建为"当前公共
+                # 上下文 ＋ 自己的职责"），所以它那一侧不需要折档线。
                 for e in r.get("events") or []:
                     msgs.append(e.get("message") or {})
                 continue
