@@ -2227,8 +2227,14 @@ class _MaintenanceMixin:
         以及"其它子 agent 水位再满的时会与主 agent 同步，这个时候判断，如果当前公共上下文
         占用 40% 的水位，也就是 40K，那就折叠早期的内容"。
 
-        做法：把自己的 `forked_at` 推到**当前轮**（＝重新从"当前公共上下文 ＋ 自己的职责"
+        做法：把自己的 `forked_at` 推到**下一轮**（＝重新从"当前公共上下文 ＋ 自己的职责"
         起一段新前缀），并在公共那条线已占 **40% 水位**时先折一次早期内容（给它留余量）。
+
+        为什么是**下一轮**而不是当前轮（2026-09-22 用户口径："R7 干完活，发现 A 到水位，
+        然后将 R6 和 R7 数据压缩了"）：回落替换的是"**它自己的全量数据**"，而那一刻它手上
+        的全量数据里**包含它刚干完的这一轮**——所以这一轮也一起被压缩（它此后从公共那条线
+        读到的是这一段话）；新前缀从下一轮起算。若落在当前轮，刚被压掉的那一轮会以原文复活，
+        回落等于没落。
         """
         if self.task is None or self._registry_entry_for is None:
             return
@@ -2251,12 +2257,12 @@ class _MaintenanceMixin:
                 f" / {int(0.4 * self._org_watermark):,}）",
             )
         seq = int((round_ or {}).get("seq") or 0)
-        entry["forked_at"] = seq
+        entry["forked_at"] = seq + 1
         entry["ctx_cur"] = 0
         entry["ctx_peak"] = 0
         self.task.record(
             "route",
-            f"回落：{entry.get('id')} 到水位（{size:,}）→ 从 R{seq} 起重建为"
+            f"回落：{entry.get('id')} 到水位（{size:,}）→ 从 R{seq + 1} 起重建为"
             "「当前公共上下文 ＋ 自己的职责」",
         )
         self._persist_rounds()

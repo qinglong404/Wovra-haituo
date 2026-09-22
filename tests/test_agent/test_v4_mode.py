@@ -1014,7 +1014,11 @@ def test_route_to_marks_the_first_activation(monkeypatch, tmp_path):
 
 
 def test_fallback_reforks_when_sub_agent_hits_the_watermark(monkeypatch, tmp_path):
-    """子 agent 到水位＝**回落**（不是自己折）：`forked_at` 推到当前轮；公共占 40% 时先折。"""
+    """子 agent 到水位＝**回落**（不是自己折）：`forked_at` 推到**下一轮**；公共占 40% 时先折。
+
+    为什么是下一轮（2026-09-22 用户口径）：回落替换的是它自己的全量数据，而那一刻它手上
+    的全量数据里包含它刚干完的这一轮——这一轮也一起被压缩，新前缀从下一轮起算。
+    """
     agent, task = _agent(monkeypatch, tmp_path, [], org_watermark=1000, org_grace_rounds=0)
     next(e for e in task.registry if e["id"] == "Main")["ctx_cur"] = 500
     task.registry.append({"id": "A", "name": "附件", "files": ["a.py"],
@@ -1024,9 +1028,22 @@ def test_fallback_reforks_when_sub_agent_hits_the_watermark(monkeypatch, tmp_pat
     agent._maybe_fall_back_to_public(round_)
 
     entry = next(e for e in task.registry if e["id"] == "A")
-    assert entry["forked_at"] == 9 and entry["ctx_cur"] == 0        # 回落到当前公共上下文
+    # R9（它刚干完的那一轮）也进了被替换掉的全量 → 新前缀从 R10 起
+    assert entry["forked_at"] == 10 and entry["ctx_cur"] == 0
     assert any("回落：" in str(h.get("detail")) for h in task.history)
     assert any("公共上下文已占 40% 水位" in str(h.get("detail")) for h in task.history)
+
+    # 钉子：回落那一轮的**原文不再复活**——它在 A 的视图里只进那一段话
+    round_.update({
+        "end_state": "completed", "note_state": "done", "folded": True,
+        "note": {"seq": 9, "sentence": "R9 把附件做完了", "failures": [],
+                 "executor": "附件", "ledger_append": {}},
+        "events": [{"id": "R9-E01", "type": "tool_result",
+                    "message": {"role": "tool", "content": "SENTINEL-RAW-R9"}}],
+    })
+    agent.rounds = [round_]
+    text = "\n".join(str(m.get("content")) for m in agent._fork_baseline("附件", agent.rounds))
+    assert "SENTINEL-RAW-R9" not in text and "R9 把附件做完了" in text
 
 
 def test_fallback_skips_main_and_unforked(monkeypatch, tmp_path):

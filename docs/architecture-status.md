@@ -66,7 +66,8 @@
   （增量演进：按名字就地更新，不退休旧条目）。
 - **折档**（`_advance_fold_line`）：`_fold_plan` 纯函数选轮，折到 `水位 × WOVRA_FOLD_TARGET` 以下；
   换档不设冷却（只有水位说话）。
-- **回落**（`_maybe_fall_back_to_public`）：子 agent `ctx_cur >= 水位` → `forked_at` 推到当前轮，
+- **回落**（`_maybe_fall_back_to_public`）：子 agent `ctx_cur >= 水位` → `forked_at` 推到**下一轮**
+  （它刚干完的那一轮也一起被压掉），
   重建为"当前公共上下文 + 自己职责"；公共线 ≥40% 水位时先折一次早期内容。
 - **观测刷新**（`_refresh_view_observations`）：折档/落地/回落等材料变了但 agent 本人没跑的边界，
   把各 agent `ctx_cur` 重算成"它现在会看到多少"（纯函数、零 LLM、不动 `last_context_estimate`）。
