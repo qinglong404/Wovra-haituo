@@ -8,7 +8,7 @@ import shutil
 
 from .. import task as task_module
 from .. import ui
-from ..agent import MODE_BASELINE, MODE_MANAGED
+from ..agent import MODE_MANAGED
 from ..llm import LLMConfigError
 from ..serve import cmd_serve
 from ..tools import stop_session_backgrounds
@@ -230,13 +230,13 @@ def main(argv: list[str] | None = None) -> None:
     p_run = sub.add_parser("run", help="对任务执行一轮")
     p_run.add_argument("task_id", help="任务编号或完整任务 id")
     p_run.add_argument("instruction", nargs="?", help="本轮指令；省略则由 AI 自主继续")
-    p_run.add_argument("--mode", choices=[MODE_MANAGED, MODE_BASELINE], default=None,
+    p_run.add_argument("--mode", choices=[MODE_MANAGED], default=None,
                        help="上下文策略：省略则沿用会话记录（无记录则 managed）")
     p_run.set_defaults(func=cmd_run)
 
     p_chat = sub.add_parser("chat", help="交互式多轮对话（不带 id 则新建会话）")
     p_chat.add_argument("task_id", nargs="?", default="", help="任务编号或完整任务 id；省略则新建")
-    p_chat.add_argument("--mode", choices=[MODE_MANAGED, MODE_BASELINE], default=None,
+    p_chat.add_argument("--mode", choices=[MODE_MANAGED], default=None,
                         help="上下文策略：省略则沿用会话记录（无记录则 managed）")
     p_chat.set_defaults(func=cmd_chat)
 

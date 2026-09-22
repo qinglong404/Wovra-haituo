@@ -24,7 +24,6 @@ from ..llm import APIError as _llm_APIError
 from ..task import Task, sanitize_surrogates
 from .. import views as views_module
 from .support import (
-    MODE_BASELINE,
     MODE_MANAGED,
     _MAINTENANCE_PURPOSES,
     v4_enabled,
@@ -338,7 +337,6 @@ class _CoreMixin:
         self._last_thinking = ""
 
         # baseline 记账：累计输入 token（触发阈值压缩）
-        self._baseline_prompt_used = task.baseline_prompt_used if task else 0
 
         self.last_stats = self._fresh_stats()
         # 账本按**轮**累计（供显示），落账写**增量**：这两个是增量基线与轮号标记
@@ -1334,7 +1332,6 @@ class _CoreMixin:
                 # 只让维护那边重读挡不住覆盖（§86）。
                 self._rebase_if_stale()
                 self.task.rounds = self.rounds
-                self.task.baseline_prompt_used = self._baseline_prompt_used
                 self.task.save()
 
     def close_round(self) -> None:
@@ -2315,8 +2312,6 @@ class _CoreMixin:
         """
         if self.task is None:
             return
-        if self.context_mode == MODE_BASELINE:
-            self._baseline_accounting()
         maint = self.drain_maintenance_usage()
         stats = self.last_stats
         # **落账写"增量"**（2026-09-13）：`last_stats` 是**轮内累计**（`cli/render.py`

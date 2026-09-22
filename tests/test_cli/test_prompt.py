@@ -15,15 +15,13 @@ def test_system_prompt_matches_mode_and_environment(monkeypatch):
     """系统提示词按模式写实：managed 才提 expand_history，并附带运行环境。"""
     import os as _os
 
-    from wovra.agent import MODE_BASELINE, MODE_MANAGED
+    from wovra.agent import MODE_MANAGED
     from wovra.cli import _system_prompt
 
     managed = _system_prompt(MODE_MANAGED)
-    baseline = _system_prompt(MODE_BASELINE)
     assert "expand_history" in managed
-    assert "expand_history" not in baseline  # baseline 没注册这个工具，不能预告
     # R5 教训（新需求整体重写文件被用户批评）固化为工程纪律，两模式都有
-    for prompt in (managed, baseline):
+    for prompt in (managed,):
         assert "模块化多文件结构" in prompt
         assert "禁止为一条新需求整体重写文件" in prompt
         # D 组实证驱动的两条：批量调用省首字延迟；观感是前端评分大头
@@ -39,7 +37,6 @@ def test_system_prompt_matches_mode_and_environment(monkeypatch):
         assert "Linux" in managed
     # 可用性改进（2026-09-11）：提示词直接告诉模型本项目用 uv run，
     # 不直接调 .venv/bin/...（会被安全层拦，见 test_safety venv 用例）
-    assert "uv run" in managed and "uv run" in baseline
     assert ".venv/bin" in managed
 
 
@@ -56,10 +53,10 @@ def test_system_prompt_splits_user_intent_into_three_classes():
     R7「可以实现吗？」跑了 42 条命令 25 次改文件、R8 已明说「先不提交，给我讲讲」
     仍跑了 7 条命令 1 次改文件。两模式都要带这三条。
     """
-    from wovra.agent import MODE_BASELINE, MODE_MANAGED
+    from wovra.agent import MODE_MANAGED
     from wovra.cli import _system_prompt
 
-    for mode in (MODE_MANAGED, MODE_BASELINE):
+    for mode in (MODE_MANAGED,):
         prompt = _system_prompt(mode)
         assert "问 / 思想对齐 / 行动" in prompt
         # ① 问：只回答，不改
@@ -86,10 +83,10 @@ def test_system_prompt_forbids_ack_on_runtime_injection():
     识别线索也换掉了：旧文写的"以 [运行时] 开头"这个字面量在源码里出现 0 处，是条
     失效线索；改成按 `<runtime-reminder>` 信封结构识别。
     """
-    from wovra.agent import MODE_BASELINE, MODE_MANAGED
+    from wovra.agent import MODE_MANAGED
     from wovra.cli import _system_prompt
 
-    for mode in (MODE_MANAGED, MODE_BASELINE):
+    for mode in (MODE_MANAGED,):
         prompt = _system_prompt(mode)
         assert "也不解释或点评这条通知本身" in prompt
         assert "收到/明白/好的" in prompt
@@ -108,10 +105,10 @@ def test_system_prompt_identity_is_self_not_an_external_platform():
     写法口径（用户 2026-09-16）：正常叙述准则即可——不要写成"不是 X，而是 Y"或
     "不存在另一个…"这种**对着某个旧错误解释**的句子，那本身就是生成痕迹。
     """
-    from wovra.agent import MODE_BASELINE, MODE_MANAGED
+    from wovra.agent import MODE_MANAGED
     from wovra.cli import _system_prompt
 
-    for mode in (MODE_MANAGED, MODE_BASELINE):
+    for mode in (MODE_MANAGED,):
         prompt = _system_prompt(mode)
         assert "你是 Wovra" in prompt
         for tell in ("执行助手", "Wovra 运行时", "由 Runtime", "多模态模型",
@@ -126,10 +123,10 @@ def test_system_prompt_has_stop_signal_and_scope_ceiling():
     中途自作主张缩小范围"），实测三连犯同一动作——把一句话解读成它能承载的最大
     工作量，其中一次是**已收到"就停止"之后仍新起了一轮评测**。
     """
-    from wovra.agent import MODE_BASELINE, MODE_MANAGED
+    from wovra.agent import MODE_MANAGED
     from wovra.cli import _system_prompt
 
-    for mode in (MODE_MANAGED, MODE_BASELINE):
+    for mode in (MODE_MANAGED,):
         prompt = _system_prompt(mode)
         assert "停止信号是终局指令" in prompt
         assert "不新起任何执行、不追加验证" in prompt
@@ -150,10 +147,10 @@ def test_system_prompt_wording_is_plain_normative_prose():
     另外"本项目"在工作区不是 Wovra 仓库时会把包读成"工作区之外另一个 wovra 项目"，
     与身份问题叠加（审阅 §5）——统一作"本工作区"。
     """
-    from wovra.agent import MODE_BASELINE, MODE_MANAGED
+    from wovra.agent import MODE_MANAGED
     from wovra.cli import _system_prompt
 
-    for mode in (MODE_MANAGED, MODE_BASELINE):
+    for mode in (MODE_MANAGED,):
         prompt = _system_prompt(mode)
         for tell in ("用户说", "用户之前", "本项目", "不存在另一个",
                      "这是设计，不是缺失", "原来的错误"):
@@ -172,15 +169,13 @@ def test_system_prompt_names_the_assembled_web_and_orchestration_tools():
     遇到 SPA 时模型不会想到它；`todo`/`update_responsibility`/`notify`/`join_with`
     也只有 schema 描述，而 schema 在长上下文里优先级低于系统提示词。
     """
-    from wovra.agent import MODE_BASELINE, MODE_MANAGED
+    from wovra.agent import MODE_MANAGED
     from wovra.cli import _system_prompt
 
     managed = _system_prompt(MODE_MANAGED)
     assert "web_automate" in managed and "不自动降级" in managed
     for name in ("todo", "update_responsibility", "notify", "join_with"):
         assert name in managed, name
-    # baseline 模式没有这些编排工具，不许预告（写实原则）
-    assert "join_with" not in _system_prompt(MODE_BASELINE)
 
 
 def test_workspace_instructions_injected_from_agents_md(monkeypatch, tmp_path):

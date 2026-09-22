@@ -222,12 +222,7 @@ def _system_prompt(mode: str, stage: str = "post") -> str:
             "update_responsibility 改写自己的职责说明，notify 单向通知别的域，"
             "join_with 与别的域会合后一起作答。\n"
         )
-    else:
-        extra = (
-            "\n\n## 上下文（全量回放）\n"
-            "上下文为全量回放，接近窗口上限时较早轮次会自动压缩成摘要"
-            "（baseline 对照模式，行为与常见 Agent 一致）。"
-        )
+
     workspace = _workspace_instructions()
     # 运行环境单独成节：它落在工作区指令之后，加个小标题才不会被读成 AGENTS.md 的
     # 尾巴。rstrip 是给"工作区里没有 AGENTS.md"的情况收一个多余空行。

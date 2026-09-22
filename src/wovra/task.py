@@ -481,8 +481,6 @@ class Task:
     rounds: list[dict] = field(default_factory=list)
     task_state: dict = field(default_factory=dict)
     # baseline 记账：累计输入 token（用于 80% 阈值压缩触发）与压缩摘要
-    baseline_prompt_used: int = 0
-    baseline_summary: str = ""
     # 会话绑定的工作区（创建时取进程默认工作区；可在新建时指定）。
     # 恢复会话时以它为准——无论从哪个目录启动 wovra，都回到该会话原本的
     # 文件世界。绑定动作在用它的线程里做（`safety.bind_workspace`，见

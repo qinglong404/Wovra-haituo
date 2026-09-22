@@ -11,7 +11,6 @@ from .maintenance import _MaintenanceMixin
 
 # 兼容再导出：外部（cli/tests/scripts）仍从 wovra.agent 取这些名字
 from .support import (  # noqa: F401
-    MODE_BASELINE,
     MODE_MANAGED,
     _action_word,
     _clip_quote,

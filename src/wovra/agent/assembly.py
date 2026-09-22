@@ -19,7 +19,6 @@ from ..tools import eyes as eyes_module
 from ..tools import safety as tools_module
 from . import note as note_module
 from .support import (
-    MODE_BASELINE,
     v4_enabled,
     state_render_budget,
     _runtime_reminder,
@@ -87,10 +86,8 @@ class _AssemblyMixin:
         """
         if v4_enabled():
             # 视图分化关掉之后，`_assemble_messages()` 与 force_full 版本走同一段代码
-            # （同一个分支）——但**主 agent 的路由裁剪必须让路**（见 `full_material`）：
-            # 整理/分域要的是"所有轮的全部材料"，裁过的输入会让维护看不到料（§44 的老病）。
-            # `deliver=False`：维护调用不是"某人的回合"，**不许取件**（取件是破坏性的
-            # ——`inbox` 送达即清；在维护提示词里清掉等于把传话丢了，见下面信封处）。
+            # （同一个分支）——但**主 agent 的路由裁剪必须让路**（见 `full_material`）。
+            # `deliver=False`：维护调用不是"某人的回合"，**不许取件**。
             return self._assemble_messages(deliver=False, full_material=True)
         return self._assemble_messages_impl(force_full=True, deliver=False,
                                             full_material=True)
@@ -111,27 +108,8 @@ class _AssemblyMixin:
         """
         past = [r for r in self.rounds if r is not self.current_round]
 
-        if self.context_mode == MODE_BASELINE:
-            msgs: list[dict] = []
-            persona = self.system_prompt
-            if self.task is not None and self.task.baseline_summary:
-                # 阈值压缩产生的历史摘要（市面惯例：摘要 + 最近几轮原文）
-                persona = (persona + "\n\n[历史压缩摘要]\n" + self.task.baseline_summary).strip()
-            if persona:
-                msgs.append({"role": "system", "content": persona})
-            for r in past:
-                if r.get("compacted"):
-                    continue  # 已并入压缩摘要
-                msgs.extend(e["message"] for e in r["events"])
-            msgs.extend(self._current_round_messages())
-            return msgs
-
-        # ---- 视图分化（Level 1 第二/三步）----------------------------
-        # 路由到谁，装配就只给谁那份料——**主 agent 不例外**（2026-09-12
-        # 用户拍板：「主 agent 就吃自己那份料、基本说不了一句话」）。旧行为
-        # （主 agent 拿全量）是"隔离只对子域生效"的不对称态：实测落主 agent
-        # 的轮占 69%，这批轮一点不瘦身（worklog §38.4-2 / §40.4 待办甲）。
-        # 开关显式关掉（WOVRA_ACTIVE_VIEW=0）时走下面旧路径、逐字节不变。
+        # ---- 视图分化（Level 1 第二/三步）【对照组，待删】----
+        # 路由到谁，装配就只给谁那份料（`WOVRA_ACTIVE_VIEW=0` 时走下面旧路径、逐字节不变）。
         view_name = self._active_view()
         # V4：**取消重组**——所有 agent 看同一份共享历史（段落档 ＋ 近期原文），
         # 不再按域重切（"树与上下文不一致"整类问题从源头消失）。

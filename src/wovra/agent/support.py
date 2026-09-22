@@ -14,7 +14,6 @@ from ..task import sanitize_surrogates
 
 MODE_MANAGED = "managed"
 
-MODE_BASELINE = "baseline"
 
 # 维护性调用的 purpose 集合：这些调用的成本与延迟**不摊给任何一轮**
 # （它们异步/在轮边界跑，混进轮账会漏记或错记）。
@@ -62,7 +61,8 @@ def v4_enabled() -> bool:
     三件事一起生效：① **取消重组**（所有 agent 看同一份共享历史，不再按域重切）；
     ② **整理停用**（每轮的叙事由轮闭合处的 note 承担，org 那一路不再跑）；
     ③ **分域按活性文件画树**（不再带块地图/块归属）。
-    `WOVRA_V4=0` 退回旧链路（对照与回滚用）。
+    `WOVRA_V4=0` 退回旧链路（对照与回滚用）——**这条对照组正在拆**（2026-09-22 用户口径），
+    拆完这个函数连同分支一起删。
     """
     return (os.environ.get("WOVRA_V4", "1") or "1").strip().lower() not in (
         "0", "false", "no", "off",
