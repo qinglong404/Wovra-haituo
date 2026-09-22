@@ -1,24 +1,28 @@
 # Wovra 架构现状审查（代码级）
+
 > [!IMPORTANT]
 > **文档状态：现状** — 代码级现状审查：现行机制/死代码/待办（本文档体系的地图）
 
-
 > 依据 2026-09-22 对 `src/wovra/` 全量代码的静态审查（pyflakes + 调用链追踪 + 工作树 diff 核对）
-> 整理。分三节：**现状**（现行 V4 机制）、**淘汰**（代码仍在但生产不再走的旧机制/死代码）、
-> **待办**（已拍板未实现 / 已知缺陷）。全部为只读考察结论，未改动代码。
+> 整理。分三节：**现状**（现行 V4 机制）、**淘汰**（已删除或仍残留但不走的旧机制/死代码）、
+> **待办**（已拍板未实现 / 已知缺陷）。
 >
-> 状态口径：**"生产路径" = `WOVRA_V4=1` 现行运行时**；脚本/测试仍在调用不算"活"。
+> 状态口径：**"生产路径" = 现行运行时**；脚本/测试仍在调用不算"活"。
+> 本版已按新 HEAD（`ec595c8`，对照组删除（三）（四）已提交）更新。
 
 ---
 
 ## 0. 仓库状态快照（先看这个）
 
-- **HEAD = `ef5599a`**（worklog §222），`main` 与 `origin/main` 一致。
-- **工作树有 6 个文件未提交改动** = §222 的"WOVRA_V4 塌开关"内容（`git stash pop` 过，未重新 stash）：
-  `src/wovra/agent/{assembly,core,maintenance,support}.py`、`src/wovra/serve.py`、`tests/test_agent/test_maintenance.py`。
-  改动内容：`v4_enabled()` 恒真化（删函数本体 + 14 个调用点塌成现行分支）、`serve._v4_on()` 恒真、
-  `test_maintenance.py` 删 31 条测旧机制的用例（−989 行）。**未提交，去向待定。**
-- `just_closed`（回落接线修复）**已在 HEAD**（`core.py:1385-1399`），不是未提交状态。
+- **HEAD = `ec595c8`**（对照组删除（四）：手尾清理），`main` 与 `origin/main` 一致。
+- 对照组删除进展（2026-09-22 已提交）：
+  - `d09fde0` 删对照组（一）：baseline 对照模式整块拿掉；
+  - `62f5c91` 删对照组（三）：`WOVRA_V4` / `WOVRA_ACTIVE_VIEW` 两个开关、`_assemble_view_messages`
+    整段、旧"已整理＝紧凑视图"那一支、`_file_map_lines`、settings/.env.example 条目、前端三态文案、
+    `tests/conftest.py` 的 `_legacy_paths_by_default`，60 余条测被删机制的用例删除；
+  - `ec595c8` 删对照组（四）：4 处 `if True:  # 对照组已删` 占位收干净、旧 org 批处理尾部删除、
+    `organize_backlog` 旧循环删除、`_org_worker` else 支塌成只跑 v4。
+- **工作树现在只剩本文档编辑**（src/tests 已随上述提交清干净）。
 - `webui/vendor/github.min.css` 是别的会话的产物，未跟踪，勿提交。
 
 ---
@@ -28,7 +32,7 @@
 ### 1.1 装配（`agent/assembly.py`）
 
 - **取消重组**：所有 agent 看同一份共享历史（段落档 + 近期原文 + 尾部信封），不再按域重切。
-  `_assemble_messages_impl` 里视图分化分支已死（HEAD 里仍被 `v4_enabled()` 挡着；工作树里已删）。
+  `_assemble_messages_impl` 里视图分化分支已删干净（`62f5c91`）。
 - `_assemble_messages(deliver, full_material)`：主装配；`deliver=False` 不取件（维护/诊断用），
   `full_material=True` 不做主 agent 路由裁剪（维护/预览用）。
 - **主 agent 路由裁剪**（`router_only`）：Main 的闭合轮按段落渲染，不背别人工作的原文。
@@ -36,8 +40,6 @@
 - **传话（thread）**：`_thread_lines` 轮内冻结的收件箱投递，送达即清（破坏性，只在真正发送时取件）。
 - **fork 基线**（`_fork_baseline`）：`forked_at > 0` 的子 agent 装配 = 自己 fork 后未折的轮全量
   ＋ 其余轮段落；判据 `seq >= forked_at` 且 `active_view` 匹配（2026-09-20 已订正反向笔误）。
-- `_render_compact/_render_collapsed` 仍处理**历史遗留的 `org_state=="done"` 轮**（V3 时代整理的），
-  是兼容旧数据的活代码，不是死代码。
 
 ### 1.2 维护管线（`agent/maintenance.py`）
 
@@ -61,6 +63,7 @@
   别人只读。
 - 路由（`routing.py`）：`_rule_view` 规则建议 → 轮上写 `active_view`；`_settle_views` 渐近归属补判；
   `_route_hint_lines` 给 Main 的转交提示；`identity_card`/`responsibility_lines` 多 agent 时注入。
+  （`active_view_enabled` 开关已删，路由不再有"关掉退回单体"的旁路。）
 - 注册表：**ID 体系 v2**（`AGENT_ID_SCHEME=2`）：Main + 顶层 A/B/C…，子域 A-1、A-1-1；
   `migrate_agent_ids` 加载期迁移老数据（scheme<2）。
 
@@ -68,78 +71,68 @@
 
 - 项目页画布树（`splitTreeHtml`）：按 ID 层级画倒树，框色 = 归属 agent，`↑R{n}` 生长轨迹；
   只读投影 `task.json`。
-- `VIEWSIZES`：V4 两态（`shared` 共享上下文 / `forked` 各家一份），旧链路第三态（按域重组）服务端不再给。
+- `VIEWSIZES`：V4 两态（`shared` 共享上下文 / `forked` 各家一份），旧链路第三态文案已删（`62f5c91`）。
 
 ---
 
-## 2. 淘汰：代码仍在、生产不再走（死代码 / 旧机制残留）
+## 2. 淘汰：已删干净 vs 仍残留
 
-> 删之前先看这一节：这些都是**"塌开关/删对照组后没删干净"或"被 V4 取代"的残留**，
-> 已核实生产路径不可达。分三类：① 恒假分支（塌开关的壳）；② 整条死管线；③ 死函数/死 import。
+> 对照组删除（三）（四）已把大头清掉。以下分：**已删除**（历史留档）、**仍残留**（生产不再走、
+> 但代码/调用点还在，等测试改写后一起删）。
 
-### 2.1 恒假分支（塌开关后没清的壳）
+### 2.1 已删除（对照组删除（三）（四），git 历史可查）
 
-| 位置 | 内容 | 状态 |
+| 东西 | 位置 | 提交 |
 |---|---|---|
-| `serve.py:1151` 之后（1153–1200） | "按域视图枚举"（含 1171 `_assemble_view_messages`） | `_v4_on()` 恒真 → 永不执行 |
-| `serve.py:1566` | `if not _v4_on(): return "raw"` | 恒假 |
-| `serve.py:1809/1855` 的 else 分支（1818-1826、1864-1869） | 按域视图回退（`_assemble_view_messages`） | 恒假 |
-| `maintenance.py:1095` `_org_worker` else | 旧二元组走 `_parallel_maintenance` | 生产只入队 v4 三元组 → 永不触发 |
-| `core.py:869-891` | `_inject_file_map_if_changed`：`return False` **之后的整段**（874-891） | 不可达（文件地图机制停用） |
+| `v4_enabled()` 本体 + 14 个调用点 | `support.py` / `assembly.py` / `core.py` / `maintenance.py` / `serve.py` | `62f5c91` |
+| `WOVRA_ACTIVE_VIEW` / `active_view_enabled()` + 3 个调用点 | `routing.py` / `core.py` / `assembly.py` | `62f5c91` |
+| `_assemble_view_messages` 整段（按域视图装配） | `assembly.py`（原 512-689） | `62f5c91` |
+| 旧"已整理＝紧凑视图/降档"那一支 | `assembly.py` | `62f5c91` |
+| `_file_map_lines` | `assembly.py` | `62f5c91` |
+| `settings.py` 的 `WOVRA_V4` 条目、`.env.example` 说明行 | 配置 | `62f5c91` |
+| 前端"旧链路"三态文案 | `webui/index.html` | `62f5c91` |
+| `tests/conftest.py` 的 `_legacy_paths_by_default` | 测试 | `62f5c91` |
+| 4 处 `if True:  # 对照组已删` 占位 + 不可达的旧 org 批处理尾部 | `maintenance.py` | `ec595c8` |
+| `organize_backlog` 旧循环、`_org_worker` else 支 | `maintenance.py` | `ec595c8` |
 
-### 2.2 整条死管线（org 整理）
+### 2.2 仍残留（生产不再走；测试/脚本还在调 → 等第 4 条测试改写后一起删）
+
+> 坑（§224）：一度按"无 src 调用点"批量删 12 个旧 org 函数，结果测试还在调、且连带删了类常量
+> → 21 条转红，已补回。**死代码判据必须看全仓（含 tests）**。
 
 | 代码 | 生产死因 | 谁还在用 |
 |---|---|---|
-| `_organize_rounds`（`maintenance.py:1709`） | 只被 `_parallel_maintenance` 调，后者生产不可达 | 测试、`scripts/org_test_28.py`、`split_test.py`、`acceptance_long_session.py` |
-| `_parallel_maintenance`（3539） | 调用点全在 `if True:` 死分支后（433/489）或 `_org_worker` else（1095） | 同上 |
-| `_run_maint_pipeline`（3540） | 只被 `_parallel_maintenance` 调 | 无 |
-| `_maybe_organize_batch` 的 404–439 段 | `if True:` 块内必 return，后面旧 org 路不可达 | — |
-| `organize_backlog` 的 473–501 段 | 同上 | — |
-| `_unorganized_rounds`（308） | 只被上面两段死区调 | 无 |
-| `_milestone_map_lines`（`assembly.py:966`） | 只被 `_organize_rounds` 调 | 测试 |
-| `_ORG_*` 常量 / `submit_organization` schema / `_ORG_REPAIR_HINT` | 只被 `_organize_rounds` 用 | 无 |
+| `_organize_rounds`（`maintenance.py:3707`） | 只被 `_parallel_maintenance` 调，后者生产无调用点 | `tests/test_agent/test_v4_mode.py:60`（monkeypatch）、`scripts/org_test_28.py`、`split_test.py`、`acceptance_long_session.py` |
+| `_parallel_maintenance`（3576） | 生产无调用点 | 同上 |
+| `_unorganized_rounds`（4111） | 生产无调用点 | `scripts/requeue_split_batch.py`（注释提及） |
+| `_milestone_map_lines`（`assembly.py:785`） | 只被 `_organize_rounds` 调 | `tests/test_agent/test_ledger.py` |
+| `_block_map_lines`（3862） | 只被旧分裂输入分支调 | `scripts/org_test_28.py` |
+| `_split_hard_data`（3984） | 同上 | `tests/test_agent/test_maintenance.py`、`scripts/split_rehearsal.py` |
+| `_split_view_watermarks`（3255） | 同上 | `tests`、`scripts/diag_view_watermarks.py`、`diag_view_material_copy.py` |
+| `_chat_block_share`（4054） | 同上 | `tests/test_agent/test_maintenance.py` |
+| `_split_coverage_lines`（4080） | 同上 | `tests/test_agent/test_maintenance.py` |
+| `_render_compact` / `_render_collapsed`（`assembly.py:1310/1371`） | 调用点已删（`62f5c91`）；定义仍在 | 无（只剩定义） |
+| `serve.py:1815` / `1861` 的 `agent._assemble_view_messages(...)` | **悬空引用**：`_assemble_view_messages` 定义已删，这两处在 `_v4_on()` 恒真分支之后，永不执行（若翻转开关会 NameError） | 无 |
 
-### 2.3 按域视图装配链（V4 取消重组）
-
-| 代码 | 生产死因 | 谁还在用 |
-|---|---|---|
-| `_assemble_view_messages`（`assembly.py:512-689`） | 生产调用点只剩 serve 恒假分支 | `scripts/diag_view_assembly_buckets.py`、`maint_health.py:491`、测试 |
-| `_view_round_head/_view_round_detail`（827/858） | 只被 `_assemble_view_messages` 用 | 测试 |
-| `views.view_blocks_by_round`（511）`folded_block_lines`（482） | 只被视图装配链用 | 测试 |
-| `_file_map_lines`（`assembly.py:1345`） | 工作树已把 `file_map` 恒置 `[]` | `scripts/maint_health.py:193` |
-| `views.file_map_lines`（905） | 只在 `core.py` 死区（2.1 末行）与测试里用 | 测试 |
-
-### 2.4 旧分裂输入分支（`_split_rounds` 的 else）
-
-| 代码 | 生产死因 |
-|---|---|
-| `_split_rounds` 2031–2053 段 | `if True:`（2020）恒真，else 不可达 |
-| `_split_hard_data` / `_chat_block_share` / `_split_view_watermarks` / `_block_map_lines` / `_split_coverage_lines` | 只在上面的 else 死分支里调（`_split_view_watermarks` 脚本还在用） |
-
-### 2.5 死 import / 未用变量（pyflakes 核实，非 `__init__.py` 再导出）
+### 2.3 死 import / 未用变量（pyflakes 核实，非 `__init__.py` 再导出）
 
 - `serve.py:126` `round_open_times(rounds: Iterable[dict])` —— `Iterable` 未定义（有 `from __future__ import annotations`，运行时不炸但注解悬空）。
 - `serve.py:435/437` `_execute_turn` 里 `MODE_MANAGED`、`_build_agent` 两个 import 未用。
 - `serve.py:266` `account` 未用；`split_lifecycle.py:31/125`；`ui.py:172/211`；`cli/session.py:66`；`cli/render.py:147/155/164`；`blocks/digest.py:15`。
 
-### 2.6 前端死展示分支
-
-- `webui/index.html` 3936–3998 的三态分支第三态（"重组上下文 · 子 agent 视图"）：服务端 V4 恒给 shared/forked，该文案永不出现。
-
 ---
 
 ## 3. 待办（已拍板未实现 / 已知缺陷）
 
-### 3.1 未提交的工作树改动（§222 塌开关）
+### 3.1 对照组删除的最后一截（§223/§224 遗留）
 
-- 6 文件改动在磁盘未提交。两条路：**直接提交**（它就是"对照组删除"的一部分），或先按 §220 清单
-  继续删干净再一起提交。§220 原文待删清单：
-  1. `WOVRA_V4` / `v4_enabled()` 开关（14 调用点）＋ `tests/conftest.py` 的 `_legacy_paths_by_default`——**工作树已做**（未提交）；
-  2. `WOVRA_ACTIVE_VIEW` / `routing.active_view_enabled()` ＋ 视图分化装配 `_assemble_view_messages`（连同 `tests/test_agent/test_view_assembly.py`）；
-  3. 旧 org 整理流水线：`_organize_rounds`／org 提交 schema（`_ORG_*`）／`_split_rounds` 非 V4 半／`_render_compact`（**注意**：`_render_compact` 对历史 `org_state=="done"` 轮仍是活代码，删前确认没有旧会话数据依赖）／`_render_collapsed`；
-  4. staged view（`_prepare_settle_views` / `_apply_staged_views`）——**当前仍在 V4 运行**（归属判定可提前落、轮边界一次性生效），删它要连同改 `_publish_product_early`/`_settle_after_maintenance` 的调用；
-  5. 前端 `VIEWSIZES` 旧链路三态分支、`.env.example` 里 `WOVRA_V4`/`WOVRA_ACTIVE_VIEW` 两个开关、`settings.py:108` 的 `WOVRA_V4` Spec。
+1. **6 条 xfail 改写**：测的是**活口径**（结算边界/提前落实/快照闸门）但夹具是旧 org 形状，
+   要按 V4 判据重写（连带 note/分域脚本一起换夹具）——§223/§224 都标了"留独立一批"；
+2. **12 个旧 org/分裂函数删除**：等上面测试改写做完，`_organize_rounds`/`_parallel_maintenance`/
+   `_unorganized_rounds`/`_milestone_map_lines`/`_block_map_lines`/`_split_hard_data`/
+   `_split_view_watermarks`/`_chat_block_share`/`_split_coverage_lines`/`_render_compact`/
+   `_render_collapsed` 及 `_ORG_*` 常量一起删（删前 grep 全仓含 tests/scripts）；
+3. **serve.py 悬空引用**：1815/1861 两处 `agent._assemble_view_messages(...)` 删掉（或整支 else 收掉）。
 
 ### 3.2 已拍板未实现（用户口径）
 
@@ -154,8 +147,7 @@
 ### 3.3 需要决策的语义问题
 
 - `_maybe_fall_back_to_public` 的回落判据用 `entry["ctx_cur"]`（观测值），而观测值由
-  `_refresh_view_observations` 在轮闭合时重算——两者是否同源已在 §228 修过，但"回落是否应该
-  按真实装配体量而非观测值"仍值得确认。
+  `_refresh_view_observations` 在轮闭合时重算——"回落是否应该按真实装配体量而非观测值"仍值得确认。
 - `wovra views` CLI（`cli/main.py:81`）仍在展示按域重组视图——V4 下运行时已不按域重组，
   该命令展示的是"没人再看到的那一份"。是否保留/改写展示口径待定。
 
