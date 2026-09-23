@@ -12,6 +12,20 @@
 """
 
 import sys
+
+def _force_utf8_stdout() -> None:
+    """把 stdout/stderr 钉成 UTF-8：Windows 默认控制台是 GBK，遇到非 GBK 字符会
+    在**打印中途**抛 UnicodeEncodeError（前几行正常、后面整段丢失，实测仪器就是
+    这么"崩在最后一行"的）。只影响本进程。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):  # 被重定向成非 TextIOWrapper 时跳过
+            pass
+
+
+_force_utf8_stdout()
+
 from types import SimpleNamespace
 
 from wovra.agent import Agent

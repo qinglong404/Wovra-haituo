@@ -10,6 +10,7 @@
   - split_assessment（本会话单一文件域 → 预期 splittable=false）
 """
 
+import sys
 import json
 import shutil
 

@@ -18,6 +18,7 @@
 
 脚本不删（AGENTS.md §0.3）。
 """
+import sys
 from __future__ import annotations
 
 import argparse

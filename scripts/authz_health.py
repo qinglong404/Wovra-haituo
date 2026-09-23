@@ -8,6 +8,7 @@
 用法：uv run --no-sync python scripts/authz_health.py
 输出只打结论（≤20 行）。
 """
+import sys
 import json
 from pathlib import Path
 

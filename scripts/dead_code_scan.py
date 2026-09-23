@@ -4,6 +4,7 @@
 低 global 值是"疑似死代码"候选，需再 grep 排除惯例引用（__init__ 再导出、HTTP handler、CLI 入口）。
 脚本输出只打结论，不 dump 原始记录。
 """
+import sys
 import ast, pathlib, re
 
 ROOT = pathlib.Path("src/wovra")

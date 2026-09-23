@@ -10,6 +10,7 @@
 分析结果打印到 stdout。
 """
 
+import sys
 import argparse
 import os
 import shutil

@@ -2,6 +2,7 @@
 用法：.venv/bin/python scripts/doc_status_banner.py
 幂等：已有横幅的跳过；无标题的文档在前置横幅。分类映射在文件内 MAP。
 """
+import sys
 import pathlib, re
 
 DOCS = pathlib.Path("docs")

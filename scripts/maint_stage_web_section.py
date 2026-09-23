@@ -12,6 +12,7 @@ base HEAD 止于 §101，而工作区里 §102（预备归属）、§103 直播�
 一次性但留档（口径：测试/取证脚本不删）。
 """
 
+import sys
 import subprocess
 
 REPO = "/home/qinglong404/bc/python/Wovra"

@@ -1,4 +1,5 @@
 """F 组会话（DeepSeek 首战）逐调用分析：命中率曲线 × 前缀体量、org 触发、TTFT。"""
+import sys
 import json
 import re
 

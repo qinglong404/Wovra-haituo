@@ -11,6 +11,7 @@
 - 真实越界（find /、ls /、cat /etc/...、cd /tmp）仍拦
 """
 
+import sys
 from pathlib import Path
 
 from wovra.tools.safety import (

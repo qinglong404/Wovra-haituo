@@ -4,6 +4,7 @@
 输出：docs/split-reassembly.md + 终端摘要（各域规模/覆盖/重叠检查）。
 """
 
+import sys
 import json
 
 from wovra import task as task_module

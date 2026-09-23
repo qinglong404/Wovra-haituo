@@ -7,6 +7,7 @@
 1.09M/1.89M，残余 ~800K 集中在 >180s 生成之后，疑似长流触发驱逐，
 机制不透明（cache_ttl_probe.py 待跑）。
 """
+import sys
 import json
 import os
 import re

@@ -6,6 +6,7 @@
     uv run --no-sync python scripts/worklog_index.py --pattern 缓存  # 标题含"缓存"
 输出 ≤20 行结论 + 每节一行（行号 | §N | 标题）。零 LLM、只读、常驻。
 """
+import sys
 import argparse
 import pathlib
 import re
