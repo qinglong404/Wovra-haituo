@@ -15,12 +15,25 @@
 
 ## 0. 仓库状态快照（先看这个）
 
-- **HEAD = `5f33e46`**（工具调用护栏；此前两批：tiktoken 加载超时、结算重发＋同名收口），
-  `main` 与 `origin/main` 一致。
-- 提交链（2026-09-23，按时间）：
-  - `37d1134` 及之前一批：文档按 7 条口径对账（折叠时机 / 整理判据 / 回落范围，worklog §233–§240）；
-  - **`9bdfe50` tiktoken 加载不再无限阻塞 ＋ 结算补第二跳 ＋ 同名落地前收口（§241/§242）**；
-  - **`5f33e46` 工具调用护栏：重复调用 ＋ 连续失败提示（§243）**。
+- **HEAD = `5a7b2bf`**（webui 子进程环境修复；2026-09-23 第二轮共 22 个提交，外部协作者
+  XX1mc1XX 做，每批配 worklog 一节），`main` 与 `origin/main` 一致。
+- 提交链（2026-09-23 第二批，按时间；worklog §241–§259）：
+  - `9bdfe50` tiktoken 加载不再无限阻塞 ＋ 结算补第二跳 ＋ 同名落地前收口（§241/§242）；
+  - `5f33e46` 工具调用护栏：重复调用 ＋ 连续失败提示（§243）；
+  - `ff035c7` 护栏补两处技术债；修 Windows mtime 精度导致的 flaky；文档对账（§243 补记）；
+  - `df67245` Windows 侧清账：钩子理由被吞、探针吞链接、4 个测试编码/转义（§244）；
+  - `b7d966d` scripts/ 里同一个编码坑的另一半：补 encoding（§245）；
+  - `1c25ec4` 运行限制护栏：单段 wall-clock ＋ 输入预算（§246）；
+  - `8e174a4` 三个工具的首段补关键约束（**前缀缓存全量失效一次**，§247）；
+  - `f03d25c` CLI 交互模式的 prompt 与 tools 不同步（§248）；
+  - `e34c955` / `a7dd1b2` / `ac1b528` 第二轮评审（并发 / 错误恢复 / 数据完整性）实修（§249–§251）；
+  - `931c0f3` 权限守卫改 thread-local；`f52a02c` `_persist_rounds` 跨实例锁（§252/§253）；
+  - `5de31ed` 文件写入改原子写；`7a78f4e` 给模型看的文本标省略；`3e78284` 两处"不该改"的留痕（§254–§256）；
+  - `9a7fe7d` serve 会话锁等维护跑完再放（§257）；
+  - **`86417fa` 测试套件首次全绿**（env 泄漏掩盖 13 例顺序依赖，§258）；
+  - `5a7b2bf` webui 子进程环境（§259）。
+- 提交链（2026-09-23 第一批，按时间；历史留档）：
+  - `37d1134` 及之前一批：文档按 7 条口径对账（折叠时机 / 整理判据 / 回落范围，worklog §233–§240）。
 - 提交链（2026-09-22，按时间；历史留档）：
   - `d09fde0` 删对照组（一）：baseline 对照模式整块拿掉；
   - `62f5c91` 删对照组（三）：`WOVRA_V4` / `WOVRA_ACTIVE_VIEW` 两个开关、`_assemble_view_messages`
@@ -88,8 +101,11 @@
 
 - 账本（`task_state`：拍板/已知问题/约束）**全体共享**；todo/计划按 agent 分（`plans_index`），
   别人只读。
-- 路由（`routing.py`）：`_rule_view` 规则建议 → 轮上写 `active_view`；`_settle_views` 渐近归属补判；
-  `_route_hint_lines` 给 Main 的转交提示；`identity_card`/`responsibility_lines` 多 agent 时注入。
+- 路由：`routing.py` 是**纯函数层**（`resolve_agent` / `match_domains` / `route`）；而
+  `_rule_view`（规则建议 → 轮上写 `active_view`）、`_settle_views`（渐近归属补判）、
+  `_route_hint_lines`（给 Main 的转交提示）是 **Agent 的方法**，在 `core.py`；
+  `identity_card` / `responsibility_lines` 多 agent 时注入。
+  **订正**（2026-09-23 第三轮评审查出）：原文把后三者归给了 `routing.py`，那里只有前三个纯函数。
   （`active_view_enabled` 开关已删，路由不再有"关掉退回单体"的旁路。）
 - 注册表：**ID 体系 v2**（`AGENT_ID_SCHEME=2`）：Main + 顶层 A/B/C…，子域 A-1、A-1-1；
   `migrate_agent_ids` 加载期迁移老数据（scheme<2）。
