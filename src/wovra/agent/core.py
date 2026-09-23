@@ -40,6 +40,8 @@ from .support import (
     org_watermark as _env_org_watermark,
     repeat_soft as _env_repeat_soft,
     tool_fail_limit as _env_tool_fail_limit,
+    turn_timeout as _env_turn_timeout,
+    turn_token_budget as _env_turn_token_budget,
     _READ_ONLY_TOOLS,
     _VISION_TOOLS,
     _VISION_REFUSED,
@@ -1533,6 +1535,31 @@ class _CoreMixin:
             self.current_round.get("steps_used") or 0
         )
 
+    def _check_run_limits(self, started: float, prompt_tokens: int) -> None:
+        """单段的时长与用量护栏：超了抛错（与步数用尽同款——轮保持开放，可续）。
+
+        外部评审（`docs/agent-architecture-review-20260923.md` §1）指出运行循环缺
+        wall-clock 超时与成本上限。两者都**按段**算，与步数预算同款：续跑是人重新
+        拍一次板，不是机器自己续。
+
+        时长给了默认值（与模型单价无关：2 小时跑不完一段几乎一定是卡住了）；
+        token 预算默认关（依赖单价，差 50 倍，见 `support.turn_token_budget`）。
+        """
+        timeout = _env_turn_timeout()
+        if timeout > 0:
+            elapsed = time.monotonic() - started
+            if elapsed > timeout:
+                raise RuntimeError(
+                    f"本段已跑 {elapsed / 60:.1f} 分钟（上限 {timeout / 60:.0f} 分钟，"
+                    f"WOVRA_TURN_TIMEOUT）——轮保持开放，确认还要继续就续跑。"
+                )
+        budget = _env_turn_token_budget()
+        if budget > 0 and prompt_tokens >= budget:
+            raise RuntimeError(
+                f"本段累计输入 {prompt_tokens:,} tok（上限 {budget:,}，"
+                f"WOVRA_TURN_TOKEN_BUDGET）——轮保持开放，确认还要继续就续跑。"
+            )
+
     def _work_loop(
         self,
         on_thinking: Optional[Callable[[str], None]] = None,
@@ -1567,8 +1594,13 @@ class _CoreMixin:
         steps_used = (self.current_round or {}).get("steps_used", 0)
         base = int((self.current_round or {}).get("steps_base") or 0)
         self.last_stats["llm_calls"] = steps_used  # 展示口径同步续上
+        # 本段的时长与用量起点（2026-09-23 补的两道护栏，见 `_check_run_limits`）：
+        # **按段**算，与步数预算同款——续跑是人重新拍板，不是机器自己续。
+        segment_started = time.monotonic()
+        segment_prompt = 0
         while steps_used - base < self.max_turns:
             steps_used += 1
+            self._check_run_limits(segment_started, segment_prompt)
             if self.current_round is not None:
                 self.current_round["steps_used"] = steps_used
             # 步归**执行它的那个 agent**（2026-09-12 用户口径）：一次模型调用
@@ -1585,7 +1617,7 @@ class _CoreMixin:
                 self.on_progress("等待模型响应…")
             messages = self._assemble_messages()
             try:
-                content, ordered, _usage = self._stream_call(
+                content, ordered, usage = self._stream_call(
                     messages,
                     tools=self._stage_schemas() or None,
                     purpose="working",
@@ -1593,6 +1625,9 @@ class _CoreMixin:
                     on_answer_delta=on_answer_delta,
                     on_progress=self.on_progress,
                 )
+                # 段级累计（成本护栏用）：只算**输入**——输出那头由 max_tokens 管。
+                # usage 是 SDK 对象不是 dict（取法照 `_accumulate_usage`）。
+                segment_prompt += int(getattr(usage, "prompt_tokens", 0) or 0)
             except LLMStreamError as error:
                 # 服务端流中途报错：与"流被掐断"同一失败家族——都是没有
                 # 正文的异常终止，并入空响应护栏自动重试。真实错误文本

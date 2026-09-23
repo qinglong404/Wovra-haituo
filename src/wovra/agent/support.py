@@ -140,6 +140,25 @@ def tool_fail_limit() -> int:
     return _env_int("WOVRA_TOOL_FAIL_LIMIT", 5)
 
 
+def turn_timeout() -> float:
+    """单**段**运行的 wall-clock 上限（秒，0 = 关）。
+
+    为什么给默认值而 token 预算不给：时长与模型价格无关，2 小时跑不完一段几乎
+    一定是卡住了（正常长任务靠 `\\c` 续段，不是一段跑到底）；而 token 预算依赖
+    模型单价（差 50 倍），给默认值会误伤便宜模型的长任务。
+    """
+    return _env_float("WOVRA_TURN_TIMEOUT", 7200)
+
+
+def turn_token_budget() -> int:
+    """单**段**累计输入 token 上限（0 = 关，默认关）。
+
+    依赖模型单价（DeepSeek 与 Claude 差约 50 倍），故不给默认值——要拦成本就按
+    自己的单价配一个。
+    """
+    return _env_int("WOVRA_TURN_TOKEN_BUDGET", 0)
+
+
 def repeat_note(name: str, count: int) -> str:
     """同一调用重复到软线时的提示（写进工具结果，模型看得见、随轮落盘）。"""
     return (f"[重复调用] 本回合 `{name}` 用**同样的参数**已调用 {count} 次。"
