@@ -619,6 +619,21 @@ def _execute_turn(job_id: str, task_id: str, content: str) -> None:
                 # 的情形——异步模式下它同样**不阻塞**（排队即返回）。
                 agent.organize_backlog()
             finally:
+                # 后台维护线程还在写 task.json（serve 用 async_organization=True），
+                # 而会话锁防的正是"两个进程同时写同一份"——**先等它跑完再放锁**。
+                # 否则第二个进程能立刻抢到锁、与这个仍在写的线程并发写（`task.py`
+                # 的模块锁只护**进程内**，跨进程它管不着）。
+                # 限时 10 秒：维护里可能压着 LLM 调用，不能无限等；超时也放锁，
+                # 那种情况下两边都走 `_rebase_if_stale` 的并集合并兜着。
+                #
+                # **清理动作绝不能抛**：这里在 finally 里，一抛就会盖掉真正的失败
+                # 原因（实测：假 agent 没有该方法 → AttributeError 顶掉了模型的报错）。
+                flush = getattr(agent, "flush_organization", None)
+                if flush is not None:
+                    try:
+                        flush(timeout=10.0)
+                    except Exception:  # noqa: BLE001——清理失败不该改变轮的结局
+                        pass
                 _release_session_lock(task)
         job["status"] = "done"
         job["answer"] = answer
