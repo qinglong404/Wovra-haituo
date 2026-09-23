@@ -3765,8 +3765,8 @@ function treeHtml(node,status,filtering,depth){
 }
 const ORG_COLOR={done:'var(--pal-1)',pending:'var(--pal-2)',failed:'var(--pal-3)',raw:'var(--org-raw)','':'var(--org-raw)'};
 const ORG_NAME={done:'已整理',pending:'整理中',failed:'整理失败',raw:'未整理','':'未整理'};
-const PURPOSE_COLOR={working:'var(--purpose-work)',organization:'var(--pal-2)',compaction:'var(--pal-1)',
-  split:'var(--purpose-split)',consult:'var(--pal-0)',empty_stream:'var(--pal-3)'};
+const PURPOSE_COLOR={working:'var(--purpose-work)',organization:'var(--pal-2)',
+  split:'var(--purpose-split)',note:'var(--pal-0)'};
 function fileChips(d){
   // 域的文件标签：新口径优先（files = LIVE，history_files = 历史层），
   // 两者都空时才退回旧口径 file_domains（路径前缀，历史数据）——§66.3 的待办
@@ -3976,13 +3976,18 @@ function ctxViz(){
   const by={};
   for(const r of rows){const k=r.purpose||'?';const e=by[k]||(by[k]={calls:0,prompt:0,completion:0,cached:0});
     e.calls++;e.prompt+=r.prompt||0;e.completion+=r.completion||0;e.cached+=r.cached||0;}
-  const order=['working','organization','compaction','split','consult','empty_stream'];
+  // 顺序与标签要跟后端真实产生的 purpose 对齐（当前 4 个，见
+  // src/wovra/agent/support.py 的 `_MAINTENANCE_PURPOSES` 与各调用点）。
+  // 原先列了 compaction / consult / empty_stream 三个**早就不存在**的用途，
+  // 却漏了真实存在的 note（每轮结算，一笔不小的开销）——于是"这笔钱花哪了"
+  // 在明细表里答不对。`order` 只定展示顺序，不存在的键会被下一行过滤掉。
+  const order=['working','organization','split','note'];
   const keys=[...new Set([...order.filter(k=>by[k]),...Object.keys(by)])];
   const total=keys.reduce((a,k)=>a+(by[k].prompt||0),0)||1;
   const usage=keys.map(k=>{
     const e=by[k],col=PURPOSE_COLOR[k]||'var(--read-tx)',pct=(e.prompt/total*100);
-    const lab={working:'对话',organization:'整理',compaction:'压缩',split:'分域',
-      consult:'咨询',empty_stream:'空响应重试'}[k]||k;
+    const lab={working:'对话',organization:'整理',split:'分域',
+      note:'结算'}[k]||k;
     return `<div class="viz-view"><span class="mono" style="color:${col};flex-shrink:0;width:76px">${esc(lab)}</span>
       <span class="viz-bar"><i style="width:${pct.toFixed(1)}%;background:${col}"></i></span>
       <span class="mono" style="color:var(--tx3);font-size:10px;flex-shrink:0">${e.calls} 次 · ${fmtN(e.prompt)} tok · ${pct.toFixed(1)}%</span></div>`;

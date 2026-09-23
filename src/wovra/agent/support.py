@@ -19,7 +19,10 @@ MODE_MANAGED = "managed"
 
 # 维护性调用的 purpose 集合：这些调用的成本与延迟**不摊给任何一轮**
 # （它们异步/在轮边界跑，混进轮账会漏记或错记）。
-_MAINTENANCE_PURPOSES = ("organization", "compaction", "split", "note")
+# 三条 = 维护管线现有的三次 LLM 调用（见 agent/maintenance.py 模块 docstring）。
+# 曾有第四个 "compaction"：那是阶段四之前"阈值压缩上下文"留下的桶，折叠
+# 口径统一后（worklog §238）折叠不再产生 LLM 调用、自然没有成本，桶已删。
+_MAINTENANCE_PURPOSES = ("organization", "split", "note")
 
 _READ_ONLY_TOOLS = frozenset(
     {"read_file", "search_files", "list_files", "get_current_time",

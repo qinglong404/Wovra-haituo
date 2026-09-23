@@ -282,10 +282,9 @@ class _CoreMixin:
         self._bind_globals()
 
         self.tools: dict[str, Callable] = {}
-        # 传给子 agent 的工具集（纯模块函数）。expand_history 与组织工具
-        # 由各 Agent 自己注册、绑定各自的 Task——不能从父级继承，否则
-        # 子 agent 的 expand_history 会读到父任务的历史
-        self._tool_fns = tuple(tools)
+        # 工具集按**注册序**留 schema 快照；`expand_history` 与组织工具由各
+        # Agent 自己注册、绑定各自的 Task——子 agent 不能从父级继承工具函数，
+        # 否则子 agent 的 expand_history 会读到父任务的历史。
         self._schemas: list[dict] = []
         # 本轮冻结的 tools 数组（None ＝ 未开轮，用当前阶段算）；见 `_stage_schemas`
         self._round_schemas: Optional[list[dict]] = None
@@ -321,11 +320,10 @@ class _CoreMixin:
         # 而计数是"读-改-写"——不串起来的话，同一步里两个相同调用会各读各写、
         # 丢一次计数（提示晚一步响）。看图计数没这问题（vision 工具不在只读集）。
         self._guard_lock = threading.Lock()
-        # 维护账本：整理/压缩的用量单独累计（异步、跨轮次边界），
+        # 维护账本：整理/分域/结算的用量单独累计（异步、跨轮次边界），
         # 由每次 usage 记账时统一取走；last_maint 存最近一次快照供展示
         self._maint_usage = {
             "organization": {"prompt": 0, "completion": 0, "total": 0, "seconds": 0.0},
-            "compaction": {"prompt": 0, "completion": 0, "total": 0, "seconds": 0.0},
             "split": {"prompt": 0, "completion": 0, "total": 0, "seconds": 0.0},
             "note": {"prompt": 0, "completion": 0, "total": 0, "seconds": 0.0},
         }
@@ -415,17 +413,20 @@ class _CoreMixin:
             # seconds = 本轮各步 TTFT 之和（用户感知的等待），max = 最卡的一步
             "ttft_seconds": 0.0,
             "ttft_max": 0.0,
-            "mode": self.context_mode,
             # **按调用方分账**（2026-09-12 用户口径：「钱，谁花的，消费时就记录啊」）：
             # 一次调用落一次账，键是那一刻的执行方（视图名/`Main`）。轮的总消费
-            # = 各调用方之和（A 300K + B 400K = 700K）。整理/压缩/分域的开销
+            # = 各调用方之和（A 300K + B 400K = 700K）。整理/分域/结算的开销
             # 不在这里——它们走 `_maint_usage`（运行时账），不摊给任何 agent。
             "by_agent": {},
             "purpose": {
                 "working": {"prompt": 0, "completion": 0, "total": 0, "seconds": 0.0},
                 "organization": {"prompt": 0, "completion": 0, "total": 0, "seconds": 0.0},
-                "compaction": {"prompt": 0, "completion": 0, "total": 0, "seconds": 0.0},
             },
+            # 输入构成估算（system/context/tools/user/assistant/tool）。
+            # **当前恒为零**（半通电，2026-09-24 核实）：读侧完整（`ui.py` 按它
+            # 展示"输入构成"），但没有任何地方写入——`tokens.breakdown()` 无
+            # 生产调用方。展示层见总量为 0 会自动跳过，故不影响界面。
+            # 保留而非删除：管道是通的，缺的只是写入源；删了要连带改 ui 读侧。
             "prompt_breakdown": dict.fromkeys(tokens.CATEGORIES, 0),
         }
 
@@ -882,8 +883,12 @@ class _CoreMixin:
         """
         if self.task is None or self.current_round is None:
             return False
-        # 这份地图（追加进历史那条）与"段落 ＋ 尾部职责表"重复，且它一变就是一次历史
-        # 追加（前缀变化）——**停用**（对照组删除后，这里只剩这一条口径）。
+        # **当前实际不注入**（2026-09-22 起，worklog §226 的"对照组删除"）：
+        # 这份地图（追加进历史那条）与"段落 ＋ 尾部职责表"重复，且它一变就是
+        # 一次历史追加（= 前缀变化、白付一次缓存失效）——故整体停用。
+        # 上面的 docstring 保留的是**设计意图与三次用户口径**，不是当下行为；
+        # 调用点也还在（`_work_user_input` 里每次轮开启会问到），恒返回 False。
+        # 别把它当 bug "修"：重新通电前先解决"与尾部职责表重复"这个前提。
         return False
 
     def _relay_to_next_participant(self, answer: str) -> bool:
@@ -2519,7 +2524,6 @@ class _CoreMixin:
             f"context={self.last_context_estimate:,} "
             f"working={grew_purpose('working'):,} "
             f"org={maint['organization']['total']:,} "
-            f"compaction={maint['compaction']['total']:,} "
             f"split={maint['split']['total']:,} "
             f"note={maint['note']['total']:,} "
             f"prompt={prompt:,} completion={grew('completion_tokens'):,} "

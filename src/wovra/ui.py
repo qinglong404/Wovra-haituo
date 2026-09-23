@@ -242,11 +242,6 @@ def _head_reason(text: str, limit: int) -> str:
     return " ".join(reason.split())[:limit]
 
 
-def thinking_delta(text: str) -> str:
-    """流式思考内容：品红，与正式回答明显区分。"""
-    return paint(text, "magenta")
-
-
 def thinking_head(text: str, limit: int = 100) -> str:
     """思考单行化的内容：折叠空白取**尾部**——单行滚动显示最近思路。"""
     collapsed = " ".join((text or "").split())
@@ -289,7 +284,7 @@ def usage_line(stats: dict, maint: dict | None = None,
     服务端返回的真实 prompt_tokens 等比校准——各分项之和等于输入
     总量。缓存命中依赖服务端的 prompt_tokens_details，漏报的调用
     按 0 命中计入未命中（口径见 Agent）。maint 是维护账本快照
-    （整理/压缩成本，异步跨轮次，由 Agent 记账时取走）。
+    （整理/分域/结算成本，异步跨轮次，由 Agent 记账时取走）。
     context/window：本轮最后一次请求的上下文体量估算与窗口大小
     （占用比例 = 常见工具的"上下文窗口占用"显示，口径见 Agent）。
     """
@@ -328,14 +323,16 @@ def usage_line(stats: dict, maint: dict | None = None,
         )
 
     maint = maint or {}
-    # 遍历**全部**维护用途（`_MAINTENANCE_PURPOSES` 四桶），不是只挑两个
+    # 遍历**全部**维护用途（= `_MAINTENANCE_PURPOSES` 三桶），不是只挑一两个
     # （2026-09-24 修，外部评审查出）：原先只读 organization / compaction，
     # 而 **split 是全量材料重发、维护里最贵的一笔**（实测首跳 290K prompt），
     # note（每轮一段话结算）也不便宜——账本里记了、给人看的行却不显示，
     # 于是"这笔钱花哪了"这个问题被系统性地答错。
+    # 刻意**不**逐项列出 `_MAINTENANCE_PURPOSES`：标签是给人看的，用途名是
+    # 内部键，两边的增删节奏不同步。改用途时这里一起改（漏了只是不显示，
+    # 不会 KeyError——下面用的是 `.get`）。
     maint_labels = {
-        "organization": "整理", "compaction": "压缩",
-        "split": "分域", "note": "结算",
+        "organization": "整理", "split": "分域", "note": "结算",
     }
     for purpose, label in maint_labels.items():
         bucket = maint.get(purpose) or {}

@@ -205,6 +205,3 @@ class FileLedger:
 
     def entries(self) -> dict[str, dict]:
         return dict(self._by_path)
-
-    def to_dict(self) -> dict:
-        return {p: dict(e) for p, e in self._by_path.items()}
