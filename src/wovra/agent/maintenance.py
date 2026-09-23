@@ -20,6 +20,7 @@ from . import note as note_module
 from .support import (
     MODE_MANAGED,
     _clip_quote,
+    _split_retry_limit,
     end_state_is_closed,
     maint_tools,
 )
@@ -904,8 +905,21 @@ class _MaintenanceMixin:
                      if end_state_is_closed(r.get("end_state"))
                      ][-self._fold_keep_rounds():]
         fingerprint = "\n".join(sorted(self._live_files()))
-        if not fingerprint or fingerprint == getattr(self, "_v4_split_fingerprint", ""):
+        if not fingerprint:
             return
+        if fingerprint == getattr(self, "_v4_split_fingerprint", ""):
+            # 同指纹 —— 只有"上次**成功**"或"已试满上限"才真的跳过
+            # （2026-09-24 修，用户拍板）：指纹原先在 LLM 调用**之前**就设、且
+            # 不分成败，于是一次瞬时故障（模型超时/不听话/断网）之后，只要活跃
+            # 文件集不变，**本会话永久不再尝试分域**——`failed` 轮永远停在那个
+            # 状态，"一次故障换永久降级"。docstring 自称"等文件集变化再试"，
+            # 那是防重复烧钱的有意设计，但代价被低估了。
+            # 现在：失败可重试，但`_split_retry_limit` 次封顶——既不是"一失败
+            # 就永久放弃"，也不是"无限重试烧钱"。到顶后仍跳过（等文件集变化）。
+            if getattr(self, "_v4_split_ok", False):
+                return
+            if int(getattr(self, "_v4_split_fails", 0)) >= _split_retry_limit():
+                return
         go, focus, focus_files, why = self._split_go(hint)
         if not go:
             if not forced:
@@ -919,6 +933,11 @@ class _MaintenanceMixin:
         if snapshot is None:
             return
         self._v4_split_fingerprint = fingerprint
+        # 指纹变了 = 材料变了，失败计数从头算（上一批的重试预算不该带到新一批）
+        if fingerprint != getattr(self, "_v4_split_fp_counted", ""):
+            self._v4_split_fp_counted = fingerprint
+            self._v4_split_fails = 0
+            self._v4_split_ok = False
         if focus:
             self.task.record("maintenance", f"分域：聚焦 {focus}（{why}）")
         if not forced:
@@ -956,6 +975,17 @@ class _MaintenanceMixin:
                 else:
                     r["split_note"] = reason
             self._persist_rounds()
+        # 记录这一批的成败，供下一次同指纹时的判据用（见 906 行那段说明）：
+        # 成功 → 同指纹直接跳过；失败 → 允许重试，但 `_split_retry_limit()` 次封顶。
+        self._v4_split_ok = bool(ok)
+        if not ok:
+            self._v4_split_fails = int(getattr(self, "_v4_split_fails", 0)) + 1
+            if self._v4_split_fails >= _split_retry_limit() and self.task is not None:
+                self.task.record(
+                    "split",
+                    f"分域连续失败 {self._v4_split_fails} 次，本批材料不再重试"
+                    f"（等文件集变化；上限见 WOVRA_SPLIT_RETRY_LIMIT）",
+                )
         if ok:
             self._publish_product_early()
 

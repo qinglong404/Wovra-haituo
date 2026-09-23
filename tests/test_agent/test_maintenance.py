@@ -1285,3 +1285,69 @@ def test_failed_round_is_closed_for_maintenance(monkeypatch, tmp_path):
         f"failed 轮没被算进结算候选（只收到 {seqs}）——"
         "它的原文会永久留在公共上下文里"
     )
+
+
+def test_split_failure_retries_then_gives_up(monkeypatch, tmp_path):
+    """分域失败要能重试，但封顶——**直接驱动 `_maybe_split_v4` 验证**（2026-09-24）。
+
+    指纹去重原先在 LLM 调用**之前**就设、且**不分成败**，于是失败一次后只要
+    活跃文件集不变就永久不再尝试：一次瞬时故障（超时/断网/模型不听话）换本会话
+    **永久没有域树**，`failed` 轮也永远停在那个状态。
+    docstring 自称"等文件集变化再试"——那是防重复烧钱的有意设计，代价被低估。
+
+    现在允许重试、用 `WOVRA_SPLIT_RETRY_LIMIT` 封顶：既不"一失败就永久放弃"，
+    也不"失败就无限重烧"（prompt 超长这类系统性失败必须有止损）。
+
+    **本测试直接调真方法、数真实的 LLM 调用次数**，不复制判据逻辑——复制品
+    会和实现漂移，那正是本项目在别处踩过的"虚假安全感"（只测函数不测接线）。
+    """
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path / "tasks")
+    task = Task.create(goal="g")
+    agent = Agent(llm=_StubLLM(), tools=[], task=task,
+                  async_organization=False, context_mode="managed")
+
+    calls = {"n": 0}
+    agent._live_files = lambda: ["same.txt"]          # 活跃文件集恒定
+    agent._maint_snapshot = lambda: {"ok": True}
+    agent._split_go = lambda hint: (True, None, None, "why")
+    agent._split_rounds = lambda *a, **k: (
+        calls.__setitem__("n", calls["n"] + 1), False)[1]   # 每次都失败
+
+    def _one_round():
+        agent.rounds = [{"seq": 5, "end_state": "completed",
+                         "split_state": "failed"}]
+
+    from wovra.agent.support import _split_retry_limit
+    limit = _split_retry_limit()
+    assert limit >= 1, "默认应允许至少重试一次"
+
+    # 第一次：没有指纹，必跑
+    _one_round()
+    agent._maybe_split_v4()
+    assert calls["n"] == 1, "首次应当调用"
+
+    # 指纹没变、上次失败、未达上限 → **要继续重试**
+    _one_round()
+    agent._maybe_split_v4()
+    assert calls["n"] == 2, (
+        f"上次失败且未达上限（{limit}）却没重试——"
+        "一次瞬时故障就会换来永久没有域树"
+    )
+
+    # 试到上限 → 停（等文件集变化）。
+    # 语义：`WOVRA_SPLIT_RETRY_LIMIT` = **总尝试次数**（含首次），
+    # 失败计数达 limit 即停 → 总调用次数恰好是 limit 次。
+    for _ in range(limit + 2):
+        _one_round()
+        agent._maybe_split_v4()
+    assert calls["n"] == limit, (
+        f"达上限后仍在重试（共调用 {calls['n']} 次，上限 {limit}）——"
+        "系统性失败会无限烧钱"
+    )
+
+    # 成功过之后，同指纹直接跳过（这才是原来的防重复烧钱语义）
+    agent._v4_split_ok = True
+    before = calls["n"]
+    _one_round()
+    agent._maybe_split_v4()
+    assert calls["n"] == before, "成功过后同指纹不该再投"

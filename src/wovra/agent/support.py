@@ -49,6 +49,20 @@ def end_state_is_closed(state) -> bool:
     return str(state) in CLOSED_END_STATES
 
 
+def _split_retry_limit() -> int:
+    """同一批材料上分域最多尝试几次（含首次），1 = 一次失败即放弃。
+
+    背景（2026-09-24，用户拍板）：分域的指纹去重原先在 LLM 调用**之前**就设、
+    且**不分成败**，于是失败一次后只要活跃文件集不变就永久不再尝试——一次瞬时
+    故障（超时/断网/模型不听话）换本会话永久没有域树。
+    docstring 自称"等文件集变化再试"，那是防重复烧钱的有意设计，但代价被低估。
+
+    现在允许重试、但封顶：既不是"一失败就永久放弃"，也不是"失败就无限重烧"
+    （系统性失败如 prompt 超长会一直失败，那样必须有止损）。
+    """
+    return _env_int("WOVRA_SPLIT_RETRY_LIMIT", 3)
+
+
 def _env_int(name: str, default: int) -> int:
     """调用期读环境变量（非法值退回默认）——`WOVRA_*` 一律走这几个读取器。
 
@@ -80,8 +94,13 @@ def context_limit() -> int:
 
 
 def compress_threshold() -> float:
-    """窗口保底折叠阈值（占窗口比例）。"""
-    return _env_float("WOVRA_COMPRESS_THRESHOLD", 0.8)
+    """窗口保底折叠阈值（占窗口比例）。
+
+    默认 0.9（2026-09-24 改，原为 0.8）：接上旋钮时把默认对齐硬编码的那个值——
+    `assembly.py` 原先写死 `* 0.9`，三处文档也都写 90%，只有这个默认值是 0.8
+    的孤立错值。不改就等于顺手收紧紧急折叠的触发点（行为变更）。
+    """
+    return _env_float("WOVRA_COMPRESS_THRESHOLD", 0.9)
 
 
 def org_watermark() -> int:
