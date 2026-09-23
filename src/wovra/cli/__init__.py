@@ -33,6 +33,7 @@ from .session import (  # noqa: F401
 )
 from .prompt import (  # noqa: F401
     _build_agent,
+    _prompt_stage,
     _system_prompt,
     _workspace_instructions,
 )

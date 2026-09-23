@@ -265,3 +265,45 @@ def test_run_turn_propagates_config_error_not_turn_limit():
     with pytest.raises(LLMConfigError):
         _run_turn(agent, "hi")
     assert finalized == ["open"]  # 轮次已收尾为开放，异常原样上抛
+
+
+def test_prompt_stage_follows_the_registry():
+    """`pre` / `post` 按"注册表里有没有非 Main 条目"判（两个入口共用这把尺子）。"""
+    from wovra.cli import _prompt_stage
+
+    assert _prompt_stage(SimpleNamespace(registry=[])) == "pre"
+    assert _prompt_stage(SimpleNamespace(registry=[
+        {"id": "Main", "name": "主agent"},
+    ])) == "pre"
+    assert _prompt_stage(SimpleNamespace(registry=[
+        {"id": "Main", "name": "主agent"},
+        {"id": "A", "name": "文档域"},
+    ])) == "post"
+
+
+def test_sync_prompt_stage_swaps_the_prompt_after_splitting():
+    """分域落地后 CLI 把 prompt 换到 post 那套，且只在 stage 变时动一次。
+
+    外部评审 §3 指出的缺陷：CLI 交互模式**整个会话只 build 一次 agent**，分域后
+    tools 已多出 6 个身份类、装配也注入了职责表，而 prompt 还停在 pre 那套、写着
+    "这一摊活现在只有你一个 agent、没有职责表要看"。serve 入口每轮重建，没这问题。
+    """
+    from wovra.agent import MODE_MANAGED
+    from wovra.cli import _system_prompt
+    from wovra.cli.interactive import _sync_prompt_stage
+
+    task = SimpleNamespace(registry=[{"id": "Main", "name": "主agent"}])
+    agent = SimpleNamespace(system_prompt=_system_prompt(MODE_MANAGED, "pre"))
+
+    _sync_prompt_stage(agent, task, MODE_MANAGED)
+    assert agent.system_prompt == _system_prompt(MODE_MANAGED, "pre")  # 还没分域：不动
+    assert agent._prompt_stage == "pre"
+
+    task.registry.append({"id": "A", "name": "文档域"})                # 分域了
+    _sync_prompt_stage(agent, task, MODE_MANAGED)
+    assert agent.system_prompt == _system_prompt(MODE_MANAGED, "post")
+    assert agent._prompt_stage == "post"
+
+    before = agent.system_prompt
+    _sync_prompt_stage(agent, task, MODE_MANAGED)                      # 幂等：不再动
+    assert agent.system_prompt == before

@@ -256,6 +256,23 @@ def _workspace_instructions() -> str:
         + content
     )
 
+
+def _prompt_stage(task: Task) -> str:
+    """`post`（已分域）还是 `pre`（还没）——注册表里有没有非 Main 条目。
+
+    分域前不写任何关于分域/职责划分/路由的话（`_system_prompt` 的两套文案），省掉
+    "我该不该裂、职责表怎么说"这类思考。
+
+    抽成公共函数是为了让**两个入口用同一把尺子**：`_build_agent` 构造时算一次，
+    CLI 交互模式每轮还要再算一次（见 `interactive._sync_prompt_stage`）。
+    """
+    return "post" if any(
+        str((e or {}).get("id") or "") not in ("", "Main")
+        for e in (getattr(task, "registry", None) or [])
+        if isinstance(e, dict)
+    ) else "pre"
+
+
 def _build_agent(task: Task, mode: str = MODE_MANAGED, async_organization: bool = False) -> Agent:
     """为任务构造一个带默认工具集的 Agent（展示回调在 _run_turn 注入）。
 
@@ -299,14 +316,7 @@ def _build_agent(task: Task, mode: str = MODE_MANAGED, async_organization: bool 
                 pass
             task.__dict__["_workspace_bind_failed"] = workspace
     return Agent(
-        system_prompt=_system_prompt(
-            mode,
-            "post" if any(
-                str((e or {}).get("id") or "") not in ("", "Main")
-                for e in (getattr(task, "registry", None) or [])
-                if isinstance(e, dict)
-            ) else "pre",
-        ),
+        system_prompt=_system_prompt(mode, _prompt_stage(task)),
         tools=[
             get_current_time,
             list_files,

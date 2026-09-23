@@ -14,7 +14,7 @@ from ..tools import (
     stop_session_backgrounds,
 )
 
-from .prompt import _build_agent
+from .prompt import _build_agent, _prompt_stage, _system_prompt
 from .session import _acquire_session_lock, _child_summaries, _load_task, _record_leftover_maintenance, _release_session_lock, _resolve_mode, _resume_command
 from .render import _drain_status, _replay_history, _run_turn
 
@@ -49,6 +49,25 @@ def _toolbar_text(task: Task) -> str:
     ui.paint 的着色码会原样显示，所以这里不套颜色（着色归终端主题）。
     """
     return f" {task.todo_summary_line()}   ｜  F2 报告 · F3 阶段 · \\help 命令 "
+
+def _sync_prompt_stage(agent, task: Task, mode: str) -> None:
+    """分域落地后，把 system_prompt 换到 `post` 那套。
+
+    为什么需要（2026-09-23，外部评审 §3 指出）：`_system_prompt(mode, stage)` 本来就按
+    "注册表里有没有非 Main 条目"出两套文案，但 CLI 交互模式**整个会话只 build 一次
+    agent**（`while True` 之前）——分域之后 tools 已多出 6 个身份类、装配也注入了职责表，
+    而 prompt 还停在 pre 那套，写着"这一摊活现在只有你一个 agent、没有职责表要看"。
+    **serve 入口每轮重建 agent，没这个问题**。
+
+    时机不额外破缓存：分域落地那一刻 tools 数组已经变了（前缀已断），这里跟着换 prompt
+    是搭同一班车。stage 没变就什么都不做。
+    """
+    stage = _prompt_stage(task)
+    if getattr(agent, "_prompt_stage", None) == stage:
+        return
+    agent.system_prompt = _system_prompt(mode, stage)
+    agent._prompt_stage = stage
+
 
 def _make_prompt_session(task: Task, input=None, output=None):  # noqa: A002
     """构造带底栏与快捷键的输入会话；非 TTY 或无 prompt_toolkit 返回 None。
@@ -209,6 +228,8 @@ def cmd_chat(args: argparse.Namespace) -> None:
         while True:
             try:
                 _drain_status(agent)  # 后台整理的状态行（出现在输入行上方）
+                # 分域落地后把 prompt 换到 post 那套（CLI 只 build 过一次 agent）
+                _sync_prompt_stage(agent, task, mode)
                 _flush_stdin()  # 丢弃流式输出期间敲进缓冲的按键，防止误提交
                 user_input = _read_input(prompt_session).strip()
             except (EOFError, KeyboardInterrupt):
