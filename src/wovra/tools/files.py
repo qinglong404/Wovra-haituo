@@ -255,7 +255,8 @@ def read_file(path: str, start_line: int = 1, num_lines: int = 200,
         for lo, hi in spans:
             # 命中行标 `:`、context 带出的行标 `-`（grep -C 同款）——不标的话
             # 拿到一段上下文分不清哪几行真正匹配。
-            rows = [f"{n}{':' if n in hit_set else '-'} {lines[n - 1].strip()[:200]}"
+            rows = [f"{n}{':' if n in hit_set else '-'} "
+                    f"{_clip_line(lines[n - 1].strip(), 200)}"
                     for n in range(lo, hi + 1)]
             room = cap - used
             if room <= 0:

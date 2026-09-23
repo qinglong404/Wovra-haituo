@@ -737,7 +737,7 @@ def _parse_ddg(html: str) -> list[tuple[str, str, str]]:
         for marker in (r"class=['\"]result-snippet['\"]", r"class=['\"]result__snippet['\"]"):
             m = re.search(marker + r"[^>]*>(.*?)</(?:td|a|div)>", window, re.S | re.I)
             if m:
-                snippet = _visible_text(m.group(1))[:200]
+                snippet = _clip(_visible_text(m.group(1)), 200)
                 break
         if title and link.startswith(("http://", "https://")):
             rows.append((title, link, snippet))
@@ -876,10 +876,18 @@ def _http_json(url: str, *, payload: dict | None = None,
     return json.loads(body or "{}")
 
 
+def _clip(text: str, limit: int) -> str:
+    """截断并**标出**省略号——搜索摘要也是给模型看的，不能静默切。
+
+    （2026-09-23 外部评审：`[:200]`/`[:300]` 原来是裸切，模型看不出被截。）
+    """
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
 def _api_rows(provider: str, data: dict) -> list[tuple[str, str, str]]:
     """供应商响应 → (标题, 链接, 摘要)。各家字段名不同，只在这一处适配。"""
     def _clean(value) -> str:
-        return _visible_text(unescape(str(value or "")))[:300]
+        return _clip(_visible_text(unescape(str(value or ""))), 300)
 
     if provider == "tavily":
         return [(_clean(r.get("title")), r.get("url") or "", _clean(r.get("content")))

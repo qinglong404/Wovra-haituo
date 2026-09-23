@@ -163,7 +163,8 @@ def run_post_hook(tool: str, arguments: dict, result: str) -> str | None:
     if hook is None:
         return None
     feedback = hook[1].strip()
-    return feedback[:1000] or None
+    # 标出省略：反馈是给模型看的，静默切会让它以为"钩子就说了这么多"。
+    return (feedback[:1000] + "…" if len(feedback) > 1000 else feedback) or None
 
 def get_current_time() -> str:
     """获取当前本地时间（ISO 格式）。"""
