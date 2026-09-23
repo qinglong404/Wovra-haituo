@@ -347,7 +347,8 @@ class _CoreMixin:
         # event 不进 message——装配读 message，上下文不受影响）
         self._last_thinking = ""
 
-        # baseline 记账：累计输入 token（触发阈值压缩）
+        # （原 "baseline 记账：累计输入 token（触发阈值压缩）" 的注释随对照组删除，
+        #   2026-09-24 清掉——那个模式已在 `d09fde0` 整块拿掉。）
 
         self.last_stats = self._fresh_stats()
         # 账本按**轮**累计（供显示），落账写**增量**：这两个是增量基线与轮号标记
@@ -373,8 +374,9 @@ class _CoreMixin:
             self.register(self.list_agents, schema=_LIST_AGENTS_SCHEMA)
             # 回合内转交（2026-09-12 用户拍板）：主 agent 的**本职动作**——
             # 收到消息、对职责表、把用户原话转给对应 agent，由它在本回合内
-            # 直接接续干活（不需要再回主 agent 转述）。只在 managed 下注册：
-            # baseline 装配不看视图，转交没有落点。
+            # 直接接续干活（不需要再回主 agent 转述）。
+            # （原来还写「只在 managed 下注册：baseline 装配不看视图，转交没有落点」
+            #   ——baseline 已在 `d09fde0` 删除，2026-09-24 清掉半句。）
             self.register(self.route_to, schema=_ROUTE_TO_SCHEMA)
             # 职责/文件清单：**自己改自己的，干完立马生效**（2026-09-12 用户口径）
             self.register(self.update_responsibility,

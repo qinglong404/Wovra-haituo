@@ -328,12 +328,23 @@ def usage_line(stats: dict, maint: dict | None = None,
         )
 
     maint = maint or {}
-    org = (maint.get("organization") or {}).get("total", 0)
-    comp = (maint.get("compaction") or {}).get("total", 0)
-    if org:
-        parts.append(f"整理 {org:,} tok")
-    if comp:
-        parts.append(f"压缩 {comp:,} tok")
+    # 遍历**全部**维护用途（`_MAINTENANCE_PURPOSES` 四桶），不是只挑两个
+    # （2026-09-24 修，外部评审查出）：原先只读 organization / compaction，
+    # 而 **split 是全量材料重发、维护里最贵的一笔**（实测首跳 290K prompt），
+    # note（每轮一段话结算）也不便宜——账本里记了、给人看的行却不显示，
+    # 于是"这笔钱花哪了"这个问题被系统性地答错。
+    maint_labels = {
+        "organization": "整理", "compaction": "压缩",
+        "split": "分域", "note": "结算",
+    }
+    for purpose, label in maint_labels.items():
+        bucket = maint.get(purpose) or {}
+        used = bucket.get("total", 0)
+        if used:
+            seconds = float(bucket.get("seconds") or 0.0)
+            parts.append(
+                f"{label} {used:,} tok" + (f"（{seconds:.0f}s）" if seconds else "")
+            )
 
     lines = [paint("  " + " ┃ ".join(parts), "dim")]
 

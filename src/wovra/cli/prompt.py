@@ -278,8 +278,9 @@ def _build_agent(task: Task, mode: str = MODE_MANAGED, async_organization: bool 
 
     工具分两类：只读（时间/列目录/读文件/搜索）与变更类
     （写文件/改文件/执行命令，均有审计记录与破坏性防护，见 tools/ 包）。
-    mode 决定上下文策略：managed（分层上下文，默认）或
-    baseline（全量回放 + 阈值压缩的对照组）。
+    mode 决定上下文策略：**只有 `managed`**（分层上下文）。
+    （`baseline`（全量回放 + 阈值压缩的对照组）已在 `d09fde0` 整块删除，
+    2026-09-24 订正本节——留着会让读者以为还有另一个模式可选。）
     async_organization：整理是否后台异步执行（chat 模式开，
     run 模式关——一次性进程退出前必须同步完成）。
 

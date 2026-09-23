@@ -17,6 +17,7 @@
 """
 
 import base64
+import os
 import re
 import time
 from pathlib import Path
@@ -71,14 +72,38 @@ def unique_name(name: str, base: Path) -> str:
 
 
 def save(data: bytes, name: str) -> str:
-    """把附件写进工作区 `attachments/`，返回相对路径（如 attachments/x.py）。"""
+    """把附件写进工作区 `attachments/`，返回相对路径（如 attachments/x.py）。
+
+    **创建是原子的**（2026-09-24 修，外部评审查出）：原先
+    `unique_name()` 用 `exists()` 查空闲名、再由本函数 `write_bytes` 落盘——
+    查与写之间有 TOCTOU 窗口，而 serve 是多线程 HTTP（同秒内两个同名附件可双双
+    通过检查、后者**静默替掉**前者）。注释承诺的「不能悄悄替掉」在并发下不成立。
+
+    改法照 `cli/session.py` 的锁文件写法（那是同一套）：`O_CREAT|O_EXCL` 原子创建，
+    撞名（`FileExistsError`）就换下一个候选名重试——**检查与创建合成一步**，
+    窗口消失。
+    """
     workspace = Path(safety.workspace_root())
     folder = workspace / ATTACH_DIR
     folder.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    final = unique_name(f"{stamp}-{safe_name(name)}", folder)
-    (folder / final).write_bytes(data)
-    return f"{ATTACH_DIR}/{final}"
+    base = f"{stamp}-{safe_name(name)}"
+    stem, suffix = Path(base).stem, Path(base).suffix
+    # `O_BINARY` 不能省（2026-09-24 自己踩到）：Windows 上 `os.open` 默认**文本模式**，
+    # 会把 `\n` 写成 `\r\n` —— 附件是**原始字节**（图片/压缩包），改一个字节就是坏文件。
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+    for n in range(1, 1000):
+        candidate = f"{stem}{suffix}" if n == 1 else f"{stem}-{n}{suffix}"
+        try:
+            fd = os.open(str(folder / candidate), flags)
+        except FileExistsError:
+            continue                      # 撞名：换下一个候选（原子判定的）
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+        return f"{ATTACH_DIR}/{candidate}"
+    raise OSError(f"同名附件太多，无法为 {name} 找到空闲名")
 
 
 def save_text(text: str, name: str) -> str:

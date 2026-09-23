@@ -1521,6 +1521,12 @@ def _round_meta(r: dict, usage: dict | None = None,
         # 该轮是否已被整理压缩覆盖（只作整理状态的展示，不再决定轮账归属）
         "compressed": (str(r.get("org_state") or "") == "done" or bool(r.get("folded"))),
         "route_hops": r.get("route_hops", 0),   # 轮内转交次数（>0 = 主 agent 路由过）
+        # 工具护栏的计数（2026-09-24 补）：`core._watch_tool_calls` 一直在往轮上写
+        # `tool_repeats`/`tool_fails`，而这层投影原先**漏了它们**——于是"这一轮模型
+        # 反复调同一个工具/同一工具连续失败"在界面上永远看不见（只在工具返回文本里）。
+        # 与 `route_hops` 同款：轮级计数，给人看的。
+        "tool_repeats": r.get("tool_repeats") or {},
+        "tool_fails": r.get("tool_fails") or {},
         # 会合：本轮的参与者队列（join_with 排的队）——多参与者轮要看得见
         "participants": [str((p or {}).get("agent") or "")
                          for p in (r.get("participants") or [])],

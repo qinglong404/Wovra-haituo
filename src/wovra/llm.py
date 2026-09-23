@@ -117,14 +117,35 @@ def _raw_detail(error: Exception) -> str:
     return text[:300] + ("…" if len(text) > 300 else "")
 
 
+# 「不认这个参数」的**参数名**（必须命中其一，光有 invalid 之类不算）
+_BAD_PARAM_NAMES = (
+    "extra_body", "reasoning_effort", "thinking", "reasoning",
+)
+# 「不认」的说法（配合参数名使用）
+_BAD_PARAM_WORDS = (
+    "unknown", "unrecognized", "unsupported", "invalid", "unexpected", "not supported",
+)
+
+
 def _is_bad_param(error: Exception) -> bool:
-    """错误像"端点不认这个参数"吗（用于去掉可选字段重发一次）。"""
+    """错误像"端点不认这个**参数**"吗（用于去掉可选字段重发一次）。
+
+    判据是**两个条件同时成立**（2026-09-24 修，外部评审查出）：
+    文本里既有参数名、又有"不认"的说法。此前 `invalid`/`unsupported`/`unknown`
+    是**独立的或项**，于是任何 APIError 只要带这三个词就命中——**一次 500
+    （"unknown error"）会被当成"参数不认"**，后果有两层：
+
+    * 多花一次调用（无谓重发，重发通常同样 500）；
+    * **更坏的是** `_no_reasoning = True` 被写上（调用点），那个 LLM 实例此后
+      **再也不发思考强度**——用户会感觉"模型变笨了"，而没有任何日志提示。
+
+    注意 `_BAD_PARAM_NAMES` 里不放裸 `"thinking"` 之外的泛词；`"reasoning"` 单独收，
+    是为了覆盖端点回 `unknown parameter: reasoning` 这种只提字段名的写法。
+    """
     text = str(error).lower()
-    return any(k in text for k in (
-        "extra_body", "reasoning_effort", "thinking", "unknown", "unrecognized",
-        "unsupported", "invalid", "unexpected",
-    ) and ("400" in text or "422" in text or "invalid" in text
-           or "unsupported" in text or "unknown" in text))
+    if not any(word in text for word in _BAD_PARAM_WORDS):
+        return False
+    return any(name in text for name in _BAD_PARAM_NAMES)
 
 
 def _config_hint(error: Exception, model: str, base_url: Optional[str]) -> str:

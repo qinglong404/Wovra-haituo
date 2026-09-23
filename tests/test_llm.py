@@ -93,3 +93,27 @@ def test_connection_error_points_to_endpoint():
     error = openai.APIConnectionError(request=request)
     with pytest.raises(LLMConfigError, match="无法连接"):
         _llm_that_raises(error).chat([{"role": "user", "content": "hi"}])
+
+
+def test_server_error_is_not_mistaken_for_a_bad_param():
+    """**500 不能被当成"参数不认"**（2026-09-24 修）。
+
+    旧判据把 `invalid`/`unsupported`/`unknown` 当**独立的或项**，于是任何 APIError
+    只要带这三个词就命中。后果有两层：多花一次无谓重发；**更坏的是**调用点会写上
+    `_no_reasoning = True`，那个 LLM 实例此后**再也不发思考强度**——用户感觉"模型
+    变笨了"，且没有任何日志提示。
+    """
+    from wovra.llm import _is_bad_param
+    # 服务端内部错误：带 unknown 但**没提任何参数名** → 不是参数问题
+    assert not _is_bad_param(Exception("500 internal error: unknown error"))
+    assert not _is_bad_param(Exception("internal server error, please retry"))
+    assert not _is_bad_param(Exception("unknown error occurred"))
+
+
+def test_bad_param_still_recognized():
+    """端点真的不认参数时仍要认出来（判据收紧不能收没了）。"""
+    from wovra.llm import _is_bad_param
+    assert _is_bad_param(Exception("400 invalid request: unknown parameter 'reasoning_effort'"))
+    assert _is_bad_param(Exception("unsupported parameter: thinking"))
+    assert _is_bad_param(Exception("422 Unprocessable: extra_body is not supported"))
+    assert _is_bad_param(Exception("unknown parameter: reasoning"))

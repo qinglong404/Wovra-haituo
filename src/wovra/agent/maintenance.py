@@ -436,8 +436,23 @@ class _MaintenanceMixin:
 
         产物没落地的那一轮**不折档**（原文继续顶着），下一批结算自然再收它一次
         ——它从没进过上下文，所以后来的覆盖不算"改写已读内容"（§6.3）。
+
+        **必须同时清 `folded`**（2026-09-24）：折叠可能**先**落盘（`_advance_fold_line`
+        判的时候它还是 `done`），之后这批补漏超时又把状态打回 `failed`。此时两条判据
+        会打架——装配看 `note_state`（非 done → **给原文全量**，[assembly.py](../assembly.py)），
+        而 `folded` 还挂着"只留用户输入"的标记。留着它有两个后果：折叠留痕里
+        "公共线 X → ≈Y tok"的**省量是虚的**（实际没省），以及后续若有人按 `folded`
+        取数就会读到错的。谁改状态谁负责清（清掉之后重在下一批按正常路径重新折）。
         """
         round_["note_state"] = "failed"
+        if str(round_.get("folded") or "") == "users":
+            round_.pop("folded", None)
+            if self.task is not None:
+                self.task.record(
+                    "fold",
+                    f"R{round_.get('seq')} 结算失败 —— 撤销它的折叠标记"
+                    "（该轮退回原文全量，留着标记会让折叠省量虚高）",
+                )
         if self.task is not None:
             self.task.record("note", f"R{round_.get('seq')} 结算失败：{why}（不再重发，原文继续顶着）")
 

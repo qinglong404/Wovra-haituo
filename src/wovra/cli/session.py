@@ -173,12 +173,17 @@ def _record_leftover_maintenance(agent, task, note: str) -> None:
     收尾补整理）不补记就会漏掉——管理机制自身也要被完整审计。
     """
     leftover = agent.drain_maintenance_usage()
-    if leftover["organization"]["total"] or leftover["compaction"]["total"]:
-        task.record(
-            "usage",
-            f"[{agent.context_mode}] org={leftover['organization']['total']:,} "
-            f"compaction={leftover['compaction']['total']:,}（{note}）",
-        )
+    # 遍历全部维护用途（2026-09-24 修，外部评审查出）：原先只判 organization /
+    # compaction，**split 与 note 的收尾残留会被直接丢弃**——而 split 是全量材料
+    # 重发、维护里最贵的一笔。
+    used = {
+        purpose: int((bucket or {}).get("total") or 0)
+        for purpose, bucket in (leftover or {}).items()
+        if isinstance(bucket, dict)
+    }
+    if any(used.values()):
+        detail = " ".join(f"{k}={v:,}" for k, v in used.items() if v)
+        task.record("usage", f"[{agent.context_mode}] {detail}（{note}）")
         task.save()
 
 def _child_summaries(parent_id: str) -> list[dict]:

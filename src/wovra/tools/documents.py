@@ -114,7 +114,9 @@ def _from_csv(path: Path, delimiter: str) -> tuple[str, str]:
     # 行数交给 read_file 的表头去报（它按行切），这里只补它没有的两件事：
     # 分隔符类型、实际编码、列数
     kind = "TSV" if delimiter == "\t" else "CSV"
-    return f"{kind} 表格，{encoding} 编码，{width} 列", _clip(text, "表格行数过多")
+    # `_clip` 是**字符**截断（`_MAX_CHARS`），不是行数——理由文案写「行数过多」
+    # 是说了假话（2026-09-24 外部评审查出）。写准了模型才知道该去翻哪一头。
+    return f"{kind} 表格，{encoding} 编码，{width} 列", _clip(text, "表格内容超长")
 
 
 # ---- Office（ZIP + XML）-----------------------------------------------------

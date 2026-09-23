@@ -854,3 +854,32 @@ def test_content_defects_do_not_trigger_a_retry(monkeypatch, tmp_path):
     assert len(_batches(agent)) == 1            # 只此一跳，不重发
     assert [r["note_state"] for r in task.rounds] == ["failed", "failed"]
     assert "不在这批轮里" in _all_records(task) and "句子为空" in _all_records(task)
+
+
+def test_failed_settlement_drops_a_stale_fold_mark(monkeypatch, tmp_path):
+    """结算失败时要**撤销折叠标记**：否则「折叠省了多少」是虚的。
+
+    现场（2026-09-24 外部评审查出的状态不自洽）：`_advance_fold_line` 判的时候那轮
+    还是 `done`（折叠标记落盘），之后这批补漏超时把状态打回 `failed`。装配看
+    `note_state`（非 done → 给原文全量），而 `folded` 还挂着——折叠留痕里的省量
+    就成了假的。
+    """
+    agent, task = _agent(monkeypatch, tmp_path, [], org_watermark=_WATERMARK_OFF)
+    rnd = {"seq": 1, "note_state": "failed", "folded": "users"}
+
+    agent._note_failed(rnd, "补漏超时")
+
+    assert rnd["note_state"] == "failed"
+    assert "folded" not in rnd                       # 标记已撤
+    assert any("撤销它的折叠标记" in str(h.get("detail")) for h in task.history)
+
+
+def test_failed_settlement_keeps_an_unfolded_round_clean(monkeypatch, tmp_path):
+    """本来就没折叠标记的轮：失败时不该多写什么（别留噪声）。"""
+    agent, task = _agent(monkeypatch, tmp_path, [], org_watermark=_WATERMARK_OFF)
+    rnd = {"seq": 1, "note_state": "pending"}
+
+    agent._note_failed(rnd, "超时")
+
+    assert rnd["note_state"] == "failed" and "folded" not in rnd
+    assert not any("撤销它的折叠标记" in str(h.get("detail")) for h in task.history)
