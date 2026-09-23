@@ -955,6 +955,14 @@ class _CoreMixin:
         只在本轮材料**变过**的边界调（轮闭合、维护补齐）：那时旧观测已经不代表任何东西了，
         重算一次（毫秒级）比让界面骗人便宜。**不动 `last_context_estimate`**——水位判定用的
         是"本轮真实装配体量"，不能被这趟巡检带偏。
+
+        **已知的重算开销（2026-09-24 记，不改）**：这里每次都跑一遍完整
+        `_assemble_messages(deliver=False)` ＋ 全上下文 tiktoken 编码（实测会话里是
+        145K tok 级），再对每个 forked agent 跑 `_fork_baseline`。而真装配路径
+        （`assembly._assemble_messages` → `_touch_view_context`）刚记过一个数——
+        那个数与这里是**两个口径**（`deliver` 不同、且那边只记 `active_view` 一个），
+        且 `last_context_estimate` 被水位判定依赖。**不做"复用刚刚那个数"的优化**：
+        省的是每轮一次纯 CPU 编码，动的却是水位判定的口径，风险大于收益。
         """
         if self.task is None:
             return 0
