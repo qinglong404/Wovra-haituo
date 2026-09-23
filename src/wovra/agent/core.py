@@ -314,6 +314,10 @@ class _CoreMixin:
         self._org_queue: queue.Queue = queue.Queue()
         self._org_thread: Optional[threading.Thread] = None
         self._save_lock = threading.Lock()
+        # 工具护栏的计数锁：只读工具的批次走线程池并发（`_run_tool_batch_inner`），
+        # 而计数是"读-改-写"——不串起来的话，同一步里两个相同调用会各读各写、
+        # 丢一次计数（提示晚一步响）。看图计数没这问题（vision 工具不在只读集）。
+        self._guard_lock = threading.Lock()
         # 维护账本：整理/压缩的用量单独累计（异步、跨轮次边界），
         # 由每次 usage 记账时统一取走；last_maint 存最近一次快照供展示
         self._maint_usage = {
@@ -1746,7 +1750,12 @@ class _CoreMixin:
         try:
             parsed = json.loads(arguments or "{}")
         except json.JSONDecodeError as error:
-            return f"工具参数不是合法 JSON: {error}"
+            # 参数坏也是**这次调用失败**，一样进护栏——模型反复发同一段被截断的
+            # JSON 时，连续失败提示该出。拿不到 parsed，故只记失败、不算重复
+            # （判不了"同样参数"）。文案保持原样：`status.ERROR_PREFIXES` 认得它。
+            return self._watch_tool_calls(
+                name, None, f"工具参数不是合法 JSON: {error}"
+            )
         # 模型偶发把 emoji 拆成不成对 \uD83D 转义：解析合法但无法
         # 编码落盘——进工具与进历史前一律清洗（实测崩溃教训）
         parsed = _sanitize_json_strings(parsed)
@@ -1811,6 +1820,12 @@ class _CoreMixin:
         不拒绝的理由：重复调用有合法场景（轮询后台任务、重读文件看变化），
         硬拒会改工具语义；看图那条有硬线是因为它每次真金白银注入一张图。
         """
+        # 计数是"读-改-写"，而只读工具的批次是并发跑的（见 `_guard_lock`）——串起来。
+        with self._guard_lock:
+            return self._count_tool_guard(name, parsed, result)
+
+    def _count_tool_guard(self, name: str, parsed: dict, result: str) -> str:
+        """护栏的计数与提示（`_watch_tool_calls` 的实体；调用方持锁）。"""
         round_ = self.current_round
         if round_ is None:
             return result
@@ -1830,8 +1845,9 @@ class _CoreMixin:
                 fails.pop(name, None)          # 成功一次就清零（判的是"连续"）
         # 重复调用：同一工具 ＋ **归一化后同样的参数**（指纹见 support）。
         # 与看图软线同款——**只在恰好到线那一次**提示，中间每次都贴会白烧 token。
+        # `parsed is None`（参数压根不是合法 JSON）判不了"同样参数"，跳过这一半。
         soft = _env_repeat_soft()
-        if soft > 0:
+        if soft > 0 and parsed is not None:
             repeats = round_.setdefault("tool_repeats", {})
             key = f"{name}:{_call_fingerprint(parsed)}"
             count = int(repeats.get(key) or 0) + 1

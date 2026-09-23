@@ -196,10 +196,19 @@ def test_no_current_round_means_no_counting(monkeypatch):
     assert agent._invoke_tool("echo", '{"text": "x"}') == "x"
 
 
-def test_bad_json_is_rejected_before_any_counting(monkeypatch):
-    """参数不是合法 JSON：早返回，不进护栏（那次调用压根没执行）。"""
-    agent = _echo_agent(monkeypatch, WOVRA_REPEAT_SOFT="1")
+def test_bad_json_counts_as_a_failure(monkeypatch):
+    """参数不是合法 JSON 也是一次失败：连着发坏 JSON 会触发连续失败提示。
 
-    out = agent._invoke_tool("echo", "{不是 JSON")
-    assert "不是合法 JSON" in out
+    但拿不到参数，所以**不算重复**（判不了"同样参数"）——`tool_repeats` 不建。
+    """
+    monkeypatch.setenv("WOVRA_TOOL_FAIL_LIMIT", "2")
+    agent = _echo_agent(monkeypatch, WOVRA_REPEAT_SOFT="2")
+
+    first = agent._invoke_tool("echo", "{不是 JSON")
+    second = agent._invoke_tool("echo", "{不是 JSON")
+
+    assert "不是合法 JSON" in first
+    assert "[连续失败]" not in first
+    assert "[连续失败]" in second
+    assert "[重复调用]" not in second
     assert agent.current_round.get("tool_repeats") in (None, {})

@@ -8,6 +8,7 @@
 """
 
 import json
+import os
 import pathlib
 
 from wovra import observed as observed_module
@@ -24,6 +25,18 @@ def _workspace(tmp_path, monkeypatch) -> pathlib.Path:
     monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path / "tasks")
     safety_module.bind_workspace(tmp_path)
     return tmp_path
+
+
+def _bump_mtime(path: pathlib.Path, delta_ns: int = 10_000_000) -> None:
+    """把 mtime 往前推一点，钉住"这个文件被外部改过"。
+
+    为什么要：`_stale_error` 的判据是 `(st_mtime_ns, st_size)`，而 Windows 上
+    **紧邻的两次写入会拿到同一个 `st_mtime_ns`**（实测；`v1\\n` 与 `v2\\n` 又同长
+    4 字节），于是"外部改过"在判据里根本看不见——测试单跑（快）必失败、全套跑
+    （慢，两次写入拉开）才通过，是**时序敏感的 flaky**。
+    """
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + delta_ns))
 
 
 def test_notice_reports_tool_write_with_hunks(tmp_path, monkeypatch):
@@ -159,6 +172,7 @@ def test_stale_detection_is_per_agent(tmp_path, monkeypatch):
     files_module._observe_file(f)                 # A 看到的还是 v1
 
     f.write_text("v2\n", encoding="utf-8")        # 别人改了
+    _bump_mtime(f)                                # 见 helper：紧邻两次写入同 mtime
     safety_module.bind_agent("B")
     files_module._observe_file(f)                 # B 现在观察的是 v2
 

@@ -15,9 +15,13 @@
 
 ## 0. 仓库状态快照（先看这个）
 
-- **HEAD = `53065a9`**（删旧整理出口 `submit_organization`；格式纪律接回分域调用），
+- **HEAD = `5f33e46`**（工具调用护栏；此前两批：tiktoken 加载超时、结算重发＋同名收口），
   `main` 与 `origin/main` 一致。
-- 提交链（2026-09-22，按时间）：
+- 提交链（2026-09-23，按时间）：
+  - `37d1134` 及之前一批：文档按 7 条口径对账（折叠时机 / 整理判据 / 回落范围，worklog §233–§240）；
+  - **`9bdfe50` tiktoken 加载不再无限阻塞 ＋ 结算补第二跳 ＋ 同名落地前收口（§241/§242）**；
+  - **`5f33e46` 工具调用护栏：重复调用 ＋ 连续失败提示（§243）**。
+- 提交链（2026-09-22，按时间；历史留档）：
   - `d09fde0` 删对照组（一）：baseline 对照模式整块拿掉；
   - `62f5c91` 删对照组（三）：`WOVRA_V4` / `WOVRA_ACTIVE_VIEW` 两个开关、`_assemble_view_messages`
     整段、旧"已整理＝紧凑视图"那一支、settings/.env.example 条目、前端三态文案、
@@ -193,8 +197,15 @@
 - **分裂只增不改**：split 产物只 ADD 节点、绝不重写；删 rename/merge（`_merge_same_name_domains`、
   `_merge_never_apart_domains` 仍在 `_split_rounds` 里被调）和分裂提示里的"重述整棵树"；
   `parent` 保持稳定。
-- **注册表重名缺陷**（`maintenance.py:2181` 的 `_land_domains_incremental`：改名时 `by_name`
-  （~2198）不更新 → A/B 同名；`core.py:905` 的 `_registry_entry_for` 按名字只取第一个匹配）。**未批准修。**
+- **注册表重名缺陷**——**已修**（本条原写"未批准修"，实际 2026-09-20 起已落地，
+  原文引的行号也已过时）。三处：
+  * 加载期：`registry.merge_same_name_entries` 由 `Task.load` 调用（2026-09-20）；
+  * 运行中：`_land_domains_incremental` 入口也调一次合并，且更新分支里既有条目
+    改名后同步 `by_name` 的键（worklog §242）；
+  * 合并本身**排除主 agent**（否则模型产出同名域且文件更多时，被删的是主条目，
+    路由/账本/执行者索引全断；worklog §242）。
+  仍存的**口径差**：`_registry_entry_for` 同名取**第一个**、本批 `by_name` 字典推导取
+  **最后一个**——合并之后注册表内不再有同名，这条差只在"同名窗口内"才有意义。
 - **规划闸门**（`docs/preflight-planning-intent.md`）：开放话题先规划、审批后再动手——未实现。
 - **独立任务评估 / 重度场景验证**：README Roadmap 里的未勾选项。
 
