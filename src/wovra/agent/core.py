@@ -1592,6 +1592,28 @@ class _CoreMixin:
                 f"WOVRA_TURN_TOKEN_BUDGET）——轮保持开放，确认还要继续就续跑。"
             )
 
+    def _check_segment_timeout(self) -> None:
+        """**流式循环里**的时长检查点（步内也能触发）。
+
+        为什么单独一个（2026-09-23，外部评审指出）：`_check_run_limits` 只在
+        **步与步之间**求值，而"卡住了"的典型形态恰恰是**一步内部**永远不返回
+        （长流不结束、工具挂死）——那时循环根本回不到检查点。流式分片是天然的
+        检查点，收到一片看一眼段起点即可。
+
+        只判**时长**不判 token：token 要等 usage，而 usage 在流末尾才有——卡住的
+        情形恰恰等不到它。段起点由 `_work_loop` 设（维护调用不设，故 `None` 时跳过）。
+        """
+        started = getattr(self, "_segment_started", None)
+        if started is None:
+            return
+        timeout = _env_turn_timeout()
+        if timeout > 0 and time.monotonic() - started > timeout:
+            self._persist_rounds()
+            raise RuntimeError(
+                f"本段已跑超过 {timeout / 60:.0f} 分钟（WOVRA_TURN_TIMEOUT）"
+                f"——轮保持开放，确认还要继续就续跑。"
+            )
+
     def _work_loop(
         self,
         on_thinking: Optional[Callable[[str], None]] = None,
@@ -1629,6 +1651,9 @@ class _CoreMixin:
         # 本段的时长与用量起点（2026-09-23 补的两道护栏，见 `_check_run_limits`）：
         # **按段**算，与步数预算同款——续跑是人重新拍板，不是机器自己续。
         segment_started = time.monotonic()
+        # 存成属性：`_stream_call` 的**流式分片循环**也要看它——步内阻塞（长流不返回、
+        # 工具卡死）恰恰是主循环那个"步与步之间"检查看不见的形态（§261 评审指出）。
+        self._segment_started = segment_started
         segment_prompt = 0
         while steps_used - base < self.max_turns:
             steps_used += 1
@@ -2301,6 +2326,8 @@ class _CoreMixin:
                 raise LLMStreamError(str(error)) from error
             if getattr(chunk, "usage", None):
                 usage = chunk.usage
+            # 步内时长检查点：流式分片是这一步里唯一的"心跳"（见 `_check_segment_timeout`）。
+            self._check_segment_timeout()
             if not getattr(chunk, "choices", None):
                 continue
             choice = chunk.choices[0]
