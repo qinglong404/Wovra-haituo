@@ -943,17 +943,31 @@ _READONLY_ENV = "WOVRA_READONLY_DIRS"
 # 变更类命令（**命令位置**锚定，避免把引号文本里的 `rm` 当命令；引号里的
 # 路径也不参与判定——见 `_readonly_tokens`）。
 _READONLY_MUTATE_VERBS = re.compile(
-    r"(?:^|[;&|(])\s*(?:sudo\s+)?(?:"
+    r"(?:^|[;&|(])\s*(?:(?:sudo|powershell|pwsh|cmd|call)\s+"
+    r"(?:-command\b|-c\b)?\s*['\"]?)*(?:"
     r"rm|rmdir|mv|cp|install|truncate|shred|touch|chmod|chown|ln|dd|rsync"
     r"|unzip|tar|patch|sed\s+-i|perl\s+-[A-Za-z]*i"
     r"|git\s+(?:checkout|restore|clean|rm|reset|stash|apply|revert|merge|switch)"
-    r")\b"
+    # PowerShell 写动词（2026-09-24 补）：项目 Windows 优先，缺了这组
+    # `powershell Set-Content tasks/x/task.json {}` 就能静默改写会话记录。
+    r"|remove-item|remove-itemproperty|set-content|add-content|clear-content"
+    r"|out-file|new-item|copy-item|move-item|rename-item|set-item|set-itemproperty"
+    r")\b",
+    re.IGNORECASE,
 )
 # 解释器内联脚本**且**出现写意图才算（`python3 -c` 读会话数据是正常操作）。
-_READONLY_SCRIPT = re.compile(r"\b(?:python3?|node|ruby|perl)\b[^\n]*?\s-(?:c|e)\b")
+_READONLY_SCRIPT = re.compile(
+    r"\b(?:python3?|node|ruby|perl)\b[^\n]*?\s-(?:c|e)\b"
+    r"|\b(?:powershell|pwsh)\b[^\n]*?(?:-command\b|-c\b|-encodedcommand\b|-[Ee]\b)",
+    re.IGNORECASE,
+)
 _READONLY_SCRIPT_WRITE = re.compile(
     r"open\s*\([^)]*['\"][wax]|\.write\s*\(|json\.dump|os\.remove|os\.unlink"
     r"|shutil\.|os\.rename|\.unlink\s*\(|rmtree|truncate|writeFile|fs\.write"
+    # PowerShell 侧：Set-Content / Out-File / 重定向 / .NET 写文件 API
+    r"|set-content|out-file|add-content|\[io\.file\]::write|\.writealltext\b"
+    r"|remove-item|clear-content",
+    re.IGNORECASE,
 )
 # 重定向/tee 的**目标**（只认目标本身，避免"引号文本里提到 tasks/ + 别处 > 一个普通文件"误伤）。
 _READONLY_REDIRECT = re.compile(
@@ -1205,6 +1219,17 @@ _CONFIRM_PATTERNS = (
     r"\b(rm|del|erase|rmdir)\b", r"\b(mv|move)\b",
     r"\b(chmod|chown|icacls)\b", r"\b(taskkill|kill)\b",
     r"\b(docker|podman)\s+(rm|rmi|system\s+prune)\b",
+    # PowerShell 家族（2026-09-24 补，外部评审查出：项目 Windows 优先，
+    # 而这三条防线原先只有 POSIX/cmd 词表——`powershell Remove-Item` 之类的
+    # 命令**完全不经过确认门，也不受禁写区约束**，实测可静默改写 tasks/）。
+    # **命令位置锚定**（与 `_READONLY_MUTATE_VERBS` 同口径）：这些动词必须
+    # 出现在命令开头 / `;` `|` `&` 之后，否则 `grep "remove-item" docs/`
+    # 这种**只是提到这个词**的正常命令会被拦死——那正是下面递归删除注释里
+    # 批评过的老毛病。
+    r"(?:^|[;&|(]\s*|\b(?:powershell|pwsh)\b[^\n]{0,200}?(?:-command\b|-c\b)\s*['\"]?)"
+    r"\s*(?:remove-item|set-content|add-content|clear-content|out-file"
+    r"|new-item|copy-item|move-item|rename-item|remove-itemproperty"
+    r"|set-item|set-itemproperty|stop-process|invoke-expression|iex)\b",
 )
 
 # 递归删除的专门确认（2026-09-15，TOOLING_REVIEW.md §4.2 从黑名单改确认门）：
@@ -1213,11 +1238,16 @@ _CONFIRM_PATTERNS = (
 # 比直接命令更不透明。改判"有递归删除意图"：rm 后 40 字符内出现含 r 的
 # 短选项组合（-r/-rf/-fr/-R/--recursive）。
 _RECURSIVE_RM = re.compile(r"\brm\b[^\n]{0,40}?(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive)\b")
+# 同口径的 PowerShell 版：`Remove-Item -Recurse`（参数顺序两种都收）。
+_RECURSIVE_PWSH = re.compile(
+    r"\bremove-item\b[^\n]{0,80}?(?:-(?:recurse|r)\b|-force\b[^\n]{0,40}?-(?:recurse|r)\b)",
+    re.IGNORECASE,
+)
 
 
 def _confirm_hint(command: str) -> str:
     """确认门的补充说明：对递归删除讲清不可恢复（并给出替代做法）。"""
-    if _RECURSIVE_RM.search(command):
+    if _RECURSIVE_RM.search(command) or _RECURSIVE_PWSH.search(command):
         return ("\n  注意：递归删除不可恢复（无归档、无回收站）。若要删的是"
                 "工作区内的文件/目录，`delete_file` 会先归档、可 restore_file 回滚。")
     return ""
@@ -1227,8 +1257,10 @@ def _confirm_reason(command: str) -> str | None:
     """命令命中敏感操作 → 返回命中的模式；否则 None。"""
     if _RECURSIVE_RM.search(command):
         return "递归删除（rm -r/-rf/--recursive）"
+    if _RECURSIVE_PWSH.search(command):
+        return "递归删除（PowerShell Remove-Item -Recurse）"
     for pattern in _CONFIRM_PATTERNS:
-        if re.search(pattern, command):
+        if re.search(pattern, command, re.IGNORECASE):
             return pattern
     return None
 

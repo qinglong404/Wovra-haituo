@@ -355,11 +355,34 @@ def _main_or_landing(r: dict, ledger: dict, main_id: str) -> str:
 #   3. 任务级 job 去重——同一会话不叠加排队。
 _JOBS: dict[str, dict] = {}
 _JOB_SEQ = itertools.count(1)
+# 已完成作业的保留上限（2026-09-24 修，外部评审查出无界增长）。
+# `_JOBS` 原先**只增不减**：每次用户发一轮就多一条，而 serve 是常驻进程——
+# 跑几天后它同时是内存泄漏（`answer` 全文常驻）和性能退化（六处判定各扫
+# 一遍全部 values）。但也不能收工即删：前端会轮询 `/api/jobs/{jid}` 取结果、
+# `/live` 看重放，删早了那些请求全 404。故按"保最近若干条已完成"裁剪。
+_JOBS_DONE_KEEP = 32
 _TURN_GATE = threading.Lock()
 # 安全模式覆盖表（会话 id → approve/auto）：切换按钮**运行中**改档时写这里，
 # 闸门每次判定都先读它——运行中的 job 握着独立 Task 对象，光落盘改不到它。
 _SAFETY_OVERRIDE: dict[str, str] = {}
 _job_lock = threading.Lock()
+
+
+def _prune_jobs() -> None:
+    """裁掉旧已完成作业，只保最近 `_JOBS_DONE_KEEP` 条（见上面常量处的说明）。
+
+    绝不碰 `queued` / `running`：那六处判定和"页面刷新重挂直播"都靠它们。
+    按 job 序号（`j<N>`）排序取最新——序号是单调的，比读时间戳可靠
+    （同一秒内完成的多个作业时间戳会撞）。
+    """
+    with _job_lock:
+        done = [jid for jid, j in _JOBS.items()
+                if j.get("status") not in ("queued", "running")]
+        if len(done) <= _JOBS_DONE_KEEP:
+            return
+        done.sort(key=lambda jid: int(jid[1:]) if jid[1:].isdigit() else 0)
+        for jid in done[:len(done) - _JOBS_DONE_KEEP]:
+            _JOBS.pop(jid, None)
 
 
 def _ask_timeout() -> int:
@@ -662,6 +685,8 @@ def _execute_turn(job_id: str, task_id: str, content: str) -> None:
         _cli_prompt.ask_user = orig_ask
         _safety._ask_yes_no = orig_yes
         job["pending"] = None
+        # 收尾即裁剪（此刻作业已是终态）：不裁就只增不减，常驻数天必胀
+        _prune_jobs()
 
 _ORG_STATES = ("done", "pending", "failed")
 

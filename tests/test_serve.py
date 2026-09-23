@@ -2069,3 +2069,119 @@ def test_v4_view_messages_gives_fork_baseline_not_domain_view(monkeypatch):
 
     msgs, note = serve_module._v4_view_bytes(_Agent(), _Task(), "Main")
     assert msgs[0]["content"] == "共享历史" and "共享历史" in note
+
+
+def test_prune_jobs_keeps_running_and_recent_done():
+    """`_JOBS` 必须有界（2026-09-24 修，外部评审查出无界增长）。
+
+    它原先只增不减：每次用户发一轮 +1 条，而 serve 是常驻进程——跑几天后
+    既是内存泄漏（`answer` 全文常驻），也是性能退化（六处判定各扫一遍
+    全部 values）。但也不能收工即删：前端还要轮询 `/api/jobs/{jid}` 取结果、
+    `/live` 看重放，删早了全 404。所以口径是"保最近若干条已完成"。
+    """
+    import wovra.serve as serve_module
+
+    saved = dict(serve_module._JOBS)
+    try:
+        serve_module._JOBS.clear()
+        # 塞一条**运行中**的 + 一堆已完成（序号递增，模拟真实产生方式）
+        serve_module._JOBS["j1"] = {"job_id": "j1", "task_id": "s",
+                                    "status": "running"}
+        for n in range(2, 2 + serve_module._JOBS_DONE_KEEP + 10):
+            serve_module._JOBS[f"j{n}"] = {"job_id": f"j{n}", "task_id": "s",
+                                           "status": "done", "answer": f"a{n}"}
+
+        serve_module._prune_jobs()
+
+        assert "j1" in serve_module._JOBS, "进行中的作业绝不能裁"
+        assert serve_module._JOBS["j1"]["status"] == "running"
+        done = [j for j in serve_module._JOBS.values()
+                if j["status"] == "done"]
+        assert len(done) == serve_module._JOBS_DONE_KEEP
+        # 保的是**最近**的：序号最大的那些还在，最老的那条已被裁
+        assert "j2" not in serve_module._JOBS, "该裁最老的"
+        newest = f"j{2 + serve_module._JOBS_DONE_KEEP + 9}"
+        assert newest in serve_module._JOBS, "最新完成的那条必须留着"
+    finally:
+        serve_module._JOBS.clear()
+        serve_module._JOBS.update(saved)
+
+
+def test_prune_jobs_is_noop_below_limit():
+    """没到上限时不做任何事（防止误裁正在被前端轮询的作业）。"""
+    import wovra.serve as serve_module
+
+    saved = dict(serve_module._JOBS)
+    try:
+        serve_module._JOBS.clear()
+        serve_module._JOBS["j1"] = {"job_id": "j1", "task_id": "s",
+                                    "status": "done", "answer": "x"}
+        serve_module._prune_jobs()
+        assert list(serve_module._JOBS) == ["j1"]
+    finally:
+        serve_module._JOBS.clear()
+        serve_module._JOBS.update(saved)
+
+
+def test_execute_turn_prunes_jobs_on_exit(tmp_path, monkeypatch):
+    """`_execute_turn` 收尾必须**真的调用**裁剪（2026-09-24）。
+
+    这条测的是**接线**，不是函数本身——上面 `test_prune_jobs_*` 只测
+    `_prune_jobs()` 逻辑，把 `finally` 里的调用点删掉它照样全绿（实测过）。
+    只测函数不测接线，正是本次审计在别处发现的"虚假安全感"模式，别在这里重犯。
+    """
+    from wovra import task as task_module
+    from wovra.tools import safety as _safety
+    from pathlib import Path
+
+    tasks = tmp_path / "tasks"
+    (tasks / "s1").mkdir(parents=True)
+    (tmp_path / "ws").mkdir()
+    task = {"id": "s1", "goal": "g", "status": "in_progress",
+            "workspace": str(tmp_path / "ws"), "mode": "managed",
+            "registry": [{"id": "Main", "name": "主agent"}],
+            "rounds": [], "history": []}
+    (tasks / "s1" / "task.json").write_text(
+        json.dumps(task, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tasks)
+
+    class _Boom:
+        """轮内必崩——我们只要它走到 `finally`，崩不崩不影响裁剪。"""
+        def __init__(self, t):
+            self.task = t
+            self.context_mode = "managed"
+            self.async_organization = True
+            self.current_round = None
+            self.cancel_check = None
+
+        def run(self, content, **kw):
+            raise RuntimeError("模拟失败")
+
+        def finalize_round(self, state):
+            pass
+
+    monkeypatch.setattr(serve, "_build_turn_agent",
+                        lambda t: _Boom(task_module.Task.load("s1")))
+    monkeypatch.setattr(_safety, "is_bound", lambda: True)
+    monkeypatch.setattr(_safety, "workspace_root",
+                        lambda: str(Path(task["workspace"]).resolve()))
+
+    saved = dict(serve._JOBS)
+    try:
+        serve._JOBS.clear()
+        # 塞满超上限的已完成作业 + 本条要跑的
+        for n in range(1, serve._JOBS_DONE_KEEP + 6):
+            serve._JOBS[f"j{n}"] = {"job_id": f"j{n}", "task_id": "s1",
+                                    "status": "done", "answer": "x"}
+        serve._JOBS["j999"] = {"job_id": "j999", "task_id": "s1",
+                               "status": "queued", "live": []}
+
+        serve._execute_turn("j999", "s1", "干活")
+
+        assert serve._JOBS["j999"]["status"] == "error"   # 本作业确实跑过
+        done = [j for j in serve._JOBS.values() if j["status"] == "done"]
+        assert len(done) <= serve._JOBS_DONE_KEEP, \
+            f"收尾没裁剪（仍有 {len(done)} 条已完成）——检查 finally 里的 _prune_jobs()"
+    finally:
+        serve._JOBS.clear()
+        serve._JOBS.update(saved)
