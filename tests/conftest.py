@@ -31,6 +31,25 @@ def _round_note_off_by_default(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fake_api_key(monkeypatch):
+    """给测试一个假密钥：`LLM()` 缺密钥时**直接抛 RuntimeError**，而不少用例要真构造
+    Agent（`Agent(llm=None)` → `LLM()`）——没有它必红，且**红得不是地方**（测的是 A，
+    报的是"未配置密钥"）。
+
+    为什么以前没暴露（2026-09-23 修）：`tests/test_providers.py` 有三处**直接写
+    `os.environ[...]`**（绕过 monkeypatch、测完不清理），值泄漏到后续测试文件，把这里
+    本该暴露的缺失**掩盖**成了"顺序依赖"——受害者单跑必红、全套才绿。修掉泄漏后由本
+    夹具统一兜住：**测试环境本就不该真调模型**，缺密钥不是被测行为。
+
+    要测"缺密钥"本身的用例，自己 `monkeypatch.delenv("Wovra_API_KEY")` 即可
+    （后打的补丁优先生效；`test_providers.py` 的 `_isolate` 就是这么做的）。
+    """
+    monkeypatch.setenv("Wovra_API_KEY", "test-key-not-used")
+    monkeypatch.setenv("Wovra_BASE_URL", "https://test.invalid/v1")
+    monkeypatch.setenv("Wovra_MODEL", "test-model")
+
+
+@pytest.fixture(autouse=True)
 def _isolate_workspace_binding():
     """每测试清掉**线程绑定的工作区**（thread-local 会在同线程里残留）。
 

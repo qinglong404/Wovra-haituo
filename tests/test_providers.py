@@ -86,16 +86,16 @@ def test_set_current_ignores_unknown():
     assert P.load()["current"] == "a"
 
 
-def test_describe_derives_from_env_without_writing():
+def test_describe_derives_from_env_without_writing(monkeypatch):
     """清单不存在时，`describe()` 照着 .env 现场推导一份，**且不落盘**。
 
     实测缺陷：推导函数写了却没接到 `describe()` 上——真服务里面板返回
     `from_env: True` 而清单是空的（`.env` 明明配着密钥与端点），用户看到
     "还没有渠道商"要从零填。
     """
-    os.environ["Wovra_API_KEY"] = "env-key"
-    os.environ["Wovra_BASE_URL"] = "https://api.deepseek.com"
-    os.environ["Wovra_MODEL"] = "deepseek-chat"
+    monkeypatch.setenv("Wovra_API_KEY", "env-key")
+    monkeypatch.setenv("Wovra_BASE_URL", "https://api.deepseek.com")
+    monkeypatch.setenv("Wovra_MODEL", "deepseek-chat")
 
     data = P.env_derived()
     assert len(data["providers"]) == 1
@@ -146,7 +146,7 @@ def test_test_provider_without_model_says_so():
     assert out["ok"] is False and "模型" in out["error"]
 
 
-def test_llm_uses_session_provider_and_model():
+def test_llm_uses_session_provider_and_model(monkeypatch):
     """会话选的渠道商/模型优先于 .env（切会话即切）。"""
     from wovra.llm import LLM
 
@@ -155,9 +155,9 @@ def test_llm_uses_session_provider_and_model():
          "api_key": "k-cur", "models": ["cur-model"]},
         {"id": "other", "name": "另一个", "base_url": "https://other/v1",
          "api_key": "k-other", "models": ["other-model"]}]})
-    os.environ["Wovra_API_KEY"] = "env-key"
-    os.environ["Wovra_BASE_URL"] = "https://env/v1"
-    os.environ["Wovra_MODEL"] = "env-model"
+    monkeypatch.setenv("Wovra_API_KEY", "env-key")
+    monkeypatch.setenv("Wovra_BASE_URL", "https://env/v1")
+    monkeypatch.setenv("Wovra_MODEL", "env-model")
 
     llm = LLM()
     assert llm.model == "cur-model" and llm.base_url == "https://cur/v1"
@@ -168,12 +168,12 @@ def test_llm_uses_session_provider_and_model():
     assert llm._resolve()[0] == "k-other"
 
 
-def test_llm_falls_back_to_env_without_providers():
+def test_llm_falls_back_to_env_without_providers(monkeypatch):
     from wovra.llm import LLM
 
-    os.environ["Wovra_API_KEY"] = "env-key"
-    os.environ["Wovra_BASE_URL"] = "https://env/v1"
-    os.environ["Wovra_MODEL"] = "env-model"
+    monkeypatch.setenv("Wovra_API_KEY", "env-key")
+    monkeypatch.setenv("Wovra_BASE_URL", "https://env/v1")
+    monkeypatch.setenv("Wovra_MODEL", "env-model")
     llm = LLM()
     assert llm.model == "env-model" and llm.base_url == "https://env/v1"
     assert llm._resolve()[0] == "env-key"
