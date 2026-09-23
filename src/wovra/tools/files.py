@@ -573,6 +573,13 @@ def glob_files(pattern: str, directory: str = ".", include_hidden: bool = False)
 
 # 键是 **(agent, path)**：V4 分流后同一进程里多个 agent 各自观察（进程级全局那份会让
 # B 的写入刷新 A 的记录 → A 的过期写入检测漏报，2026-09-17 修）。
+# 进程内的"这个 agent 上次看到这个文件时它长什么样"（按 agent 分，见 `_stale_error`）。
+#
+# **不落盘、重启即空**——这是对的，不是缺陷（2026-09-23 外部评审提过"重启后保护
+# 静默失效"，核实后不改）：判据是 `(mtime_ns, size)`，而落盘的观察快照
+# （`observed.py` 的 `index.json`）存的是**内容 hash**，两者数据模型不同、重建不出来。
+# 语义上也不需要重建：过期保护说的是"你读**过**它、之后它被改了"——重启后压根没读过，
+# 无所谓"过期"；真读过之后 `_observe_file` 自然把它记回来。
 _file_registry: dict[tuple[str, Path], tuple[int, int]] = {}
 
 

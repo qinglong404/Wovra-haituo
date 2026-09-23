@@ -32,6 +32,10 @@ def list_background() -> str:
 # 输出落日志文件，增量查看，整树强杀。控制句柄仅存活于本进程——
 # Wovra 退出后进程仍在运行，日志保留在 .wovra-background/ 下。
 
+# 后台任务句柄（内存）。**故意不落盘 PID**（2026-09-23 外部评审提过"重启后无法
+# 枚举/停止孤儿进程"，核实后不改）：PID 会被系统复用，重启后拿旧 PID 去 kill
+# 有可能**杀错进程**——比"留着孤儿"危险得多。日志都在 `.wovra-background/` 下，
+# 人要查、要手动清随时能上手（那才是安全的出口）。
 _BACKGROUND_TASKS: dict[str, dict] = {}
 _BACKGROUND_SEQ = itertools.count(1)
 _CURRENT_SESSION: str | None = None
