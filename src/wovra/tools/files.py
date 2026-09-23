@@ -202,6 +202,14 @@ def read_file(path: str, start_line: int = 1, num_lines: int = 200,
     符号链接也读不到。
     """
     target = safety._safe_read_path(path)  # 与写入类同一套边界判定：禁写区**读**得到
+    # 权限守卫的**读**分支（2026-09-24 接线）：`core._file_permission` 里那条
+    # "分域后主 agent 连读也不干"（用户口径 2026-09-17：主 agent 只路由，不然会
+    # 污染上下文）**此前从未生效**——全库没有一处调 `check("read", …)`，评审
+    # （安全维度）查出后接上。子 agent 之间读仍只读放行（P2）。
+    denied = permissions.check("read", path)
+    if denied:
+        safety._audit(f"[read_file][权限拒绝] {path}")
+        return denied
     # 参数误用预检（2026-09-13 摩擦修复）：把裸 OSError 转成可行动的提示。
     # 模型看到的是工具返回文本而不是异常栈——目标类型不对/不存在要一次说清怎么办。
     # 文案保留 "不存在"/"是目录" 子串：lifecycle/blocks 靠它们判断读是否真发生。
@@ -740,6 +748,13 @@ def restore_file(path: str, version: str = "") -> str:
     的新改动）。
     """
     target = safety._safe_write_path(path)
+    # 权限守卫（2026-09-24 补）：回滚＝**改写内容**，与 `write_file` 同款判定。
+    # 原先只做了边界与过期检查、漏了权限——于是"把别人的文件回滚成旧版本"这条路
+    # 绕过了 P1–P6（外部评审安全维度查出）。
+    denied = permissions.check("write", path)
+    if denied:
+        safety._audit(f"[restore_file][权限拒绝] {path}")
+        return denied
     stale = _stale_error(target)
     if stale:
         return stale

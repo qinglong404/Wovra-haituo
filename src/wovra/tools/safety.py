@@ -17,7 +17,8 @@ interaction 各模块依赖；它自身不 import 包内其它模块。
 `read_file other/TOOLING_REVIEW.md` 被解析成 `/…/agent-test/other/…` 而报"文件
 不存在"（已实测复现）。线程绑定后各轮、各预览、各请求互不打扰。
 
-其余可变全局（`_audit_recorder`、`_user_input_pending`）仍按原属主规则在此定义。
+其余可变全局（`_user_input_pending`）仍按原属主规则在此定义（`_audit_recorder` 已于
+2026-09-24 改成 thread-local——同一个原因：并发会话会互相覆盖，见其定义处）。
 
 路径安全层**两道判定**：① 词法层拒绝 `..` 且不跟随末段链接；
 ② 解析层在 ① 之上再拦"解析后指向界外的链接"（需授权一次）。
@@ -871,17 +872,21 @@ def escape_offender(command: str, targets: list[str] | None = None) -> str:
 # "参数之外的事实"（如被覆盖文件的旧内容）写进任务历史。走旁路
 # 而不是工具参数，是为了不污染模型看到的工具 schema。
 
-_audit_recorder = None
+# **thread-local**（2026-09-24，外部评审安全维度）：`serve` 每会话建一个 Agent
+# （`_bind_globals` 注册各自的 recorder），进程全局的写法在并发会话下会**互相覆盖**
+# ——A 会话的工具操作被写进 **B 会话**的 task 历史（审计串台，且无人察觉）。
+# 与 `_WORKSPACE` / `_AGENT` 同款修正。
+_audit_recorder_local = threading.local()
 
 
 def set_audit_recorder(fn) -> None:
-    global _audit_recorder
-    _audit_recorder = fn
+    _audit_recorder_local.fn = fn
 
 
 def _audit(text: str) -> None:
-    if _audit_recorder is not None:
-        _audit_recorder(text)
+    fn = getattr(_audit_recorder_local, "fn", None)
+    if fn is not None:
+        fn(text)
 
 # ---- 路径守卫：两道判定（各工具按语义取用） ---------------------------------
 # ① 词法层 `_safe_path_lexical`——只看**路径字符串本身**，完全不问文件系统
