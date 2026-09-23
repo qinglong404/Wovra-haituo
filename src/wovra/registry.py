@@ -581,8 +581,13 @@ def merge_same_name_entries(registry: list[dict] | None) -> list[str]:
     `files`/`history_files`/`file_notes`/`constraints` 并进来；**别人已经据着的文件
     不并进来**（合并绝不制造 F2 重叠——一个文件一个域），并进留痕。
     """
+    # 主 agent **不参与**同名合并：它的名字是固定的「主agent」，而合并会
+    # `registry.remove(gone)`——模型若产出一个同名域且文件更多，被删的就是主
+    # 条目，路由/账本/执行者索引全断。主条目的身份由 `MAIN_AGENT_ID` 认定，
+    # 与名字无关（调用方 `_land_domains_incremental` 自己也是这么跳过的）。
     entries = [e for e in (registry or [])
-               if isinstance(e, dict) and str(e.get("name") or "")]
+               if isinstance(e, dict) and str(e.get("name") or "")
+               and str(e.get("id")) != MAIN_AGENT_ID]
     if len(entries) < 2:
         return []
     by_name: dict[str, list[dict]] = {}

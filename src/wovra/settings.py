@@ -60,6 +60,9 @@ SPECS: tuple[Spec, ...] = (
     Spec("WOVRA_READ_TIMEOUT", "读超时（秒）", "model", "float", "180", lo=1, hi=3600),
     Spec("WOVRA_TOKENIZER", "分词器", "model", "str", "",
          hint="留空=用 tiktoken；heuristic=离线启发式估算"),
+    Spec("WOVRA_TOKENIZER_TIMEOUT", "词表加载上限（秒）", "model", "float", "30",
+         lo=0, hi=600, scope=RESTART,
+         hint="tiktoken 词表联网下载的等待上限；超时退化为启发式估算"),
     Spec("WOVRA_CACHE_RATE", "缓存折扣（1/N）", "model", "float", "50", lo=1, hi=1000,
          hint="缓存命中 tok 的计价折扣，影响成本模型"),
     # ---- 检索与抓取 ----

@@ -21,6 +21,7 @@ API 只返回 prompt_tokens 总数，不告诉你花在了哪里。要做分类�
 
 import json
 import os
+import threading
 import unicodedata
 
 # 缓存命中 token 的计价折扣（命中率 → 等效输入的换算系数）。
@@ -43,28 +44,71 @@ def cache_rate() -> float:
 # 受限环境下 import wovra 就卡在网络超时上，整个 CLI 无法启动。
 # 首次 estimate() 时才尝试，失败退化为启发式，代价只是那次调用慢一点。
 # 设 WOVRA_TOKENIZER=heuristic 可彻底跳过 tiktoken（air-gapped 环境）。
+#
+# 加载本身在子线程里等（2026-09-23）：tiktoken 的 read_file 走
+# requests.get() 且不设超时，网络受限时是**无限阻塞**而不是抛错——
+# 上面的 except 兜不住，新机器 clone 后首次跑测试会卡死在收集阶段。
+# 超时即放弃**本次进程**的 tiktoken（线程是 daemon；下载若稍后完成仍会写进
+# tiktoken 自带缓存，下次启动直接命中，本进程接不到）。探测只做一次是既有
+# 口径（失败后不让每个 estimate 都等一遍网络超时），所以超时是**进程级**
+# 降级、不是"下一次就好"。WOVRA_TOKENIZER_TIMEOUT 可调。
 _encoding = None
 _encoding_checked = False
+# 探测串行化：join 等待期间会释放 GIL，另一线程若看到 `_encoding_checked`
+# 已置位而 `_encoding` 尚未落值，就会与本线程用上两把不同的尺子
+# （estimate 与 caliber 自相矛盾）。锁把"检查 + 加载 + 落值"圈成一步。
+_encoding_lock = threading.Lock()
+
+_ENCODING_LOAD_TIMEOUT = 30.0
+
+
+def _load_timeout() -> float:
+    """词表联网加载的等待上限（秒）。"""
+    raw = (os.environ.get("WOVRA_TOKENIZER_TIMEOUT") or "").strip()
+    if not raw:
+        return _ENCODING_LOAD_TIMEOUT
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return _ENCODING_LOAD_TIMEOUT
+
+
+def _load_encoding():
+    """加载 tiktoken 词表；超时或失败返回 None（调用方退化为启发式）。"""
+    import threading
+
+    box: dict = {}
+
+    def _work():
+        try:
+            import tiktoken
+
+            # cl100k_base 首次使用需要下载词表；失败则走启发式
+            box["enc"] = tiktoken.get_encoding("cl100k_base")
+        except Exception:  # noqa: BLE001——任何失败都只意味着"退化为估算"
+            box["enc"] = None
+
+    worker = threading.Thread(target=_work, name="wovra-tiktoken", daemon=True)
+    worker.start()
+    worker.join(_load_timeout())
+    if worker.is_alive():
+        return None
+    return box.get("enc")
 
 
 def _get_encoding():
     """惰性获取 tiktoken 词表；只探测一次，之后沿用结果。"""
     global _encoding, _encoding_checked
-    if not _encoding_checked:
-        _encoding_checked = True
-        if os.environ.get("WOVRA_TOKENIZER", "").strip().lower() not in (
-            "heuristic",
-            "none",
-            "off",
-        ):
-            try:
-                import tiktoken
-
-                # cl100k_base 首次使用需要下载词表；失败则走启发式
-                _encoding = tiktoken.get_encoding("cl100k_base")
-            except Exception:  # noqa: BLE001——任何失败都只意味着"退化为估算"
-                _encoding = None
-    return _encoding
+    with _encoding_lock:
+        if not _encoding_checked:
+            _encoding_checked = True
+            if os.environ.get("WOVRA_TOKENIZER", "").strip().lower() not in (
+                "heuristic",
+                "none",
+                "off",
+            ):
+                _encoding = _load_encoding()
+        return _encoding
 
 # 类目标识符 → 中文标签（ui 层展示用）
 LABELS = {

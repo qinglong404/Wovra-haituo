@@ -197,6 +197,22 @@ _SPLIT_REPAIR_HINT = (
     "参数必须在**单次响应内完整输出**，超长截断会令整个分析作废。"
 )
 
+# 结算阶段的带诊断重发要求（2026-09-23）：submit_round_notes 与
+# submit_domains 同源风险（超长截断、JSON 不合法），此前只有留痕、
+# 无第二跳——与 org/split 不对称（产物整批丢弃，原文顶着等下一批）。
+# 这一跳只重发一次，messages 一字不动、只追加（骑满前缀缓存）。
+_NOTE_REPAIR_HINT = (
+    "上一条 submit_round_notes 的参数不是可用产物（不是合法 JSON，或截断成空壳），"
+    "这批结算作废，已保守按「没写成」处理。\n"
+    "诊断：{evidence}\n\n"
+    "请重新调用 submit_round_notes 提交（唯一出口，正文说明不采纳）。要求：\n"
+    "1. 参数必须是**单个合法 JSON 对象**：严格双引号、无尾随逗号、无未转义"
+    "控制字符；\n"
+    "2. 文本里不要使用英文双引号——需要引用时用中文引号「」；\n"
+    "3. 内容与上次一致（同样的轮与句子），只修正格式；"
+    "参数必须在**单次响应内完整输出**，超长截断会令整批作废。"
+)
+
 # 轻量 JSON 修复用（见 _MaintenanceMixin._loads_lenient）
 _BAD_ESCAPE = re.compile(r"\\(?![\\/\"bfnrtu])")
 _TRAILING_COMMA = re.compile(r",(\s*[}\]])")
@@ -423,7 +439,7 @@ class _MaintenanceMixin:
         """
         round_["note_state"] = "failed"
         if self.task is not None:
-            self.task.record("note", f"R{round_.get('seq')} 结算失败：{why}（不重发，原文继续顶着）")
+            self.task.record("note", f"R{round_.get('seq')} 结算失败：{why}（不再重发，原文继续顶着）")
 
     def _note_per_round(self) -> bool:
         """结算节奏：**第一次水位触发之后 = 一轮一压缩**（用户口径 2026-09-22）。
@@ -532,8 +548,9 @@ class _MaintenanceMixin:
         同序列化（tools 数组不因结算收窄），前缀缓存骑满，只付"指令 ＋ 锚 ＋ 产物"。
         **不改装配、不改归因**：产物只落 `round["note"]` / `round["note_segments"]` 与账本。
 
-        纪律（§154/§155）：产物一律落地；校验只留痕；失败不重试、不跨轮、不生成骨架段；
-        历史字节一字不动。执行者由**代码**盖章（不让模型自报身份）。
+        纪律（§154/§155）：产物一律落地；校验只留痕；**结构不可用**时带诊断重发一次
+        （内容对不上批次不重发——那是模型的语义判断，重发不解决）、不跨轮、不生成
+        骨架段；历史字节一字不动（重发只在其后追加）。执行者由**代码**盖章。
         """
         jobs = [(r, seg) for r, seg in jobs if r is not None]
         if not jobs:
@@ -563,7 +580,37 @@ class _MaintenanceMixin:
 
         def run() -> None:
             try:
-                box["out"] = self._stream_call(messages, tools=tools, purpose="note")
+                content, ordered, usage = self._stream_call(
+                    messages, tools=tools, purpose="note"
+                )
+                products, defects = note_module.parse_notes(
+                    ordered, rounds, segments
+                )
+                if not products:
+                    # 与 org/split 对称：产物**结构不可用**才带诊断重发一次
+                    # （此前只有留痕、无第二跳，整批产物直接丢弃）。内容对不上
+                    # 批次（seq 外来、句子空）是模型的语义判断，重发不解决——
+                    # 照旧逐条丢弃、诊断留痕。重发也在本线程内，整体仍受
+                    # `_note_timeout` 保护。
+                    _payload, structural_why = note_module.submit_payload(ordered)
+                    if structural_why:
+                        evidence = structural_why
+                        repair = self._note_repair_messages(
+                            messages, content, ordered, evidence
+                        )
+                        if repair is not None:
+                            box["retried"] = evidence
+                            again = self._stream_call(
+                                repair, tools=tools, purpose="note"
+                            )
+                            if again:
+                                content, ordered, usage = again
+                                products, defects = note_module.parse_notes(
+                                    ordered, rounds, segments
+                                )
+                                box["retry_ok"] = bool(products)
+                box["parsed"] = (products, defects)
+                box["out"] = (content, ordered, usage)
             except Exception as error:  # noqa: BLE001——异常带回主线程判失败
                 box["error"] = f"{type(error).__name__}: {str(error)[:160]}"
 
@@ -587,7 +634,17 @@ class _MaintenanceMixin:
                 self._note_failed(r, "结算调用没有返回")
             return
         _content, ordered, _usage = out
-        products, defects = note_module.parse_notes(ordered, rounds, segments)
+        products, defects = (
+            box["parsed"] if "parsed" in box
+            else note_module.parse_notes(ordered, rounds, segments)
+        )
+        if box.get("retried") and self.task is not None:
+            self.task.record(
+                "maintenance",
+                f"结算：产物不可用，带诊断重发一次（{box['retried']}）；"
+                + ("重发产物可用，结算继续" if box.get("retry_ok")
+                   else "重发仍不可用，按没写成处理"),
+            )
         landed = {int(p["seq"]): p for p in products}
         for seq, product in landed.items():
             for r in rounds:
@@ -2107,6 +2164,14 @@ class _MaintenanceMixin:
 
         返回 `(added, updated, settle_lines)`。
         """
+        # 同名即同一身份：注册表里若已累积同名（产物落地按**名字**就地更新、
+        # 加载期回填按**位置**发 id，两条路径认到不同 id 就会留下两条），
+        # 先当场收口——否则本批的 `by_name`（同名取最后一个）与路由的
+        # `_registry_entry_for`（同名取第一个）会指向不同条目（身份分裂）。
+        # 此前合并只在加载期跑，运行中产生的同名要等下次重载才收口。
+        merged = registry_module.merge_same_name_entries(self.task.registry)
+        if merged and self.task is not None:
+            self.task.record("maintenance", "增量落地前合并同名：" + "；".join(merged))
         # 归属重建前的快照：产物没声明到的**已认领**文件，重建后要贴回原主
         # （认领由"第一次写/改"决定，与分域无关——见 `registry.reinstate_claims`）。
         before = registry_module.ownership_snapshot(self.task.registry)
@@ -2167,6 +2232,7 @@ class _MaintenanceMixin:
                 added.append(fresh["id"])
                 continue
             changed = False
+            old_key = str(existing.get("name") or "")
             # `name` 也在更新之列：名字是**现状**的一部分（模型改名＝现状变了），
             # 而**身份是 id**——名字跟着现状走、id 不动，就是"名字变了，身份没变"。
             for key in ("name", "description", "goal", "files", "file_domains",
@@ -2180,6 +2246,12 @@ class _MaintenanceMixin:
             if changed:
                 existing.pop("name_provisional", None)
                 updated.append(str(existing.get("id")))
+                # `by_name` 是**本批内**的身份索引：既有条目改了名，索引键要跟着
+                # 搬，否则同批里再出现旧名会配到这条已改名的条目上（同名双份）。
+                new_key = str(existing.get("name") or "")
+                if old_key and new_key and old_key != new_key:
+                    by_name.pop(old_key, None)
+                    by_name.setdefault(new_key, existing)
             if how != "名字":
                 note = f"「{name}」按{how}认到 {existing.get('id')}（名字变了，身份没变）"
                 if self.task is not None:
@@ -3253,6 +3325,16 @@ class _MaintenanceMixin:
         return _MaintenanceMixin._repair_messages(
             messages, content, ordered, evidence,
             _SPLIT_SUBMIT_TOOL, _SPLIT_REPAIR_HINT,
+        )
+
+    @staticmethod
+    def _note_repair_messages(
+        messages: list[dict], content: str, ordered: list, evidence: str
+    ) -> Optional[list]:
+        """结算阶段的"带诊断重发"输入（与 org/split 对称，2026-09-23 补齐）。"""
+        return _MaintenanceMixin._repair_messages(
+            messages, content, ordered, evidence,
+            note_module._SUBMIT_TOOL, _NOTE_REPAIR_HINT,
         )
 
     @staticmethod

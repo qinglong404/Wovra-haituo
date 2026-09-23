@@ -11,7 +11,8 @@
 * **代码盖章**：执行者（该轮 `active_view`，不让模型自报身份）。
 
 校验分两档（§154/§155）：**硬门只剩结构**（有产物 / seq 落在批次里 / 句子非空），
-**内容正确性一律软档**（只留痕）；**产物一律落地**，失败只留痕、不重发、不跨轮。
+**内容正确性一律软档**（只留痕）；**产物一律落地**。**结构不可用**时调用方会带诊断
+重发一次（`submit_payload` 返回的诊断就是这个判据）；仍不成才只留痕、不跨轮。
 """
 from __future__ import annotations
 
@@ -283,6 +284,30 @@ def batch_anchor_lines(batch: list[dict]) -> list[str]:
     return lines
 
 
+def submit_payload(ordered: list) -> tuple[dict | None, str]:
+    """取 submit_round_notes 的**结构可用**参数；返回 (payload, 诊断)。
+
+    结构不可用时 payload 为 None，诊断说明缺在哪。这个判据同时是**"值不值得
+    重发"**的判据：结构问题（没调工具／JSON 不合法／notes 不是数组）重发有用；
+    内容对不上批次（seq 外来、句子空）是模型的语义判断，重发不解决——照旧
+    逐条丢弃、诊断留痕。
+    """
+    raw = None
+    for call in ordered or []:
+        if str(call.get("name") or "") != _SUBMIT_TOOL:
+            continue
+        try:
+            raw = json.loads(call.get("arguments") or "")
+        except (TypeError, ValueError):
+            return None, "产物不是合法 JSON"
+        break
+    if not isinstance(raw, dict):
+        return None, f"没有调用 {_SUBMIT_TOOL}（没有产出）"
+    if not isinstance(raw.get("notes"), list):
+        return None, "notes 不是数组"
+    return raw, ""
+
+
 def parse_notes(ordered: list, batch: list[dict],
                 segments: dict[int, dict] | None = None) -> tuple[list[dict], list[str]]:
     """从响应里取产物并按 seq 对上批次；返回 (产物, 诊断行)。硬门只判结构。
@@ -293,20 +318,10 @@ def parse_notes(ordered: list, batch: list[dict],
     `segments`（seq → 分段）用于**一轮多 agent**：执行者与事件区间由代码按分段盖章
     （不让模型自报身份），产物里带上 `start`/`end` 便于分段归位。
     """
-    raw = None
-    for call in ordered or []:
-        if str(call.get("name") or "") != _SUBMIT_TOOL:
-            continue
-        try:
-            raw = json.loads(call.get("arguments") or "")
-        except (TypeError, ValueError):
-            return [], ["产物不是合法 JSON"]
-        break
-    if not isinstance(raw, dict):
-        return [], [f"没有调用 {_SUBMIT_TOOL}（没有产出）"]
-    items = raw.get("notes")
-    if not isinstance(items, list):
-        return [], ["notes 不是数组"]
+    raw, why = submit_payload(ordered)
+    if raw is None:
+        return [], [why]
+    items = raw["notes"]
     ledger = raw.get("ledger_append") if isinstance(raw.get("ledger_append"), dict) else {}
     by_seq = {int(r.get("seq") or 0): r for r in batch}
     out: list[dict] = []

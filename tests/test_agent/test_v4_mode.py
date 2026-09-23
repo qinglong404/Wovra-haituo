@@ -757,6 +757,30 @@ def test_incremental_landing_keeps_identity_and_only_adds(monkeypatch, tmp_path)
     assert agent._absorb_ownerless_live_files(task.registry) == []
 
 
+def test_incremental_landing_merges_duplicate_names_first(monkeypatch, tmp_path):
+    """落地**之前**先收口已累积的同名（同名即同一身份）。
+
+    重复怎么来的：产物落地按**名字**就地更新，加载期回填按**位置**发 id——
+    同一棵树在两条路径上认到不同 id，两条就都留下了。此前合并只在加载期跑，
+    运行中产生的同名要等下次重载才收口；这期间本批的 `by_name`（同名取最后
+    一个）与路由的 `_registry_entry_for`（同名取第一个）会指向不同条目。
+    """
+    agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("a/x.py"))
+    task.registry.append({"id": "A", "name": "附件通道",
+                          "files": ["a/x.py"], "history_files": []})
+    task.registry.append({"id": "B", "name": "附件通道",        # 同名空壳
+                          "files": [], "history_files": []})
+    domains = [{"name": "附件通道", "path": "a/",
+                "files": ["a/x.py"], "history_files": []}]
+
+    agent._land_domains_incremental(domains)
+
+    same = [e for e in task.registry if e.get("name") == "附件通道"]
+    assert len(same) == 1                                   # 落地前已合成一条
+    assert same[0]["id"] == "A"                             # 保留有文件的那条
+    assert "合并同名" in "\n".join(str(h.get("detail")) for h in task.history)
+
+
 def test_incremental_landing_settles_ownership(monkeypatch, tmp_path):
     """归属结算：被新域接手的文件，从别的条目（含主 agent）清单里减掉。"""
     agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("a/x.py"))

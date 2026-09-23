@@ -762,3 +762,95 @@ def test_fold_without_candidates_leaves_a_trace(monkeypatch, tmp_path):
     assert not any(r.get("folded") for r in task.rounds)
     detail = [str(h.get("detail")) for h in task.history if h.get("kind") == "fold"][-1]
     assert "折叠未推进" in detail
+
+
+# ---- 产物不可用：带诊断重发一次（与 org/split 对称，2026-09-23） ----
+
+
+def _broken_chunk(arguments: str = "{这不是合法 JSON"):
+    return [_chunk(_delta(tool_calls=[
+        _fragment(0, id="n1", name="submit_round_notes", arguments=arguments),
+    ]))]
+
+
+def _all_records(task: Task) -> str:
+    return "\n".join(str(h.get("detail")) for h in task.history)
+
+
+def test_unusable_product_gets_one_diagnosed_retry(monkeypatch, tmp_path):
+    """产物不是合法 JSON → 带诊断重发一次，修好的产物照常落地。
+
+    此前只有留痕、无第二跳：整批产物直接丢弃、原文顶着等下一批——与
+    org/split 的处理不对称（那两路 2026-09-11 就补齐了重发）。
+    """
+    agent, task = _agent(
+        monkeypatch, tmp_path,
+        [_plain(), _plain(),
+         _broken_chunk(),                       # 第一跳：坏 JSON
+         _batch_chunk([_note(1), _note(2)])],   # 第二跳：修正后的产物
+        org_watermark=_WATERMARK_OFF, org_grace_rounds=0,
+    )
+    _run(agent, 2)
+    _trigger(agent)
+
+    assert len(_batches(agent)) == 2            # 重发了一次
+    assert [r["note_state"] for r in task.rounds] == ["done", "done"]
+    assert [r["note"]["sentence"] for r in task.rounds] == \
+        ["第1轮结论", "第2轮结论"]
+    assert "带诊断重发一次" in _all_records(task)
+
+
+def test_retry_that_still_fails_keeps_the_fail_safe(monkeypatch, tmp_path):
+    """重发仍不可用 → 按「没写成」处理：原文继续顶着，下一批再收它。"""
+    agent, task = _agent(
+        monkeypatch, tmp_path,
+        [_plain(), _plain(),
+         _broken_chunk(), _broken_chunk()],     # 两跳都坏
+        org_watermark=_WATERMARK_OFF, org_grace_rounds=0,
+    )
+    _run(agent, 2)
+    _trigger(agent)
+
+    assert len(_batches(agent)) == 2            # 只重发一次，不无限重试
+    assert [r["note_state"] for r in task.rounds] == ["failed", "failed"]
+    assert "重发仍不可用" in _all_records(task)
+
+
+def test_retry_input_keeps_the_prefix_intact(monkeypatch, tmp_path):
+    """重发的输入是原 messages **一字不动 ＋ 尾部追加**：这次调用骑满前缀缓存。"""
+    agent, task = _agent(
+        monkeypatch, tmp_path,
+        [_plain(), _plain(),
+         _broken_chunk(),
+         _batch_chunk([_note(1), _note(2)])],
+        org_watermark=_WATERMARK_OFF, org_grace_rounds=0,
+    )
+    _run(agent, 2)
+    _trigger(agent)
+
+    first, second = _batches(agent)
+    n = len(first["messages"])
+    assert second["messages"][:n] == first["messages"]      # 前缀逐字未动
+    assert len(second["messages"]) > n                      # 只在其后追加
+    assert second["messages"][-1]["role"] == "tool"         # 诊断回在 tool 结果里
+    assert "不是可用产物" in str(second["messages"][-1]["content"])
+
+
+def test_content_defects_do_not_trigger_a_retry(monkeypatch, tmp_path):
+    """内容对不上批次**不重发**：结构可用就不是「产物不可用」。
+
+    seq 外来、句子空是模型的语义判断，重发不解决——照旧逐条丢弃、
+    原文顶着（硬门只看结构这条口径不变）。
+    """
+    agent, task = _agent(
+        monkeypatch, tmp_path,
+        [_plain(), _plain(),
+         _batch_chunk([_note(99), _note(2, sentence="   ")])],
+        org_watermark=_WATERMARK_OFF, org_grace_rounds=0,
+    )
+    _run(agent, 2)
+    _trigger(agent)
+
+    assert len(_batches(agent)) == 1            # 只此一跳，不重发
+    assert [r["note_state"] for r in task.rounds] == ["failed", "failed"]
+    assert "不在这批轮里" in _all_records(task) and "句子为空" in _all_records(task)

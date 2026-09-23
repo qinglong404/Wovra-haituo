@@ -58,6 +58,36 @@ def test_encoding_probe_runs_once_and_fails_soft(monkeypatch):
     assert tokens._get_encoding() == "ENC"  # 显式重置探测标志后才重新加载
 
 
+def test_encoding_load_gives_up_on_blocking_download(monkeypatch):
+    """词表下载卡住时是无限阻塞（requests 无超时），不是抛错——超时即放弃。
+
+    否则新机器 clone 后首次跑测试会卡死在收集阶段（等多久都不返回）。
+    """
+    import sys
+    import time
+    import types
+
+    fake = types.ModuleType("tiktoken")
+    fake.get_encoding = lambda name: time.sleep(10)  # 模拟卡住的网络
+    monkeypatch.setitem(sys.modules, "tiktoken", fake)
+    monkeypatch.setattr(tokens, "_encoding_checked", False)
+    monkeypatch.setattr(tokens, "_encoding", None)
+    monkeypatch.setenv("WOVRA_TOKENIZER_TIMEOUT", "0.2")
+
+    started = time.monotonic()
+    assert tokens._get_encoding() is None  # 超时 → 启发式
+    assert time.monotonic() - started < 5  # 没被那个线程拖住
+
+
+def test_load_timeout_reads_env(monkeypatch):
+    monkeypatch.delenv("WOVRA_TOKENIZER_TIMEOUT", raising=False)
+    assert tokens._load_timeout() == tokens._ENCODING_LOAD_TIMEOUT
+    monkeypatch.setenv("WOVRA_TOKENIZER_TIMEOUT", "5")
+    assert tokens._load_timeout() == 5.0
+    monkeypatch.setenv("WOVRA_TOKENIZER_TIMEOUT", "不是数字")
+    assert tokens._load_timeout() == tokens._ENCODING_LOAD_TIMEOUT
+
+
 def test_breakdown_separates_six_categories():
     messages = [
         {"role": "system", "content": "system提示词+注入内容不在这里算"},
