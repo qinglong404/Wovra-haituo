@@ -21,7 +21,7 @@
 |---|---|
 | [architecture-status.md](architecture-status.md) | **代码级现状审查**：现行机制清单、仍残留清单、待办（本文档体系的地图） |
 | [code-reading-guide.md](code-reading-guide.md) | **代码阅读理解指南**：按运行主线导航，标注深读/浅读，两小时通读路径 |
-| [assembly-annotated.md](assembly-annotated.md) | **`assembly.py` 逐行详解**：按行号逐行解释装配层（含自定义函数摊开与字段速查） |
+| [../jiangjie/README.md](../jiangjie/README.md) | **逐行解读总纲**：全项目非测试代码逐行解读的索引与阅读顺序（jiangjie/ 目录） |
 | [worklog-20260911.md](worklog-20260911.md) | 工程日志：每批改动的动机/证据/回滚方式，随工作**追加**不重写 |
 | [context-management-v4-intent.md](context-management-v4-intent.md) | **V4 上下文模型（已实现，现行）**：取消重组，共享叙事 + 文件归属；原本是"草稿待拍板"，现已全线落地 |
 | [organization-split-explained.md](organization-split-explained.md) | V4 整理与分域流程的通俗版（每轮一段话 + 分域画树） |
