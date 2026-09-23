@@ -1031,6 +1031,57 @@ def test_fallback_reforks_when_sub_agent_hits_the_watermark(monkeypatch, tmp_pat
 
 
 
+def test_split_go_counts_a_line_that_just_hit_the_watermark(monkeypatch, tmp_path):
+    """**刚在轮闭合处到过水位的那条线**也要进分域判定（回落与分域是同一次到水位触发的两件事）。
+
+    判据是当场测量的（`_view_assembly_watermarks`），而回落**紧接着**就把那条线替换掉了——
+    替换后它的体量掉回公共那份，判据再也看不见它。故回落前后把"当时量到的体量"作为证据
+    （`over_hint`）交给判定。
+    """
+    import wovra.registry as registry_module
+
+    agent, task = _agent(
+        monkeypatch, tmp_path,
+        _rounds_with_file("src/a.py", 1) + _rounds_with_file("src/a.py", 2),
+        org_watermark=100000, org_grace_rounds=0,
+    )
+    # 一棵只有「附件」一个节点的树；两轮都在同一个文件上 → 一簇（分不开）
+    registry_module.land(task.registry, [
+        {"id": "Main", "name": "主agent"},
+        {"id": "A", "name": "附件", "files": ["src/a.py"]},
+    ])
+    for r in agent.rounds:
+        r["domains"] = [{"name": "附件", "description": "", "file_domains": ["src/a.py"]}]
+    agent.last_context_estimate = 10
+
+    # 没有 hint：那条线此刻没到水位 → 不分（"没有到水位的域"）
+    go, focus, files, why = agent._split_go()
+    assert go is False and "没有到水位的域" in why, why
+
+    # 有 hint（它刚在闭合处量到 123,507）：按它判——文件一簇 → 仍不分，但理由换成"分不开"
+    go, focus, files, why = agent._split_go(("附件", 123507))
+    assert go is False and "一簇" in why and "分不开" in why, why
+
+
+def test_fallback_also_triggers_the_split_judgment(monkeypatch, tmp_path):
+    """落下替换**也要触发分域机制**（用户口径 2026-09-22："A 触发替换也要触发分域机制的"）。"""
+    agent, task = _agent(monkeypatch, tmp_path, [], org_watermark=1000, org_grace_rounds=0)
+    task.registry.append({"id": "A", "name": "附件", "files": ["a.py"],
+                          "forked_at": 3, "ctx_cur": 5000})
+    agent.async_organization = False                  # 同步档：当场判，便于断言
+    calls: list = []
+    monkeypatch.setattr(agent, "_maybe_split_v4",
+                        lambda *a, **kw: calls.append(("split", a, kw)))
+    round_ = {"seq": 9, "active_view": "附件", "events": [], "route_hops": 0}
+
+    agent._maybe_fall_back_to_public(round_)
+
+    assert calls, "回落必须顺带触发一次分域判定"
+    assert getattr(agent, "_over_hint", None) == ("附件", 5000), "判据要拿到替换前的体量（按域名索引）"
+    entry = next(e for e in task.registry if e["id"] == "A")
+    assert entry["forked_at"] == 10 and entry["ctx_cur"] == 0        # 替换照做
+
+
 def test_fallback_skips_main_and_unforked(monkeypatch, tmp_path):
     """主 agent 不 fork、也不回落；没 fork 过的 agent 没有可回落的东西。"""
     agent, task = _agent(monkeypatch, tmp_path, [], org_watermark=1000, org_grace_rounds=0)

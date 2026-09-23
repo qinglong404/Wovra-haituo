@@ -725,7 +725,9 @@ class _MaintenanceMixin:
             groups.setdefault(find(f), set()).add(f)
         return [groups[k] for k in sorted(groups)]
 
-    def _split_go(self) -> tuple[bool, str, list[str], str]:
+    def _split_go(
+        self, over_hint: Optional[tuple[str, int]] = None
+    ) -> tuple[bool, str, list[str], str]:
         """**这一批到底分不分**——代码说了算（2026-09-20 用户口径）。
 
         用户原话："假如第一次分域出来 A B C，而第二次是 A 满了，其就需要判断是否需要将 A
@@ -740,6 +742,10 @@ class _MaintenanceMixin:
 
         还没有域树时（第一次分域）把**整份材料**当一条线看，判据不变。
         返回 `(分不分, 聚焦的线（没满/没有树时为空）, 那条线的文件, 留痕原因)`。
+
+        `over_hint = (线名, 当时体量)`：**某条线刚在轮闭合处到过水位**（回落触发的那一次）。
+        它此刻可能已经被替换掉、体量掉回公共那份，但"到过水位"是事实——判据按当时量到的
+        体量算（回落与分域是同一次到水位触发的两件事，见 `_maybe_fall_back_to_public`）。
         """
         live = set(self._live_files())
         domains = registry_module.latest_domains(self.rounds)
@@ -750,6 +756,12 @@ class _MaintenanceMixin:
                 marks = self._view_assembly_watermarks(domains, watermark)
             except Exception:  # noqa: BLE001——体量算不出来就不拆（宁可少拆）
                 marks = {}
+        if over_hint and str(over_hint[0] or ""):
+            view, size = str(over_hint[0]), int(over_hint[1] or 0)
+            mark = dict(marks.get(view) or {})
+            mark["tokens"] = max(int(mark.get("tokens") or 0), size)
+            mark["over"] = True
+            marks[view] = mark
         over = {
             str(name): mark for name, mark in marks.items()
             if str(name) != views_module.MAIN_AGENT_ID and bool(mark.get("over"))
@@ -782,7 +794,7 @@ class _MaintenanceMixin:
         return (True, name, files,
                 f"{who}要往下分（{len(files)} 个文件按同轮共现分成 {len(clusters)} 簇：{sizes}）")
 
-    def _maybe_split_v4(self) -> None:
+    def _maybe_split_v4(self, over_hint: Optional[tuple[str, int]] = None) -> None:
         """V4 分域：只产出结构树（活性文件），批次 = 尚未做过分域分析的已闭合轮。
 
         同一批材料只试一次（失败也留痕，等文件集变化再试）——不重发、不跨轮。
@@ -794,20 +806,30 @@ class _MaintenanceMixin:
         """
         if self.task is None:
             return
+        hint = over_hint if over_hint is not None else getattr(self, "_over_hint", None)
+        self._over_hint = None
         batch = [r for r in self.rounds
                  if str(r.get("end_state")) == "completed"
                  and str(r.get("split_state") or "") not in ("ready", "skipped")
                  and int(r["seq"]) not in self._org_inflight]
+        # **某条线到水位**（回落触发的那一次）也要判一次分域——即使没有新轮要分析：
+        # 判据要的是"替换前"的体量（`over_hint`），批量只给画树/落地一份材料入口，
+        # 且**不重写**那些老轮的 `split_state`（它们不是这一批新分析的）。
+        forced = not batch and hint is not None
         if not batch:
-            return
+            if hint is None:
+                return
+            batch = [r for r in self.rounds
+                     if str(r.get("end_state")) == "completed"][-self._fold_keep_rounds():]
         fingerprint = "\n".join(sorted(self._live_files()))
         if not fingerprint or fingerprint == getattr(self, "_v4_split_fingerprint", ""):
             return
-        go, focus, focus_files, why = self._split_go()
+        go, focus, focus_files, why = self._split_go(hint)
         if not go:
-            for r in batch:
-                r["split_state"] = "skipped"
-                r.pop("split_note", None)
+            if not forced:
+                for r in batch:
+                    r["split_state"] = "skipped"
+                    r.pop("split_note", None)
             self.task.record("maintenance", f"分域：不分（{why}）")
             self._persist_rounds()
             return
@@ -817,10 +839,11 @@ class _MaintenanceMixin:
         self._v4_split_fingerprint = fingerprint
         if focus:
             self.task.record("maintenance", f"分域：聚焦 {focus}（{why}）")
-        for r in batch:
-            r["split_state"] = "running"
-            self._org_inflight.add(int(r["seq"]))
-        self._persist_rounds()
+        if not forced:
+            for r in batch:
+                r["split_state"] = "running"
+                self._org_inflight.add(int(r["seq"]))
+            self._persist_rounds()
         ok = False
         reason = ""
         try:
@@ -842,14 +865,15 @@ class _MaintenanceMixin:
                     f"V4 分域失败（{note_module.seq_span([int(r['seq']) for r in batch])}）："
                     f"{reason}",
                 )
-        for r in batch:
-            self._org_inflight.discard(int(r["seq"]))
-            r["split_state"] = "ready" if ok else "failed"
-            if ok:
-                r.pop("split_note", None)
-            else:
-                r["split_note"] = reason
-        self._persist_rounds()
+        if not forced:
+            for r in batch:
+                self._org_inflight.discard(int(r["seq"]))
+                r["split_state"] = "ready" if ok else "failed"
+                if ok:
+                    r.pop("split_note", None)
+                else:
+                    r["split_note"] = reason
+            self._persist_rounds()
         if ok:
             self._publish_product_early()
 
@@ -2250,6 +2274,22 @@ class _MaintenanceMixin:
                 f" / {int(0.4 * self._org_watermark):,}）",
             )
         seq = int((round_ or {}).get("seq") or 0)
+        # **到水位 = 两件事**（用户口径 2026-09-22："A 触发替换也要触发分域机制"）：
+        # ①分域判定（它那条线要不要再往下分）②替换（回落）。①必须在②**之前**、并且用
+        # **替换前的体量**做判据——替换之后这条线就"看不见"了（`_split_go` 是当场测量）。
+        # 走与维护同一条队列（异步时不在轮闭合处干等）。
+        try:
+            snapshot = self._maint_snapshot()
+            if snapshot is not None:
+                # 判据按**域名**索引（`_view_assembly_watermarks` 的键是域名字）
+                self._over_hint = (str(view), int(size))
+                if self.async_organization:
+                    self._org_queue.put(("v4", [], snapshot))
+                    self._ensure_worker()
+                else:
+                    self._maybe_split_v4()
+        except Exception:  # noqa: BLE001——分域判定失败不该挡住回落
+            pass
         # **在轮闭合那一刻生效**：把"到这一轮为止"的全文一起替换掉（这一轮也在被替换的
         # 全量里），新前缀从**下一轮**起——下一轮开始时它就是已完成的状态（用户口径 2026-09-22）。
         entry["forked_at"] = seq + 1
