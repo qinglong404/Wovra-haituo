@@ -995,9 +995,12 @@ def maint_state(data: dict) -> dict:
     phase = ""
     if since:
         # V4 的"整理"阶段：结算还没落（闭合轮里还有没写段话的）也算整理中，
-        # 不只是旧链路的 `org_state == "pending"`
+        # 不只是旧链路的 `org_state == "pending"`。
+        # `failed` 也算闭合（2026-09-24 修，与维护管线同口径）——它同样需要结算，
+        # 漏掉会让"整理"阶段提前显示成"收尾"，而那一轮其实还没产物。
+        from .agent.support import end_state_is_closed as _is_closed
         unsettled = [r for r in rounds
-                     if str(r.get("end_state")) == "completed"
+                     if _is_closed(r.get("end_state"))
                      and str(r.get("note_state")) != "done"]
         phase = ("分域" if splitting
                  else ("整理" if (pending or unsettled) else "收尾"))

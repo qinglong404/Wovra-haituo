@@ -20,6 +20,7 @@ from . import note as note_module
 from .support import (
     MODE_MANAGED,
     _clip_quote,
+    end_state_is_closed,
     maint_tools,
 )
 from .prompts import (
@@ -471,10 +472,12 @@ class _MaintenanceMixin:
 
         `failed` 也收——它从没进过上下文（只在留痕里），下一批再收它一次
         不构成"改写已读内容"（§6.3）。
+        （2026-09-24 修：这段 docstring 早就这么写，而代码原先只认
+        `completed`——文档与实现矛盾。改用 `end_state_is_closed`。）
         """
         return [
             r for r in self.rounds
-            if str(r.get("end_state")) == "completed"
+            if end_state_is_closed(r.get("end_state"))
             and str(r.get("note_state") or "") != "done"
             and int(r["seq"]) not in self._org_inflight
         ]
@@ -887,7 +890,7 @@ class _MaintenanceMixin:
         hint = over_hint if over_hint is not None else getattr(self, "_over_hint", None)
         self._over_hint = None
         batch = [r for r in self.rounds
-                 if str(r.get("end_state")) == "completed"
+                 if end_state_is_closed(r.get("end_state"))
                  and str(r.get("split_state") or "") not in ("ready", "skipped")
                  and int(r["seq"]) not in self._org_inflight]
         # **某条线到水位**（回落触发的那一次）也要判一次分域——即使没有新轮要分析：
@@ -898,7 +901,8 @@ class _MaintenanceMixin:
             if hint is None:
                 return
             batch = [r for r in self.rounds
-                     if str(r.get("end_state")) == "completed"][-self._fold_keep_rounds():]
+                     if end_state_is_closed(r.get("end_state"))
+                     ][-self._fold_keep_rounds():]
         fingerprint = "\n".join(sorted(self._live_files()))
         if not fingerprint or fingerprint == getattr(self, "_v4_split_fingerprint", ""):
             return
@@ -1020,7 +1024,10 @@ class _MaintenanceMixin:
         """
         if not self._round_note_enabled():
             return
-        closed = [r for r in self.rounds if str(r.get("end_state")) == "completed"]
+        # `failed` 也算闭合（见 `support.end_state_is_closed`）：不把它放进折叠
+        # 窗口，它的原文就**永久**留在之后每一轮的公共上下文里——这是累积性的。
+        closed = [r for r in self.rounds
+                  if end_state_is_closed(r.get("end_state"))]
         if not closed:
             return
         line = int(0.4 * float(self._org_watermark))

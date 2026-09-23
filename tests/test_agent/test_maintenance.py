@@ -1245,3 +1245,43 @@ def test_responsibilities_schema_comes_last():
                         ensure_ascii=False)
     assert "responsibilities" in schema
     assert schema.index('"responsibilities"') < schema.index('"domains"')  # 末节在前：截断先丢它
+
+
+def test_failed_round_is_closed_for_maintenance(monkeypatch, tmp_path):
+    """`end_state="failed"` 的轮必须算"已闭合"（2026-09-24 修，外部评审查出）。
+
+    `serve` 把 turn 的异常收成 `end_state="failed"`，而维护管线四处过滤原先都
+    只认 `completed`，于是这种轮**既不算已闭合**（不结算、不折叠、不分域）
+    **也不算开放轮**（`_open_round_on_disk` 只认 "" 和 open）——永久停在中间态。
+
+    最重的一条后果在折叠：公共线装配按 `note_state=="done"` 决定要不折，而
+    failed 轮的 note 永远是 None，于是**整轮原文无限期留在之后每一轮的公共
+    上下文里**，每失败一轮就多一份不可压缩的原文。这是累积性的。
+
+    （`_note_pending_rounds` 的 docstring 早就写着"`failed` 也收"，代码没做
+    ——这条测试把那个意图固定下来。）
+    """
+    from wovra.agent import support as support_module
+
+    assert support_module.end_state_is_closed("completed")
+    assert support_module.end_state_is_closed("failed")
+    assert not support_module.end_state_is_closed("open")
+    assert not support_module.end_state_is_closed("")
+    assert not support_module.end_state_is_closed(None)
+
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path / "tasks")
+    task = Task.create(goal="g")
+    agent = Agent(llm=_StubLLM(), tools=[], task=task, async_organization=False)
+    for seq, state in ((1, "completed"), (2, "failed")):
+        agent.rounds.append({
+            "seq": seq, "end_state": state, "active_view": "Main",
+            "events": [], "user_input": {"original": f"q{seq}"},
+        })
+
+    pending = agent._note_pending_rounds()
+
+    seqs = sorted(int(r["seq"]) for r in pending)
+    assert seqs == [1, 2], (
+        f"failed 轮没被算进结算候选（只收到 {seqs}）——"
+        "它的原文会永久留在公共上下文里"
+    )

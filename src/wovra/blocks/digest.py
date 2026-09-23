@@ -99,7 +99,11 @@ def render_round(r: dict, blocks: Optional[list[dict]] = None) -> str:
         return ""
     if blocks is None:
         blocks = segment_round_by_file(r)
-    state = "" if r.get("end_state") == "completed" else "（进行中）"
+    # `failed` 是已终止，不是"进行中"（2026-09-24 修，同 ui 侧）：标错会让一次
+    # 失败的轮在摘要里永远显示成"还在跑"。
+    _state = str(r.get("end_state") or "")
+    state = ("" if _state == "completed"
+             else "（已失败）" if _state == "failed" else "（进行中）")
     lines = [f"R{r.get('seq', 0)} · {len(events)} 事件 · {len(blocks)} 块{state}"]
     for b in blocks:
         parts = [b["id"], f"{b['start_event']}~{b['end_event']}"]

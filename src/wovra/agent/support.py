@@ -29,6 +29,25 @@ _READ_ONLY_TOOLS = frozenset(
      "glob_files", "web_fetch", "web_search", "list_background"}
 )
 
+# 算"已经闭合、可以进入维护视野"的终态（2026-09-24 加）。
+#
+# 为什么把 `failed` 也算进来：维护管线原先四处都只认 `completed`，于是异常
+# 终止的轮（`serve` 把 turn 的异常收成 `end_state="failed"`）**既不算已闭合**
+# （不结算、不折叠、不分域）**也不算开放轮**（`_open_round_on_disk` 只认 "" 和
+# open）——永久停在中间态。最重的一条后果在折叠：`assembly` 的公共线装配按
+# `note_state=="done"` 决定要不要折，而 failed 轮的 note 永远是 None，于是
+# **整轮原文无限期留在之后每一轮的公共上下文里**，每失败一轮就多一份不可压缩
+# 的原文、`last_context_estimate` 单调抬高。这是累积性的，几百轮后显著。
+#
+# `_note_pending_rounds` 的 docstring 早就写着"`failed` 也收"——代码没做，
+# 属文档与实现矛盾；这里按它的意图统一。
+CLOSED_END_STATES = ("completed", "failed")
+
+
+def end_state_is_closed(state) -> bool:
+    """这一轮是否算"已闭合"（可进维护视野）。见 `CLOSED_END_STATES`。"""
+    return str(state) in CLOSED_END_STATES
+
 
 def _env_int(name: str, default: int) -> int:
     """调用期读环境变量（非法值退回默认）——`WOVRA_*` 一律走这几个读取器。

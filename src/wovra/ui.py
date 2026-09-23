@@ -577,7 +577,10 @@ def report_view(task, children: list[dict] | None = None) -> str:
         user_input = r.get("user_input") or {}
         head_text = user_input.get("normalized") or user_input.get("original") or ""
         head_text = " ".join(head_text.split())[:60]
-        mark = "✓" if r.get("end_state") == "completed" else "…"
+        # `failed` 是**已终止**，不是"还在跑"（2026-09-24 修）：原先一律标 "…"，
+        # 于是一次失败的轮在里程碑里**永远显示成进行中**——用户以为它还在跑。
+        _state = str(r.get("end_state") or "")
+        mark = {"completed": "✓", "failed": "✗"}.get(_state, "…")
         milestones.append(f"- R{r.get('seq')}{mark} {head_text}")
     lines += milestones or ["-（暂无轮次）"]
 
