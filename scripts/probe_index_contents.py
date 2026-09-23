@@ -58,7 +58,7 @@ def main() -> int:
     ]
     for path in others:
         staged = subprocess.run(["git", "diff", "--cached", "--name-only", "--", path],
-                                capture_output=True, text=True).stdout.strip()
+                                capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
         if staged:
             bad.append(f"{path}: 混入了并行会话的改动（该文件本不该被暂存）")
     if bad:

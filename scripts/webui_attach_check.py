@@ -113,7 +113,7 @@ def main() -> int:
                             json.dumps(_static_ids(html), ensure_ascii=False))
     target = out / "_webui_attach_check.js"
     target.write_text(prefix + "\n;\n".join(blocks) + SCENARIOS, encoding="utf-8")
-    r = subprocess.run(["node", str(target)], capture_output=True, text=True)
+    r = subprocess.run(["node", str(target)], capture_output=True, text=True, encoding="utf-8", errors="replace")
     sys.stdout.write(r.stdout)
     if r.returncode != 0 and not r.stdout.strip():
         sys.stderr.write(r.stderr[-2000:])

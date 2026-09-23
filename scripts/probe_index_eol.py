@@ -50,7 +50,7 @@ def main() -> int:
         except OSError:
             work = -1
         staged = subprocess.run(["git", "diff", "--cached", "--numstat", "--", path],
-                                capture_output=True, text=True).stdout.strip()
+                                capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
         judge = "干净"
         if idx > 0 and head == 0:
             judge = "★索引被污染（CRLF）"

@@ -68,7 +68,7 @@ for i, (pos, body) in enumerate(blocks):
     out = out_dir / f"_webui_check_{i}.js"
     out.write_text(body, encoding="utf-8")
     r = subprocess.run(
-        ["node", "-e", DRIVER, str(out)], capture_output=True, text=True
+        ["node", "-e", DRIVER, str(out)], capture_output=True, text=True, encoding="utf-8", errors="replace"
     )
     if r.returncode == 0:
         print(f"块{i}（index.html:{line0} 起）: 通过")

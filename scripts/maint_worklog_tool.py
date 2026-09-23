@@ -44,13 +44,13 @@ def read_disk() -> str:
 
 def read_index() -> str:
     out = subprocess.run(("git", "show", f":{WORKLOG}"), cwd=REPO,
-                         capture_output=True, text=True)
+                         capture_output=True, text=True, encoding="utf-8", errors="replace")
     return out.stdout if out.returncode == 0 else ""
 
 
 def write_index(text: str) -> None:
     blob = subprocess.run(("git", "hash-object", "-w", "--stdin"), cwd=REPO,
-                          capture_output=True, text=True, input=text).stdout.strip()
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", input=text).stdout.strip()
     subprocess.run(("git", "update-index", "--cacheinfo",
                     f"100644,{blob},{WORKLOG}"), cwd=REPO, check=True)
     print(f"索引已更新 blob={blob} 行数={text.count(chr(10))}")

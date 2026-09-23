@@ -23,7 +23,7 @@ RENUMBER = ("103", "105")                         # 与并行会话撞号 → �
 
 def git(*args, input_text=None):
     return subprocess.run(("git", *args), cwd=REPO, capture_output=True,
-                          text=True, input=input_text)
+                          text=True, encoding="utf-8", errors="replace", input=input_text)
 
 
 def main():

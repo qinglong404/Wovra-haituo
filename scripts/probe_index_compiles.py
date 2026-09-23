@@ -16,7 +16,7 @@ from pathlib import Path
 
 def main() -> int:
     names = subprocess.run(["git", "diff", "--cached", "--name-only"],
-                           capture_output=True, text=True).stdout.split()
+                           capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.split()
     py_files = [n for n in names if n.endswith(".py")]
     if not py_files:
         print("索引里没有 .py 改动")
