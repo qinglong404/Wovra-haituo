@@ -1388,15 +1388,26 @@ class _CoreMixin:
             # 子 agent 到水位＝回落（V4 §3.8）：重建为"当前公共上下文 ＋ 自己的职责"
             try:
                 self._maybe_fall_back_to_public(just_closed)
-            except Exception:  # noqa: BLE001——回落失败不影响闭合
-                pass
+            except Exception as error:  # noqa: BLE001——回落失败不影响闭合，但**必须留痕**
+                # 这个 `pass` 有过前科：上面那段注释记着它曾吞掉 NameError、让回落机制
+                # 死了很久（实测会话 20260918-165925-fe2e72 连一条"回落："都没有）。
+                # 失败可以不中断闭合，但不能不留痕——否则下次还是"静悄悄地死"。
+                if self.task is not None:
+                    self.task.record(
+                        "maintenance",
+                        f"回落判定失败（不影响闭合）：{type(error).__name__}: {error}",
+                    )
             # **各 agent 的上下文观测量重算一次**（2026-09-21）：上面的整理/生效/折档/回落
             # 都在改"它现在会看到多少"，而这几个 agent 本人没跑——不重算，界面就一直挂着旧数，
             # 非要整页刷新才动（用户："上下文窗口显示延迟"；实测真实 7.8K 却显示 113.6K）。
             try:
                 self._refresh_view_observations()
-            except Exception:  # noqa: BLE001——量体量失败不该影响闭合
-                pass
+            except Exception as error:  # noqa: BLE001——量体量失败不该影响闭合，但要留痕
+                if self.task is not None:
+                    self.task.record(
+                        "maintenance",
+                        f"观测量重算失败（不影响闭合）：{type(error).__name__}: {error}",
+                    )
         self._round_schemas = None          # 轮闭合：解冻（下一轮按新阶段重新冻结）
 
     def finalize_round(self, end_state: str = "open") -> None:

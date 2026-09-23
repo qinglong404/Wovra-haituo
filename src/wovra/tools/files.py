@@ -754,14 +754,23 @@ def delete_file(path: str) -> str:
         return f"文件不存在: {path}（解析为 {target}）"
     if not target.is_file():
         return f"{path} 是目录而非文件——目录删除请用 run_command（rmdir，仅限空目录）"
-    if not safety._ask_yes_no(f"确认删除文件 {path}？（删除前自动归档，可 restore_file 回滚）"):
+    if not safety._ask_yes_no(
+        f"确认删除文件 {path}？（UTF-8 文本会先归档、可 restore_file 回滚；"
+        f"二进制或界外文件不归档，删了不可恢复）"
+    ):
         safety._audit(f"[delete_file][用户拒绝] {path}")
         return "用户拒绝了删除操作。请换一种做法或向用户说明原因。"
-    _archive_version(target)
+    archived = _archive_version(target)
     target.unlink()
     _file_registry.pop((safety.current_agent(), target), None)
-    safety._audit(f"[delete_file] {path}")
-    return f"已删除 {path}（删除前内容已归档，restore_file 可回滚）"
+    safety._audit(f"[delete_file] {path}" + ("" if archived else "（未归档）"))
+    if archived:
+        return f"已删除 {path}（删除前内容已归档，restore_file 可回滚）"
+    # 归档失败（非 UTF-8 文本 / 界外授权文件）：**不能承诺可回滚**。原先无论成败
+    # 都回同一句"已归档、可回滚"——那是在撒谎，而这是唯一不可逆的操作
+    # （2026-09-23 外部评审抓到的假承诺）。
+    return (f"已删除 {path}（**未归档**：内容不是 UTF-8 文本，或不在工作区版本档案内"
+            f"——**无法 restore_file 回滚**）")
 
 
 def move_file(path: str, new_path: str) -> str:

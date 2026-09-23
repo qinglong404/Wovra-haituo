@@ -22,6 +22,8 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import os
+import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -55,10 +57,19 @@ def _load(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+# 索引是"读-改-写"（`record` / `note_write`），而只读工具批次是**并发**跑的
+# （`core._run_tool_batch_inner` 的线程池）——不串起来会丢条目；极端情况一方读到
+# 半截 JSON → `_load` 返回 `{}` → 再写回，**整份索引被清空**（2026-09-23 外部评审）。
+_INDEX_LOCK = threading.Lock()
+
+
 def _dump(path: Path, data: dict) -> None:
+    """原子写（tmp ＋ `os.replace`）：并发/断电都不会留下半截 JSON。"""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
     except OSError:
         pass
 
@@ -82,10 +93,12 @@ def record(workspace: Path, view: str, rel: str, content: str, *,
             target.write_text(content, encoding="utf-8")
     except OSError:
         return
-    index = _load(slot / _INDEX)
-    index[rel] = {"hash": digest, "at": time.time(), "lines": content.count("\n") + 1,
-                  "chars": len(content), "by": by}
-    _dump(slot / _INDEX, index)
+    with _INDEX_LOCK:
+        index = _load(slot / _INDEX)
+        index[rel] = {"hash": digest, "at": time.time(),
+                      "lines": content.count("\n") + 1,
+                      "chars": len(content), "by": by}
+        _dump(slot / _INDEX, index)
 
 
 def note_write(workspace: Path, view: str, rel: str, seq: int = 0,
@@ -103,18 +116,19 @@ def note_write(workspace: Path, view: str, rel: str, seq: int = 0,
     if not rel:
         return
     path = _root(workspace) / _WRITES
-    data = _load(path)
     key = f"{_safe(view or 'Main')}|{rel}"
-    entries = data.get(key)
-    if isinstance(entries, dict):                 # 旧格式（单条）：升级成列表
-        entries = [entries]
-    if not isinstance(entries, list):
-        entries = []
-    entries.append({"view": view or "Main", "seq": int(seq or 0),
-                    "task": str(task or ""), "at": time.time(),
-                    "hash": _digest(content) if content is not None else ""})
-    data[key] = entries[-_WRITE_LOG_KEEP:]
-    _dump(path, data)
+    with _INDEX_LOCK:                     # 同 `record`：读-改-写要串起来
+        data = _load(path)
+        entries = data.get(key)
+        if isinstance(entries, dict):             # 旧格式（单条）：升级成列表
+            entries = [entries]
+        if not isinstance(entries, list):
+            entries = []
+        entries.append({"view": view or "Main", "seq": int(seq or 0),
+                        "task": str(task or ""), "at": time.time(),
+                        "hash": _digest(content) if content is not None else ""})
+        data[key] = entries[-_WRITE_LOG_KEEP:]
+        _dump(path, data)
 
 
 def _write_entries(writes: dict, rel: str) -> list[dict]:
