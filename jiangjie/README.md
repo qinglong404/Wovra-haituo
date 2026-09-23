@@ -59,15 +59,15 @@
 
 | 顺序 | 文件 | 解读 | 状态 | 一句话 |
 |---|---|---|---|---|
-| A1 | `src/wovra/task.py`（1089 行） | `jiangjie/task.md` | ⬜ | 持久任务树、账本、计划；`TaskState.render` |
-| A2 | `src/wovra/registry.py`（874 行） | `jiangjie/registry.md` | ⬜ | agent 注册表、ID 体系 v2、域树落地 |
+| A1 | `src/wovra/task.py`（1089 行） | `jiangjie/task.md` | ✅ | 持久任务树、账本、计划；`TaskState.render` |
+| A2 | `src/wovra/registry.py`（874 行） | `jiangjie/registry.md` | ✅ | agent 注册表、ID 体系 v2、域树落地 |
 
 ### 阶段 B · 装配（"模型这一轮看到什么"）
 
 | 顺序 | 文件 | 解读 | 状态 | 一句话 |
 |---|---|---|---|---|
 | B1 | `src/wovra/agent/assembly.py`（1168 行） | `jiangjie/agent/assembly.md` | ✅ | 共享历史 → 段落/原文 → 信封 → 发给模型 |
-| B2 | `src/wovra/agent/note.py`（537 行） | `jiangjie/agent/note.md` | ⬜ | 每轮一段话：写/渲染/解析/折叠两级形态 |
+| B2 | `src/wovra/agent/note.py`（537 行） | `jiangjie/agent/note.md` | ✅ | 每轮一段话：写/渲染/解析/折叠两级形态 |
 
 ### 阶段 C · 轮生命周期（"一轮怎么跑完"）
 
@@ -152,7 +152,7 @@
 | 批次 | 文件数 | 内容 | 状态 |
 |---|---|---|---|
 | 0 | 1 | `agent/assembly.md` | ✅ 已完成 |
-| 1 | 3 | `task` `registry` `note` | 🔄 进行中 |
+| 1 | 3 | `task` `registry` `note` | ✅ 已完成 |
 | 2 | 3 | `core` `ledger` `routing` | ⬜ |
 | 3 | 1 | `maintenance`（拆多篇） | ⬜ |
 | 4 | 4 | `views` `serve` `ui` `observed` | ⬜ |
