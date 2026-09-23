@@ -313,7 +313,15 @@ def usage_line(stats: dict, maint: dict | None = None,
         if prompt:
             parts.append(f"缓存命中 {cached:,} tok（{cached / prompt:.1%}）")
             parts.append(f"未命中 {miss:,} tok（{miss / prompt:.1%}）")
-            parts.append(f"等效输入 {miss + cached / tokens_module.cache_rate():,.0f} tok")
+            # **标出这是成本口径**（2026-09-24 修，外部评审查出可读性隐患）：
+            # 前两项是**实测占比**（加起来 100%，分母都是 prompt），而这一项是
+            # **加权后的成本当量**（miss 全价 + cached 按 1/cache_rate 折）。
+            # 三者并排在同一行、又不标语义，读者很容易把"等效输入"当成第三种
+            # 占比——而它的量纲是"如果全部未命中，等价于多少输入 tok"。
+            parts.append(
+                f"等效输入 {miss + cached / tokens_module.cache_rate():,.0f} tok"
+                f"（成本口径：命中按 1/{tokens_module.cache_rate():.0f} 折价）"
+            )
     else:
         parts.append("tokens：服务端未返回 usage")
 
