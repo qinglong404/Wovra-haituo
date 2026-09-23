@@ -72,8 +72,17 @@ def _acquire_session_lock(task: Task) -> None:
             return
         except FileExistsError:
             pass
-        except OSError:
-            return  # 文件系统不支持时降级为无锁
+        except OSError as error:
+            # 降级为无锁**但仍要继续干活**（不能因为锁建不出来就罢工），
+            # 关键是要**说出来**：这是唯一的跨进程写保护，静默消失意味着
+            # "两个会话同时在写同一份 task.json"可能发生而无人察觉
+            # （2026-09-24 外部评审查出——OneDrive/网络盘同步目录会命中这条）。
+            task.record(
+                "session",
+                f"会话锁不可用，已降级为无锁：{type(error).__name__}: {error}"
+                "（同一会话若被另一个进程同时打开，task.json 可能被互相覆盖）",
+            )
+            return
         pid = 0
         try:
             pid = int(lock.read_text(encoding="utf-8").strip() or 0)

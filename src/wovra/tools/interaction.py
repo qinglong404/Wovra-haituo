@@ -108,6 +108,16 @@ _HOOK_TIMEOUT = 10
 
 
 def _hook_script(name: str) -> Path | None:
+    """找 `<工作区>/.wovra/hooks/<name>`。
+
+    **只认 `.py`**——这不是漏了 Windows，是 2026-09-07 就拍板的形式
+    （`zcode-borrowings.md` §1 的落地记录：「形式定为 **Python 钩子脚本**
+    `.wovra/hooks/pre_tool.py` / `post_tool.py`（**跨平台**，stdin 收 JSON）」）。
+    Python 在两端都在，`.bat`/`.ps1` 只在 Windows 有——统一用 Python 才是"跨平台"。
+
+    （2026-09-24 记：外部评审提过"Windows 用户写 `.bat` 会静默失效"，核实后是
+    既定设计、不改；这里留痕防重提。）
+    """
     script = safety.workspace_root() / ".wovra" / "hooks" / name
     return script if script.is_file() else None
 
