@@ -9,6 +9,7 @@
 缺工具把测试判红，也不能让它静默空转（脚本对"0 个 script 块"直接
 报错退出，空转的仪器等于没有仪器）。
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -19,12 +20,24 @@ import pytest
 _ROOT = Path(__file__).resolve().parents[1]
 
 
+def _utf8_env() -> dict:
+    """给子进程一个 UTF-8 输出环境。
+
+    为什么必须（2026-09-23 补）：父进程这边只加 `encoding="utf-8"` **不够**——
+    脚本在 Windows GBK 控制台下 `print` 中文时**自己就写不出去**（子进程的 stdout
+    编码跟着控制台走），于是它压根产不出可读输出。两头都得管。
+    生产代码里的同款做法见 `tools/interaction.py` 的 `_run_hook`（它传 `PYTHONUTF8=1`）。
+    """
+    return {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+
+
 def test_webui_inline_scripts_are_syntactically_valid():
     if shutil.which("node") is None:
         pytest.skip("node 不可用，跳过前端语法检查")
     result = subprocess.run(
         [sys.executable, str(_ROOT / "scripts" / "webui_syntax_check.py")],
         cwd=_ROOT, capture_output=True, text=True, encoding="utf-8",
+        env=_utf8_env(),
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "通过" in result.stdout, result.stdout
@@ -43,6 +56,7 @@ def test_webui_renders_without_undefined_or_nan():
     result = subprocess.run(
         [sys.executable, str(_ROOT / "scripts" / "webui_render_check.py")],
         cwd=_ROOT, capture_output=True, text=True, encoding="utf-8",
+        env=_utf8_env(),
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "渲染核对：通过" in result.stdout, result.stdout
@@ -60,6 +74,7 @@ def test_webui_status_table_matches_python():
     result = subprocess.run(
         [sys.executable, str(_ROOT / "scripts" / "webui_status_sync.py")],
         cwd=_ROOT, capture_output=True, text=True, encoding="utf-8",
+        env=_utf8_env(),
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "共享夹具" in result.stdout, result.stdout
