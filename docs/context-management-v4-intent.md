@@ -454,7 +454,7 @@ V4 分流后同进程里多个 agent 共用它 → **B 写文件会刷新这份�
 * `assembly._fork_baseline`：fork 过的 agent 走**自己那条线**——**自己干的轮全量原文**、
   **别人干的轮只进一段话**（轮简述 ＋ 用户原话逐字）；没有产物的轮按原文进（fail-safe）。
   未激活（`forked_at = 0`）与 **Main** 都按公共上下文装配（Main 永不 fork）。
-* `maintenance._maybe_fall_back_to_public`：子 agent 到水位＝**回落**（不是自己折）——
+* `maintenance._maybe_fall_back_to_public`：子 agent 到水位＝**回落**（不是自己折），且**回落之前先判一次分域**（`over_hint` ＝ 替换前量到的体量——这条线要不要再往下分；替换后判据就看不见它了）——
   `forked_at` 推到当前轮（＝从"当前公共上下文 ＋ 自己的职责"起一段新前缀，**在轮闭合那一刻生效**）；回落前若
   **公共那条线已占 40% 水位**，先折一次早期内容给它留余量。
 * 上下文记账恢复**按视图**（`_touch_view_context` 只写当前视图条目）：回落的触发读数就是它；

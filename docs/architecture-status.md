@@ -69,7 +69,9 @@
   （`WOVRA_FOLD_KEEP_ROUNDS`，默认 50），更早的轮降成"只留用户输入"（`folded == "users"`，
   细节要时 `expand_history` 展开）；`_fold_window_plan` 纯函数选轮，只在轮闭合处推进。
   换档不设冷却（只有水位说话）。
-- **回落**（`_maybe_fall_back_to_public`）：子 agent `ctx_cur >= 水位` → `forked_at` 推到当前轮（闭合那一刻生效），
+- **回落**（`_maybe_fall_back_to_public`）：子 agent `ctx_cur >= 水位` → **先触发一次分域判定**
+  （`over_hint` 带"替换前量到的体量"，否则替换后判据看不见那条线），再把 `forked_at` 推到下一轮
+  （闭合那一刻替换掉到当前轮为止的全文），
   重建为"当前公共上下文 + 自己职责"；公共线 ≥40% 水位时先折一次早期内容。
 - **观测刷新**（`_refresh_view_observations`）：折档/落地/回落等材料变了但 agent 本人没跑的边界，
   把各 agent `ctx_cur` 重算成"它现在会看到多少"（纯函数、零 LLM、不动 `last_context_estimate`）。
