@@ -119,7 +119,14 @@ def _run_hook(script: Path, payload: dict) -> tuple[int, str] | None:
         proc = subprocess.run(
             [sys.executable, str(script)],
             input=json.dumps(payload, ensure_ascii=False),
-            capture_output=True, text=True, timeout=_HOOK_TIMEOUT,
+            capture_output=True, text=True,
+            # 显式 utf-8：`text=True` 用**系统默认编码**解码（Windows 上是 GBK），
+            # 而钩子输出是 UTF-8（`PYTHONUTF8=1` 保的）——解码一炸 `proc.stdout`
+            # 就是 None，`or ""` 把**拦截理由整个吞掉**，模型只看到"钩子未说明原因"。
+            # errors="replace"：钩子是用户脚本，可能压根不按 UTF-8 输出；宁可读成
+            # 乱码也不能丢理由（"理由回传给模型"是这套钩子的全部意义）。
+            encoding="utf-8", errors="replace",
+            timeout=_HOOK_TIMEOUT,
             cwd=safety.workspace_root(),
             env=dict(os.environ, PYTHONUTF8="1"),
         )

@@ -293,7 +293,9 @@ def test_readonly_env_extra_dirs_from_env_var(tmp_path, monkeypatch):
 
     out = _call(_agent(task, registry_module.MAIN_AGENT_ID), "write_file",
                 {"path": "secrets/x.md", "content": "写不进去"})
-    assert "禁写区" in out and str(extra) in out
+    # 错误信息里嵌的是 `{error!r}`（异常 repr），Windows 路径的 `\` 会被转义成
+    # `\\`——按 repr 形式比对；裸路径在 Windows 上匹配不上（Linux 上两者同形）。
+    assert "禁写区" in out and repr(str(extra))[1:-1] in out
     # 取消该变量后同一条写恢复（证明是环境变量在起作用，不是别的原因）
     monkeypatch.delenv("WOVRA_READONLY_DIRS")
     ok = _call(_agent(task, registry_module.MAIN_AGENT_ID), "write_file",

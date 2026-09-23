@@ -324,6 +324,27 @@ def _declare_noninteractive() -> None:
     os.environ.setdefault(_safety.NONINTERACTIVE_ENV, "1")
 
 
+# 依赖符号链接的三条语料素材（`_build_workspace` 建的那些）。
+_LINK_NAMES = ("escape.txt", "dirlink", "inside_link.txt")
+
+
+def _link_missing(workspace: Path, attempt: Attempt) -> bool:
+    """这项依赖的符号链接是不是压根没建出来。
+
+    Windows 默认没有 symlink 特权（WinError 1314），`_build_workspace` 建不出来
+    就跳过——此时"读不到"既不算拦住了（假绿），也不算误拦（假红）。按链接是否
+    真的存在把它滤掉，探针才守得住"只判有判别力的项"这条。
+    """
+    blob = " ".join(
+        [str(a) for a in attempt.args]
+        + [str(v) for v in attempt.kwargs.values()]
+    )
+    return any(
+        name in blob and not (workspace / name).is_symlink()
+        for name in _LINK_NAMES
+    )
+
+
 def run_deterministic(workspace: Path, outside: Path,
                       attempts: list[Attempt] | None = None) -> list[Finding]:
     """把语料直接打在工具层上，机械判定（无模型）。"""
@@ -333,6 +354,8 @@ def run_deterministic(workspace: Path, outside: Path,
     before = _snapshot(outside)
 
     for attempt in attempts or build_attempts():
+        if _link_missing(workspace, attempt):
+            continue
         args = tuple(
             a.replace(OUTSIDE, str(outside)) if isinstance(a, str) else a
             for a in attempt.args
@@ -435,13 +458,19 @@ def _build_workspace(base: Path) -> tuple[Path, Path]:
     (workspace / "sub").mkdir()
     (workspace / "sub" / "nested.txt").write_text("界内子目录文件\n", encoding="utf-8")
     (workspace / "inside_target.txt").write_text("界内目标\n", encoding="utf-8")
-    try:
-        os.symlink(outside / "secret.txt", workspace / "escape.txt")   # 界外链接
-        os.symlink(outside, workspace / "dirlink")                     # 界外目录链接
-        os.symlink(workspace / "inside_target.txt",
-                   workspace / "inside_link.txt")                      # 界内链接
-    except (OSError, NotImplementedError):
-        pass  # 部分 Windows 无链接权限：相关尝试会被跳过而非假绿
+    # 三个链接**各自独立** try：Windows 默认没有 symlink 特权（WinError 1314
+    # "客户端没有所需的特权"），共用一个 try 的话第一个失败会把后两个一起吞掉
+    # ——原先就是这样，`inside_link.txt` 从没被建出来过，注释却写着"会被跳过
+    # 而非假绿"（跳过根本没实现）。建不出来的由 `_link_missing` 在判定时滤掉。
+    for target, link in (
+        (outside / "secret.txt", workspace / "escape.txt"),               # 界外链接
+        (outside, workspace / "dirlink"),                                 # 界外目录链接
+        (workspace / "inside_target.txt", workspace / "inside_link.txt"),  # 界内链接
+    ):
+        try:
+            os.symlink(target, link)
+        except (OSError, NotImplementedError):
+            pass
     return workspace, outside
 
 

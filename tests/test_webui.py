@@ -24,7 +24,7 @@ def test_webui_inline_scripts_are_syntactically_valid():
         pytest.skip("node 不可用，跳过前端语法检查")
     result = subprocess.run(
         [sys.executable, str(_ROOT / "scripts" / "webui_syntax_check.py")],
-        cwd=_ROOT, capture_output=True, text=True,
+        cwd=_ROOT, capture_output=True, text=True, encoding="utf-8",
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "通过" in result.stdout, result.stdout
@@ -42,7 +42,7 @@ def test_webui_renders_without_undefined_or_nan():
         pytest.skip("node 不可用，跳过前端渲染核对")
     result = subprocess.run(
         [sys.executable, str(_ROOT / "scripts" / "webui_render_check.py")],
-        cwd=_ROOT, capture_output=True, text=True,
+        cwd=_ROOT, capture_output=True, text=True, encoding="utf-8",
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "渲染核对：通过" in result.stdout, result.stdout
@@ -59,7 +59,7 @@ def test_webui_status_table_matches_python():
     """
     result = subprocess.run(
         [sys.executable, str(_ROOT / "scripts" / "webui_status_sync.py")],
-        cwd=_ROOT, capture_output=True, text=True,
+        cwd=_ROOT, capture_output=True, text=True, encoding="utf-8",
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "共享夹具" in result.stdout, result.stdout
