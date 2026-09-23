@@ -62,7 +62,8 @@ SPECS: tuple[Spec, ...] = (
          hint="留空=用 tiktoken；heuristic=离线启发式估算"),
     Spec("WOVRA_TOKENIZER_TIMEOUT", "词表加载上限（秒）", "model", "float", "30",
          lo=0, hi=600, scope=RESTART,
-         hint="tiktoken 词表联网下载的等待上限；超时退化为启发式估算"),
+         hint="tiktoken 词表联网下载的等待上限；超时退化为启发式估算。"
+              "需重启：编码对象是进程内单例，只在**首次估算**时探测一次，之后不再读"),
     Spec("WOVRA_CACHE_RATE", "缓存折扣（1/N）", "model", "float", "50", lo=1, hi=1000,
          hint="缓存命中 tok 的计价折扣，影响成本模型"),
     # ---- 检索与抓取 ----
@@ -83,7 +84,12 @@ SPECS: tuple[Spec, ...] = (
     Spec("WOVRA_WEB_CACHE_TTL", "抓取缓存（秒）", "search", "int", "3600", lo=0,
          hi=86400),
     Spec("WOVRA_AGENT_TIMEOUT", "web_automate 超时（秒）", "search", "int", "60",
-         lo=1, hi=3600),
+         lo=1, hi=3600,
+         hint="读云浏览器 SSE 流时单次等分片的 socket 上限；"
+              "不是云端 run 的总时长上限（那个是 web_automate 的 max_duration_seconds）"),
+    Spec("WOVRA_FAKE_IP_NETS", "额外内网段（逗号分隔）", "search", "str", "",
+         hint="SSRF 防护的**追加**项：除内置内网/回环/保留段外，再把这些网段也判为内网"
+              "（如 100.64.0.0/10）。写错的一段会被忽略，不影响其余。"),
     # ---- 上下文与水位 ----
     Spec("WOVRA_CONTEXT_LIMIT", "模型上下文窗口 tok", "ctx", "int", "1000000",
          lo=1000, hi=100000000, hint="顶栏窗口占比的分母；下一轮生效"),
@@ -142,6 +148,17 @@ SPECS: tuple[Spec, ...] = (
          hint="新建会话的默认根目录，需重启服务"),
     Spec("WOVRA_COLOR", "彩色输出", "misc", "bool", "0", scope=RESTART,
          hint="CLI 管道里强制保留颜色"),
+    Spec("WOVRA_SAVE_ATTEMPTS", "落盘重试次数", "misc", "int", "6", lo=1, hi=100,
+         scope=RESTART,
+         hint="task.json 原子替换撞 PermissionError（Windows 杀软/索引器持有句柄）"
+              "时的退避重试上限；改后需重启"),
+    Spec("WOVRA_SAVE_BACKOFF", "落盘退避基数（秒）", "misc", "float", "0.05",
+         lo=0.001, hi=10, scope=RESTART,
+         hint="上面的重试间隔基数，按次翻倍；改后需重启"),
+    # 未登记的内部变量（防止下次评审再提）：WOVRA_NONINTERACTIVE 由本进程**注入给
+    # 子进程**（shell.run_command / background._launch_background），是跨进程内部
+    # 契约而非用户旋钮——暴露到配置面板反而可能被误设成"绕过确认门"。见
+    # tools/safety.py 的 `_noninteractive()`。
 )
 
 SPEC_BY_KEY: dict[str, Spec] = {s.key: s for s in SPECS}
