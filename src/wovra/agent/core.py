@@ -2091,9 +2091,23 @@ class _CoreMixin:
             if self.on_tool_call:
                 for tc in ordered:
                     self.on_tool_call(tc["name"], tc["arguments"])
+            # **审计记录器要带进 worker**（2026-09-24 修，外部评审查出）：
+            # recorder 是 thread-local、只在 Agent 构造线程上绑过，而这里的
+            # 工具跑在线程池 worker 里——它们的 `safety._audit(...)` 原先
+            # **静默丢失**（实测 `web_fetch` 每次成功都记一条"抓了哪个 URL"，
+            # 一旦与其他只读工具并发就全丢，事后审计链无声断掉）。
+            # 必须在**提交前**从主线程取出：进了 worker 就取不到了（thread-local
+            # 隔离正是它的用途）。`bind_agent` 不需要这样带——它绑的是
+            # `self._active_view()`，在 worker 里算也一样。
+            recorder = tools_module.safety.current_audit_recorder()
+
+            def _call(tc):
+                if recorder is not None:
+                    tools_module.safety.set_audit_recorder(recorder)
+                return self._invoke_tool(tc["name"], tc["arguments"])
+
             with ThreadPoolExecutor(max_workers=min(4, len(ordered))) as pool:
-                results = list(pool.map(
-                    lambda tc: self._invoke_tool(tc["name"], tc["arguments"]), ordered))
+                results = list(pool.map(_call, ordered))
             for tc, result in zip(ordered, results):
                 self._finish_tool_result(tc["id"], tc["name"], tc["arguments"], result)
             return

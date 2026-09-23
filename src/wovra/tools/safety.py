@@ -883,6 +883,18 @@ def set_audit_recorder(fn) -> None:
     _audit_recorder_local.fn = fn
 
 
+def current_audit_recorder():
+    """当前线程的审计记录器（可能为 None）。
+
+    存在理由（2026-09-24 修，外部评审查出）：recorder 是 **thread-local**，
+    而只读工具批次跑在 `ThreadPoolExecutor` 里——worker 线程从未被绑过，
+    于是那些工具里的 `safety._audit(...)` **静默丢失**（实测 `web_fetch`
+    每次成功都记一条"抓了哪个 URL"，并发批次里全丢）。修法是提交任务前
+    从主线程取出 recorder、在 worker 里设上，故需要这个 getter。
+    """
+    return getattr(_audit_recorder_local, "fn", None)
+
+
 def _audit(text: str) -> None:
     fn = getattr(_audit_recorder_local, "fn", None)
     if fn is not None:

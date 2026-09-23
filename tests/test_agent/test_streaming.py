@@ -331,3 +331,54 @@ def test_mid_stream_cut_still_accounts_the_usage():
     rows = [str(h.get("detail")) for h in agent.task.history if h.get("kind") == "llm_call"]
     assert rows, "中途掐断时 usage 不该丢账"
     assert "prompt=200" in rows[-1]
+
+
+def test_concurrent_readonly_batch_keeps_audit_trail(monkeypatch, tmp_path):
+    """并发只读批次里的审计**不能丢**（2026-09-24 修，外部评审查出）。
+
+    审计记录器是 thread-local：`Agent` 构造线程绑过它，而只读批次跑在
+    `ThreadPoolExecutor` 的 worker 上——worker 从没被绑过，于是工具里的
+    `safety._audit(...)` **静默 return**（不抛、不留痕）。实测后果：
+    `web_fetch` 每次成功都记一条"抓了哪个 URL"，一旦与其他只读工具并发
+    就整批丢失，事后审计链无声断掉。
+
+    用 `read_file`（在 `_READ_ONLY_TOOLS` 里）触发并发路径，并从工具内部
+    直接调 `_audit` 观察是否落进 task.history。
+    """
+    from wovra import tools as tools_module
+
+    monkeypatch.setattr(tools_module.safety, "PROJECT_ROOT", tmp_path)
+    (tmp_path / "a.txt").write_text("内容A", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("内容B", encoding="utf-8")
+
+    def audited_read(path: str):
+        """读文件并留一条审计（复刻 web_fetch 的"每次成功都记"）。"""
+        tools_module.safety._audit(f"[probe] {path}")
+        return (tmp_path / path).read_text(encoding="utf-8")
+
+    # 名字进 _READ_ONLY_TOOLS 才会走并发批次
+    audited_read.__name__ = "read_file"
+
+    import json as _json
+
+    calls = [
+        _fragment(i, id=f"c{i}", name="read_file",
+                  arguments=_json.dumps({"path": f"{n}.txt"}))
+        for i, n in enumerate(("a", "b"))
+    ]
+    responses = [
+        [_chunk(_delta(tool_calls=calls)), _chunk(usage=_usage(10, 5, 15))],
+        [_chunk(_delta(content="ok"))],
+    ]
+    task = Task.create(goal="g")
+    agent = Agent(llm=_StubLLM(responses), tools=[audited_read], task=task,
+                  context_mode="baseline")
+
+    agent.run("并发读两个文件")
+
+    audits = [h for h in task.history if h.get("kind") == "file_change"]
+    probes = [h for h in audits if "[probe]" in str(h.get("detail"))]
+    assert len(probes) == 2, (
+        f"并发批次丢了审计（只收到 {len(probes)}/2 条）——"
+        "worker 线程没拿到 thread-local 的 recorder"
+    )
