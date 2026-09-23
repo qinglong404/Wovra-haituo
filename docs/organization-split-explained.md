@@ -94,7 +94,8 @@ V4 的核心写机制是 **note**（`agent/note.py`，结算入口 `_settle_roun
 ```
 
 折档（⑥，`_advance_fold_line`，`maintenance.py:1026`）：`_fold_plan` 纯函数选轮
-（最老先折，折到 `水位 × WOVRA_FOLD_TARGET`（默认 0.6）以下）；只在轮闭合处推进（轮内冻结）；
+（公共线内容到 **40% 水位**就折：**只保留最近 50 轮**，更早的轮降成"只留用户输入"）；
+只在轮闭合处推进（轮内冻结）；
 折过的轮对**谁都**进段落（共享那份和 fork 基线同一把尺子）。
 
 回落（⑦，`_maybe_fall_back_to_public`，`maintenance.py:2819`）：子 agent `ctx_cur ≥ 水位` →
@@ -147,7 +148,7 @@ V4 的关键决定（2026-09-17 起）：**不再按域重切历史**——所�
 | 项 | 值 | 出处 |
 |---|---|---|
 | 水位 | 100,000 tok（`WOVRA_ORG_WATERMARK`） | `support.py:63` |
-| 折档目标 | 水位 × 0.6（`WOVRA_FOLD_TARGET`） | `support.py:88` |
+| 折叠触发 / 保留窗口 | 公共线到 40% 水位 / 最近 `WOVRA_FOLD_KEEP_ROUNDS`（默认 50）轮 | `support.py` |
 | 宽限 / 冷却 | 3 轮 / 3 轮（都 `<=`） | `support.py:68/73` |
 | 回落线 | 子 agent `ctx_cur ≥ 水位`；公共 40% 线先折 | `maintenance.py:2828-2843` |
 | 上下文窗口 | 模型窗口（默认 1M，`WOVRA_CONTEXT_LIMIT`） | `support.py:53` |

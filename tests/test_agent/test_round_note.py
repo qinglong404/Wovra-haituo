@@ -324,7 +324,11 @@ def test_ledger_batch_is_stamped_at_last_round_and_closes_only_earlier(monkeypat
 
 
 def test_batch_then_fold_in_the_same_close(monkeypatch, tmp_path):
-    """水位到了：先攒批写产物，紧接着折档——装配里老轮成段落、最近一轮仍是原文。"""
+    """水位到了：先攒批写产物，紧接着折叠——**窗口之外更早的轮只留用户输入**。
+
+    口径（2026-09-22）：折叠时机 = 公共线内容到 **40% 水位**；折法 = **只保留最近 N 轮**
+    （`WOVRA_FOLD_KEEP_ROUNDS`，这里压成 2 便于观察），更早的轮降成"只留用户输入"。
+    """
     agent, task = _agent(
         monkeypatch, tmp_path,
         [_plain(), _plain(), _plain(),
@@ -332,21 +336,23 @@ def test_batch_then_fold_in_the_same_close(monkeypatch, tmp_path):
         org_watermark=_WATERMARK_OFF, org_grace_rounds=0,
     )
     _run(agent, 3)
+    agent._fold_keep = 2                     # 只保留最近 2 轮 → R1 该被降档
     _trigger(agent)
     _fold(agent)
 
-    # 范围就是这批（含刚闭合那一轮）：R1–R3 全折
-    assert [bool(r.get("folded")) for r in task.rounds] == [True, True, True]
+    assert [str(r.get("folded") or "") for r in task.rounds] == ["users", "", ""]
     assembled = _assembled(agent)
-    for seq in (1, 2, 3):
-        assert f"第{seq}轮结论" in assembled          # 每轮成了段落
-        assert f"👤 第 {seq} 问" in assembled         # 用户原话逐字仍在
+    assert "第1轮结论" not in assembled              # R1 的段落不再占位
+    assert f"👤 第 1 问" in assembled                 # **用户原话逐字仍在**
+    for seq in (2, 3):                               # 窗口内：段落照旧
+        assert f"第{seq}轮结论" in assembled
+        assert f"👤 第 {seq} 问" in assembled
     assert "答一句" not in assembled                 # 原文不再占位
     assert any(h.get("kind") == "fold" for h in task.history)
 
 
 def test_round_without_note_stays_raw(monkeypatch, tmp_path):
-    """没有产物的轮不折档：原文继续顶着（不重发、不跨轮）。"""
+    """没有产物的轮不进折叠候选：原文继续顶着（不重发、不跨轮，fail-safe）。"""
     agent, task = _agent(
         monkeypatch, tmp_path,
         [_plain(), _plain(),
@@ -354,12 +360,13 @@ def test_round_without_note_stays_raw(monkeypatch, tmp_path):
         org_watermark=_WATERMARK_OFF, org_grace_rounds=0,
     )
     _run(agent, 2)
+    agent._fold_keep = 1                             # 保留最近 1 轮 → R1 本该被折
     _trigger(agent)
     _fold(agent)
 
     assert task.rounds[0].get("note_state") == "failed"
-    assert not task.rounds[0].get("folded")          # 没产物 → 不折档（fail-safe）
-    assert task.rounds[1].get("folded")              # 有产物的照折（含刚闭合那轮）
+    assert not task.rounds[0].get("folded")          # 没产物 → 不进候选（fail-safe）
+    assert not task.rounds[1].get("folded")          # 有产物但在保留窗口内 → 不动
     assembled = _assembled(agent)
     assert "第2轮结论" in assembled and "答一句" in assembled
 
@@ -411,10 +418,10 @@ def _big_round(seq: int, chars: int = 2400) -> dict:
 
 
 
-def test_fold_goes_all_the_way_below_watermark_then_waits(monkeypatch, tmp_path):
-    """换档**一次折够**（折到水位以下）→ 上下文没重新长上来之前不再折。
+def test_fold_keeps_the_recent_window_then_waits(monkeypatch, tmp_path):
+    """折叠**一次折到窗口边界**（保留最近 N 轮）→ 公共线没再涨到四成线之前不再折。
 
-    实测动因：按"逐轮推进"会让水位悬在线上时**每轮断一次前缀**（每个工作调用白付
+    实测动因：按"逐轮推进"会让线悬在触发线上时**每轮断一次前缀**（每个工作调用白付
     200~260 tok，大会话里这笔等于尾部体量）。
     """
     agent, task = _agent(
@@ -424,29 +431,35 @@ def test_fold_goes_all_the_way_below_watermark_then_waits(monkeypatch, tmp_path)
         org_watermark=_WATERMARK_OFF, org_grace_rounds=0,
     )
     _run(agent, 5)
-    # 水位 = 折档的目标线基准（5000 × 0.6 = 3000）；跑轮期间闸门关着，
-    # 到线由下面 `_trigger` 注入体量来模拟（同本文件其余用例的写法）。
+    # 四成线 = 5000 × 0.4 = 2000；跑轮期间闸门关着，到线由下面 `_trigger` 注入体量模拟。
     agent._org_watermark = 5000
-    agent._fold_target = 0.6
-    _trigger(agent, size=9000)                       # 到线（>5000）
+    agent._fold_keep = 2
+    _trigger(agent, size=9000)                       # 到线（>2000）
     _fold(agent, size=9000)
 
-    folded = [int(r["seq"]) for r in task.rounds if r.get("folded")]
-    assert len(folded) > 1, f"一次要到水位以下，而不是只折一轮：{folded}"
+    folded = [int(r["seq"]) for r in task.rounds if str(r.get("folded") or "") == "users"]
+    assert folded == [1, 2, 3], f"窗口外的一次折够（保留最近 2 轮）：{folded}"
     detail = [str(h.get("detail")) for h in task.history if h.get("kind") == "fold"][-1]
-    assert "压到水位" in detail and "60%" in detail
+    assert "只留用户输入" in detail and "保留最近 2 轮" in detail
 
-    # 滞后：体量已经落到水位之下 → 再调也不折
-    agent.last_context_estimate = 3000
+    # 滞后：体量已经落到四成线之下 → 再调也不折
+    agent.last_context_estimate = 1000
     agent._advance_fold_line()
-    assert [int(r["seq"]) for r in task.rounds if r.get("folded")] == folded
+    assert [int(r["seq"]) for r in task.rounds
+            if str(r.get("folded") or "") == "users"] == folded
 
 
 # ---- 分域成多 agent 之后：一轮一整理，一轮多 agent 就每段一整理 ----
 
 
 def _sub_agents(agent, *ids):
-    """把注册表改成长出子 agent 的样子（分域落过地的机械信号）。"""
+    """把会话弄成"已经进过第一次水位那一批"的样子（一轮一压缩的机械信号）。
+
+    口径（2026-09-22）：一轮一压缩的开关是 `task.notes_started`（第一次水位触发的批次
+    已经发出去过），不再是"注册表里出现过非 Main"。注册表也照旧长出子 agent——
+    下面几个用例本来就同时在验归属/分段。
+    """
+    agent.task.notes_started = True
     agent.task.registry = [{"id": "Main", "name": "主agent"}] + [
         {"id": i, "name": i, "status": "active"} for i in ids
     ]
@@ -519,8 +532,8 @@ def test_split_phase_does_not_wait_for_watermark(monkeypatch, tmp_path):
     assert len(_batches(agent)) == 1
 
 
-def test_partial_segment_failure_keeps_round_unfolded(monkeypatch, tmp_path):
-    """一段没写成 → 整轮不算齐（note_state 不是 done）→ 不折档，原文顶着。"""
+def test_partial_segment_failure_is_not_folded(monkeypatch, tmp_path):
+    """一段没写成 → 整轮不算齐（note_state 不是 done）→ **折叠候选跳过它**，原文顶着。"""
     agent, task = _agent(
         monkeypatch, tmp_path,
         [_batch_chunk([_note(1, "主 agent 转交")]),
@@ -534,10 +547,11 @@ def test_partial_segment_failure_keeps_round_unfolded(monkeypatch, tmp_path):
     agent.close_round()
 
     assert [s["executor"] for s in round_["note_segments"]] == ["Main"]   # 只落了第一段
-    assert round_["note_state"] == "failed"        # 没齐 → 不许折档
+    assert round_["note_state"] == "failed"        # 没齐 → 不进折叠候选
+    agent._fold_keep = 0                           # 窗口压到 0：这一轮本该被折
     agent.last_context_estimate = _WATERMARK_OFF
     agent._advance_fold_line()
-    assert not round_.get("folded")
+    assert not round_.get("folded")                # 没产物 → 留原文（fail-safe）
     # 补漏：下一批（水位处）只捡缺的那一段
     assert [(r["seq"], seg["executor"]) for r, seg in agent._note_jobs([round_])] == [(1, "A")]
 
@@ -679,10 +693,11 @@ def test_catch_up_settles_rounds_closed_during_maintenance(monkeypatch, tmp_path
     assert [r["note_state"] for r in task.rounds] == ["done"] * 3   # 全补齐
     detail = "\n".join(str(h.get("detail")) for h in task.history if h.get("kind") == "note")
     assert "维护期间闭合的轮已补齐：R1–R3" in detail
-    agent._org_watermark = 1                           # 目标线落到体量之下 → 折档该推
+    agent._org_watermark = 1                           # 四成线落到体量之下 → 折叠该推
+    agent._fold_keep = 1                               # 只保留最近 1 轮 → 更早的两轮降档
     agent.last_context_estimate = 9000
     agent._catch_up_after_maintenance()
-    assert any(r.get("folded") for r in task.rounds)                # 折档也推了
+    assert [str(r.get("folded") or "") for r in task.rounds] == ["users", "users", ""]
 
 
 def test_catch_up_settles_but_does_not_fold_with_an_open_round(monkeypatch, tmp_path):
@@ -703,13 +718,12 @@ def test_catch_up_settles_but_does_not_fold_with_an_open_round(monkeypatch, tmp_
     assert not any(r.get("folded") for r in task.rounds)            # 一个都没折
 
 
-def test_fold_is_decided_by_watermark_not_by_round_number(monkeypatch, tmp_path):
-    """折档只看水位：会话早期（轮号很小）冲过线也要折得动（2026-09-18 事故）。
+def test_fold_trigger_is_the_forty_percent_line(monkeypatch, tmp_path):
+    """折叠由**四成线**触发，折哪些由**保留窗口**决定（2026-09-22 口径）。
 
-    实测会话 `20260918-095302-f8c67a`：4 轮顶着 261K，水位早过了，折档却一轮没折——
-    选轮里那条"最近 N 轮不折"的窗口守卫在会话早期是恒真的（`current − 50 < 0`），
-    触发一次、`staged` 空着静默返回。现在窗口与轮次上限都已删除（用户："将 50 轮
-    那个机制彻底删了，没啥大用"）：到线就折，最老的先，折到目标线以下为止。
+    触发线是"公共上下文内容达到 40% 水位"，不是 100% 水位；折法是"只保留最近 N 轮"，
+    更早的轮降成只留用户输入。会话早期（轮号很小）冲过四成线也要折得动
+    （2026-09-18 事故：4 轮顶着 261K，折档却一轮没折）。
     """
     agent, task = _agent(
         monkeypatch, tmp_path,
@@ -718,15 +732,16 @@ def test_fold_is_decided_by_watermark_not_by_round_number(monkeypatch, tmp_path)
         org_watermark=_WATERMARK_OFF, org_grace_rounds=0,
     )
     _run(agent, 3)
-    _trigger(agent)                                    # 到水位（R1–R3 都在窗口内也要折）
+    agent._fold_keep = 2                               # 保留最近 2 轮 → R1 降档
+    _trigger(agent)                                    # 到四成线
     _fold(agent)
 
-    folded = [int(r["seq"]) for r in task.rounds if r.get("folded")]
-    assert folded == [1, 2, 3], f"到线必须折得动（轮号不参与判定）：{folded}"
+    folded = [int(r["seq"]) for r in task.rounds if str(r.get("folded") or "") == "users"]
+    assert folded == [1], f"四成线到了就该折（窗口外的轮）：{folded}"
     detail = [str(h.get("detail")) for h in task.history if h.get("kind") == "fold"][-1]
-    assert "整理：" in detail and "整理后" in detail
+    assert "只留用户输入" in detail and "保留最近 2 轮" in detail
 
-    # 没到水位：新来一轮有产物也照样留原文（轮号再大也不折——轮次上限已删）
+    # 没到四成线：新来一轮有产物也照样留原文
     task.rounds.append(_big_round(4, chars=40))
     agent.rounds = task.rounds
     agent.last_context_estimate = 10
@@ -746,4 +761,4 @@ def test_fold_without_candidates_leaves_a_trace(monkeypatch, tmp_path):
 
     assert not any(r.get("folded") for r in task.rounds)
     detail = [str(h.get("detail")) for h in task.history if h.get("kind") == "fold"][-1]
-    assert "整理未推进" in detail
+    assert "折叠未推进" in detail

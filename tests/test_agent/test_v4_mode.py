@@ -1024,7 +1024,8 @@ def test_fallback_reforks_when_sub_agent_hits_the_watermark(monkeypatch, tmp_pat
     agent._maybe_fall_back_to_public(round_)
 
     entry = next(e for e in task.registry if e["id"] == "A")
-    assert entry["forked_at"] == 9 and entry["ctx_cur"] == 0        # 回落到当前公共上下文
+    # 闭合那一刻把"到 R9 为止"的全文一起替换掉 → 新前缀从 R10 起
+    assert entry["forked_at"] == 10 and entry["ctx_cur"] == 0
     assert any("回落：" in str(h.get("detail")) for h in task.history)
     assert any("公共上下文已占 40% 水位" in str(h.get("detail")) for h in task.history)
 
@@ -1218,12 +1219,12 @@ def test_thread_delivery_lands_and_stays_frozen_under_v4(monkeypatch, tmp_path):
 
 
 def test_main_router_sees_paragraphs_not_raw_work(monkeypatch, tmp_path):
-    """主 agent 只看**段落档**（2026-09-21 用户："活都是A在干，其就路由一下"）。
+    """公共线只看**段落档**（用户口径 2026-09-22："整理＝一轮一段话"）。
 
     Main 只做路由，需要的是"每轮讲了什么"（段落 ＋ 执行者 ＋ 轮号），不是别人工作的
-    原文。而段落**有 note 就有**——不必等水位折档（`folded` 是"什么时候断前缀"的账，
-    不是"有没有产物"的账）。不裁的话，未折档轮的原文（一轮实测 63K 的工具输出）会挂在
-    共享历史里，Main 每次起手都得付费（实测会话 20260918-165925-fe2e72 的 R7 起手：
+    原文。段落**一写出来就按它渲染**（不再等折档标志——`folded` 现在只表示二级形态
+    "只留用户输入"）。不这样，未写段落轮的原文（一轮实测 63K 的工具输出）会挂在共享
+    历史里，Main 每次起手都得付费（实测会话 20260918-165925-fe2e72 的 R7 起手：
     81,955 tok → 7,167 tok）。
     """
     import json as _json

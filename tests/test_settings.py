@@ -112,11 +112,11 @@ def test_apply_rejects_bad_values_without_writing(monkeypatch, tmp_path):
     monkeypatch.setenv("WOVRA_ENV_FILE", str(p))
     before = p.read_text(encoding="utf-8")
     r = settings_module.apply({"WOVRA_ORG_WATERMARK": "abc",
-                               "WOVRA_FOLD_TARGET": "7",
+                               "WOVRA_FOLD_KEEP_ROUNDS": "99999",
                                "WOVRA_NO_SUCH_KEY": "1"})
     assert not r["ok"] and r["saved"] == []
     assert r["errors"]["WOVRA_ORG_WATERMARK"] == "要整数"
-    assert "不大于" in r["errors"]["WOVRA_FOLD_TARGET"]
+    assert "不大于" in r["errors"]["WOVRA_FOLD_KEEP_ROUNDS"]
     assert r["errors"]["WOVRA_NO_SUCH_KEY"] == "未知参数"
     assert p.read_text(encoding="utf-8") == before
 
@@ -161,11 +161,11 @@ def test_live_scope_values_take_effect_without_restart(monkeypatch):
     from wovra.task import Task
 
     monkeypatch.setenv("WOVRA_ORG_WATERMARK", "70000")
-    monkeypatch.setenv("WOVRA_FOLD_TARGET", "0.25")
+    monkeypatch.setenv("WOVRA_FOLD_KEEP_ROUNDS", "30")
     monkeypatch.setenv("WOVRA_IMAGE_VIEWS_MAX", "3")
     monkeypatch.setenv("WOVRA_MAX_TURNS", "77")
     assert support_module.org_watermark() == 70000
-    assert support_module.fold_target() == 0.25
+    assert support_module.fold_keep_rounds() == 30
     assert support_module.image_view_hard() == 3
 
     agent = Agent(llm=object(), tools=[], task=Task.create(goal="g"))

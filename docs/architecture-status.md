@@ -46,7 +46,8 @@
   `_assemble_messages_impl` 里视图分化分支已删干净（`62f5c91`）。
 - `_assemble_messages(deliver, full_material)`：主装配；`deliver=False` 不取件（维护/诊断用），
   `full_material=True` 不做主 agent 路由裁剪（维护/预览用）。
-- **主 agent 路由裁剪**（`router_only`）：Main 的闭合轮按段落渲染，不背别人工作的原文。
+- **公共线 = 段落档**：已闭合轮只要写成了段落就按段落渲染（`full_material=True` 的维护/预览除外，
+  那里必须给原文）；"干活的那个 agent 自己那条线"走 `_fork_baseline`（自己的轮全量）。
 - **身份卡/职责表/执行者索引**：只在 `_split_happened()`（注册表有子 agent 或有域树）时注入。
 - **传话（thread）**：`_thread_lines` 轮内冻结的收件箱投递，送达即清（破坏性，只在真正发送时取件）。
 - **fork 基线**（`_fork_baseline`）：`forked_at > 0` 的子 agent 装配 = 自己 fork 后未折的轮全量
@@ -64,7 +65,9 @@
   （某线装配体量 ≥ 水位 ＋ 活性文件按同轮共现 ≥2 簇）；输入只有**活性文件**；模型只画树
   （`_split_live_prompt`：材料 → `[格式纪律]` → `[分域结构指令]`）；产物走 `_land_domains_incremental`
   （增量演进：按名字就地更新，不退休旧条目）。
-- **折档**（`_advance_fold_line`）：`_fold_plan` 纯函数选轮，折到 `水位 × WOVRA_FOLD_TARGET` 以下；
+- **折叠**（`_advance_fold_line`）：公共线内容到 **40% 水位**就折——**只保留最近 N 轮**
+  （`WOVRA_FOLD_KEEP_ROUNDS`，默认 50），更早的轮降成"只留用户输入"（`folded == "users"`，
+  细节要时 `expand_history` 展开）；`_fold_window_plan` 纯函数选轮，只在轮闭合处推进。
   换档不设冷却（只有水位说话）。
 - **回落**（`_maybe_fall_back_to_public`）：子 agent `ctx_cur >= 水位` → `forked_at` 推到当前轮（闭合那一刻生效），
   重建为"当前公共上下文 + 自己职责"；公共线 ≥40% 水位时先折一次早期内容。

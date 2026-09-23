@@ -478,6 +478,26 @@ def render_note(round_: dict) -> str:
     return "\n".join(lines)
 
 
+def folded_messages(round_: dict) -> list[dict]:
+    """折过的轮在上下文里的形态（两级）：
+
+    * **一级**（写成了段落）：用户原话逐字（含轮内追加）＋ 一段话 ＋ 失败行；
+    * **二级**（`folded = "users"`，折叠产物）：**只留用户输入**——细节要时再展开
+      （`expand_history` 按轮号/事件号取回原文）。用户口径 2026-09-22。
+    """
+    if str(round_.get("folded") or "") == "users":
+        return [{"role": "user", "content": user_slot(round_)}]
+    return [
+        {"role": "user", "content": user_slot(round_)},
+        {"role": "assistant", "content": render_note(round_)},
+    ]
+
+
+def est_user_only_tokens(round_: dict) -> int:
+    """二级形态（只留用户输入）的体量——折叠选轮时算差值用。"""
+    return tokens_module.estimate(user_slot(round_))
+
+
 def est_note_tokens(round_: dict) -> int:
     """该轮折成段落后的体量估算（用户侧逐字原话 ＋ 段落）。"""
     return tokens_module.estimate(user_slot(round_)) + tokens_module.estimate(render_note(round_))

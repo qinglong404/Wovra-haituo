@@ -259,7 +259,8 @@ Wovra's current context mechanism (V4) centers on **one shared history**:
   first round it actually works forks it — afterwards it sees its own un-folded rounds in full plus
   everyone else's paragraphs (`forked_at` baseline).
 * **Fold and fall back at the watermark.** When the shared line reaches the watermark, old rounds
-  are folded to paragraphs (down to watermark × 0.6); when an activated sub-agent's context reaches
+  are folded (keep the newest ~50 rounds; older ones keep only the user's own words, expandable);
+  when an activated sub-agent's context reaches
   the watermark it **falls back** to "current public context + its own duties" (rebuilding its
   baseline instead of folding itself).
 * **Observations are refreshed at material-change boundaries.** Fold / split / rename / fall-back

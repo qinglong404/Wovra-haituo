@@ -224,25 +224,26 @@ def report(task_id: str) -> None:
         print(f"当前开放轮 {cur_tok:,}（{'进行中' if agent.current_round else '无'}）"
               + (f"　另有 {len(open_rounds)} 个开放轮不进历史（别人的在飞工作）"
                  if open_rounds and not agent.current_round else ""))
-        # ── 整理判定（2026-09-18 加：会话 20260918-095302-f8c67a 顶着 261K 没整理）──
-        # 直接调运行时那份 `_fold_plan`（纯函数、不改状态）——**同一份代码**，
-        # 不会出现"仪器说该折、运行时没折"。用户问"为什么还没压缩"时答案就在这行。
+        # ── 折叠判定（2026-09-22 改口径：四成线触发、只保留近 N 轮）──
+        # 直接调运行时那份 `_fold_window_plan`（纯函数、不改状态）——**同一份代码**，
+        # 不会出现"仪器说该折、运行时没折"。用户问"为什么还没折叠"时答案就在这行。
+        folded_line = int(0.4 * watermark)
+        keep = agent._fold_keep_rounds()
         closed = [r for r in task.rounds
                   if str(r.get("end_state")) == "completed"]
         if closed:
-            staged, after, why = agent._fold_plan(closed, total)
-            print("── 整理判定（只有水位说话；轮号既不触发也不拦）──")
-            print(f"触发：{'水位' if total >= watermark else '无'}"
-                  f"（装配 {total:,} / 水位 {watermark:,}）")
-            print(f"目标线 {int(watermark * agent._fold_target_ratio()):,}"
-                  f"（水位 × {agent._fold_target_ratio():.0%}）")
+            staged, after, why = agent._fold_window_plan(closed, total, keep)
+            print("── 折叠判定（四成线触发；折叠＝更早的轮只留用户输入）──")
+            print(f"触发：{'四成线' if total >= folded_line else '无'}"
+                  f"（公共线 {total:,} / 四成线 {folded_line:,}＝水位 × 40%）")
+            print(f"保留窗口：最近 {keep} 轮（`WOVRA_FOLD_KEEP_ROUNDS`）")
             if staged:
                 seqs = "、".join(f"R{int(r['seq'])}" for r in staged[:8])
                 more = "" if len(staged) <= 8 else f"…（共 {len(staged)} 轮）"
-                print(f"会整理：{seqs}{more}")
-                print(f"整理后 ≈{after:,}（省 {max(total - after, 0):,}）；停手：{why}")
+                print(f"会折叠：{seqs}{more}（只留用户输入）")
+                print(f"折叠后 ≈{after:,}（省 {max(total - after, 0):,}）；{why}")
             else:
-                print(f"**不会整理**：{why}")
+                print(f"**不会折叠**：{why}")
         # 地板＝装配总量 − 未整理原文（"不管料多少都固定背着的那坨"）。
         # V4 下装配只有一份（共享历史），故分母就是 `total`（旧"材料口径"取消）。
         print(f"地板（装配 {legacy_total:,} − 未整理原文）= {floor:,}"

@@ -27,7 +27,7 @@ from .support import (
     MODE_MANAGED,
     _MAINTENANCE_PURPOSES,
     context_limit as _env_context_limit,
-    fold_target as _env_fold_target,
+    fold_keep_rounds as _env_fold_keep_rounds,
     image_view_hard as _env_image_views_max,
     image_view_soft as _env_image_views,
     max_turns as _env_max_turns,
@@ -165,7 +165,7 @@ class _CoreMixin:
     _org_maint_timeout = _EnvSetting("org_maint_timeout", _env_org_maint_timeout)
     _note_timeout = _EnvSetting("note_timeout", _env_note_timeout)
     _note_batch_max = _EnvSetting("note_batch_max", _env_note_batch_max)
-    _fold_target = _EnvSetting("fold_target", _env_fold_target)
+    _fold_keep = _EnvSetting("fold_keep", _env_fold_keep_rounds)
 
     def __init__(
         self,

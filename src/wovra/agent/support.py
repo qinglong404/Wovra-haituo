@@ -85,9 +85,12 @@ def note_batch_max() -> int:
     return _env_int("WOVRA_NOTE_BATCH_MAX", 12)
 
 
-def fold_target() -> float:
-    """折到水位这个比例之下（一次折够 → 下次换档要等重新长上来）。"""
-    return _env_float("WOVRA_FOLD_TARGET", 0.6)
+def fold_keep_rounds() -> int:
+    """折叠时**保留最近多少轮**（更早的轮降成"只留用户输入"）。
+
+    用户口径（2026-09-22）："折叠时机是公共上下文内容达到 40%，只保留近 50 轮数据。"
+    """
+    return _env_int("WOVRA_FOLD_KEEP_ROUNDS", 50)
 
 
 def org_maint_timeout() -> float:

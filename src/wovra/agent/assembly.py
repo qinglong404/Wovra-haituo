@@ -169,18 +169,12 @@ class _AssemblyMixin:
         # 协议补缝状态：上一已整理轮的收尾 tool_call 原文（见循环内注释）
         prev_compact_tail: Optional[dict] = None
         prev_was_compact = False
-        # **主 agent 只看段落档**（2026-09-21 用户口径："活都是 A 在干，其就路由一下"
-        # ——凭什么背着别人那 6 万工具输出）：
-        # 它只做路由，需要的是"每轮讲了什么"（段落 ＋ 执行者 ＋ 轮号），不是工作的
-        # 原文。而段落是**有 note 就有**——不必等水位折档（`folded` 是"什么时候断前缀"
-        # 的账，不是"有没有产物"的账）。故这里给它一条更快生效的线：**已闭合轮只要
-        # 写成了 note 就按段落渲染**（没写成 note 的轮仍给原文——fail-safe，存在性不丢）。
-        # 实测会话 20260918-165925-fe2e72 的 R7 起手：现状 81,955 tok（其中 63,186 是
-        # R6 的工具输出）→ 裁剪后 7,167 tok。
-        # **维护/预览不受影响**（`full_material=True`）：整理与分域要的是全量材料，
-        # 裁过的输入会让它们看不到料（§44 的老病）。
-        router_only = (not full_material
-                       and str(view_name or "") == views_module.MAIN_AGENT_ID)
+        # **公共线 = 段落档**（用户口径 2026-09-22："整理＝一轮一段话"）：已闭合轮只要
+        # 写成了 note 就按段落渲染（没写成 note 的轮仍给原文——fail-safe，存在性不丢）。
+        # 于是"别人干的轮"对谁都只进段落，**干活的那个 agent 自己那条线**走
+        # `_fork_baseline`（自己的轮全量）、不走这里。
+        # 实测会话 20260918-165925-fe2e72 的 R7 起手：按段落渲染后 81,955 → 7,167 tok
+        # （那 63,186 是 R6 的工具输出原文）。
         for r in past:
             # **还在跑的那一轮不进任何视图的历史**（2026-09-22 用户："为什么 A 在跑，main
             # 对应的上下文也在涨？其只需要等 A 整理好之后增加一次就可以吧"）：开放轮是
@@ -194,15 +188,16 @@ class _AssemblyMixin:
             if str(r.get("end_state") or "") == "open":
                 continue
             evs = r.get("events") or []
-            if (str(r.get("note_state") or "") == "done"
-                    and (r.get("folded") or router_only)):
-                # 段落档（V4 §3.2/§6.3）：轮闭合时判定并落成的 `folded` 标志说了算，
-                # 装配只读标志、不现场重算——于是 note 迟到或 fold 线不动都不会在
-                # 轮次中部改历史字节。用户原话逐字（含轮内追加）＋ 一句话 ＋ 失败。
-                # （主 agent 另按 `router_only` 提前生效，见上。）
+            if (not full_material
+                    and str(r.get("note_state") or "") == "done"):
+                # 段落档（V4 §3.2/§6.3）：**段落一写出来就按它渲染**（一级形态；用户口径
+                # 2026-09-22："整理＝一轮一段话"，公共线随即生效）。装配只读标志、不现场重算
+                # ——于是 note 迟到或折叠线不动都不会在轮次中部改历史字节。
+                # **维护/预览不受影响**（`full_material=True`）：整理与分域要的是全量材料
+                # （原文），裁过的输入会让它们看不到料（§44 的老病）——那里一律走原文。
                 organized_rounds.append(r)
-                view_msgs.append({"role": "user", "content": note_module.user_slot(r)})
-                view_msgs.append({"role": "assistant", "content": note_module.render_note(r)})
+                # 一级＝用户原话 ＋ 一段话；二级（`folded == "users"`）＝只留用户输入
+                view_msgs.extend(note_module.folded_messages(r))
                 prev_was_compact = True
                 prev_compact_tail = (
                     evs[-1]["message"]
@@ -534,9 +529,9 @@ class _AssemblyMixin:
                     msgs.append(e.get("message") or {})
                 continue
             # 别人的轮（或 fork 之前的公共快照、或已整理的轮）：一段话 ＋ 用户原话逐字
+            # （二级折叠过的轮只留用户输入——细节要时再展开）
             if str(r.get("note_state") or "") == "done":
-                msgs.append({"role": "user", "content": note_module.user_slot(r)})
-                msgs.append({"role": "assistant", "content": note_module.render_note(r)})
+                msgs.extend(note_module.folded_messages(r))
                 continue
             for e in r.get("events") or []:    # 没产物：按原文进（fail-safe）
                 msgs.append(e.get("message") or {})

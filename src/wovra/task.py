@@ -543,6 +543,10 @@ class Task:
     # 于是"模型这次没写全"只是**欠一分**，不是**全盘作废**：每个环节都不卡死，
     # 后面环节能修（下一批分域仍可把它认给某个节点）。
     public_files: list = field(default_factory=list)
+    # **第一次水位触发的批次已发出**（2026-09-22 用户口径："第一次分裂前按水位；此后无论
+    # 是否整理完毕、是否分裂，都是一轮一压缩"）：`maintenance._note_per_round` 的判据。
+    # 加载期自愈：老会话里只要有任何一轮写成了段落，就按"已经进过水位那一批"认。
+    notes_started: bool = False
     created_at: str = ""
     updated_at: str = ""
 
@@ -841,6 +845,17 @@ class Task:
                 "maintenance",
                 f"历史块结构迁移：{changed} 轮由 v1 粗分块重算为 v3 按文件聚合"
                 f"（{seqs}{'…' if changed > 12 else ''}）",
+            )
+            task.save()
+        # `notes_started` 自愈（2026-09-22）：老会话里只要有任何一轮写成了段落，
+        # 就按"已经进过水位那一批"认（此后一轮一压缩，不必等分域落地）。
+        if not task.notes_started and any(
+            str(r.get("note_state") or "") == "done" for r in (task.rounds or [])
+        ):
+            task.notes_started = True
+            task.record(
+                "maintenance",
+                "note：已有段落产物 → 认定第一次水位批次发生过（此后一轮一压缩）",
             )
             task.save()
         # goal 回填（2026-09-11，遗产整治）：Task.goal 与 TaskState.goal 长期

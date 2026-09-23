@@ -337,6 +337,9 @@ class _MaintenanceMixin:
         # **异步**（2026-09-17 用户口径："异步吧"）：触发那一刻**批次冻结**、交给后台
         # 线程，用户不必在轮闭合处干等 20–60 秒；跑完后由后台**阻塞补齐**维护期间
         # 聊过的新轮（见 `_catch_up_after_maintenance`）。
+        if self.task is not None and not getattr(self.task, "notes_started", False):
+            # 第一次水位触发：从今往后"一轮一压缩"（见 `_note_per_round`）
+            self.task.notes_started = True
         snapshot = self._maint_snapshot()
         if snapshot is None:
             self._maint_deferred = True
@@ -423,21 +426,14 @@ class _MaintenanceMixin:
             self.task.record("note", f"R{round_.get('seq')} 结算失败：{why}（不重发，原文继续顶着）")
 
     def _note_per_round(self) -> bool:
-        """结算节奏：**分域成多 agent 之后 = 一轮一整理**（用户口径 2026-09-17）。
+        """结算节奏：**第一次水位触发之后 = 一轮一压缩**（用户口径 2026-09-22）。
 
-        "第一次压缩前，是攒着到水位整理；分域成多 agent 后，就是一轮一整理，甚至
-        一轮多整理（一轮对话多 agent 执行）"。判定用**机械信号**：注册表里出现过
-        非 Main 的条目（分域落地过）。分域与首次折档同在水位那一次，故这条线
-        同时就是"第一次压缩前/后"。
+        用户口径："第一次分裂前，按水位，例如 R5 闭合；后无论是否整理完毕、是否分裂，
+        都是一轮一压缩。" 判定用**机械信号** `task.notes_started`（第一次水位触发的批次
+        已经发出去过）——它比"注册表里出现过非 Main"更早生效：分域失败、产物为空、
+        甚至异步还没跑完，从下一轮起也照样一轮一压缩（不必等分域落地）。
         """
-        if self.task is None:
-            return False
-        registry = getattr(self.task, "registry", None) or []
-        return any(
-            str((e or {}).get("id") or "") not in ("", views_module.MAIN_AGENT_ID)
-            for e in registry
-            if isinstance(e, dict)
-        )
+        return bool(self.task is not None and getattr(self.task, "notes_started", False))
 
     def _note_pending_rounds(self) -> list[dict]:
         """已闭合、还没有产物的轮（结算候选，按轮号正序）。
@@ -869,89 +865,91 @@ class _MaintenanceMixin:
                 return str(assessment["reason"])[:200]
         return ""
 
-    def _fold_target_ratio(self) -> float:
-        """折到水位的这个比例之下（越小折得越狠、下次换档来得越晚）。"""
+    def _fold_keep_rounds(self) -> int:
+        """折叠时保留的最近轮数（`WOVRA_FOLD_KEEP_ROUNDS`，默认 50）。"""
         try:
-            return float(self._fold_target)
+            return max(1, int(self._fold_keep))
         except (TypeError, ValueError):
-            return 0.6
+            return 50
 
-    def _fold_plan(self, closed: list[dict],
-                   total: int) -> tuple[list[dict], int, str]:
-        """折档选轮：**纯函数**（不改任何状态）→ `(要折的轮, 折后估算, 停手原因)`。
+    def _fold_window_plan(
+        self, closed: list[dict], total: int, keep: int
+    ) -> tuple[list[dict], int, str]:
+        """折叠选轮：**纯函数**（不改任何状态）→ `(要折的轮, 折后估算, 停手原因)`。
 
         运行时（`_advance_fold_line`）与仪器（`scripts/maint_health.py`）调**同一份**
         ——否则会出现"仪器说该折、运行时没折"，白查一圈。
 
-        规则：**只有水位说话**——最老的先折，折到目标线（水位 × `WOVRA_FOLD_TARGET`，
-        默认 0.6）以下为止；**最近一轮没有特权**（触发那一刻的整批都算范围）。
-        轮号不参与判定：有产物的轮就是候选，折到线以下就停手。
+        规则（用户口径 2026-09-22："折叠时机是公共上下文内容达到 40%，只保留近 50 轮数据"）：
+        **只保留最近 `keep` 轮**，更早的、有产物的轮降成"只留用户输入"（二级形态）。
+        轮号在这里是"保留窗口"，不是触发线（触发线是公共线内容达到 **40% 水位**）。
         """
-        target = int(self._org_watermark * self._fold_target_ratio())
+        window = {int(r.get("seq") or 0) for r in closed[-keep:]}
         size = int(total or 0)
         staged: list[dict] = []
-        why = ""
         for r in closed:                          # 最老的先
-            if size <= target:
-                why = f"已整理到目标线 {target:,} 以下"
-                break
-            if r.get("folded") or str(r.get("note_state")) != "done":
-                continue
-            raw = self._estimate_messages(
-                [e.get("message") or {} for e in r.get("events") or []]
+            if int(r.get("seq") or 0) in window:
+                continue                          # 保留窗口内：不动
+            if str(r.get("folded") or "") == "users":
+                continue                          # 已经是最省那一档
+            if str(r.get("note_state")) != "done":
+                continue                          # 没产物：留原文（fail-safe）
+            size -= max(
+                0,
+                note_module.est_note_tokens(r) - note_module.est_user_only_tokens(r),
             )
-            size -= max(0, raw - note_module.est_note_tokens(r))
             staged.append(r)
-        if not why:
-            why = "候选轮都折完了"
+        if staged:
+            why = f"更早的 {len(staged)} 轮降到只留用户输入"
+        else:
+            why = f"窗口内（最近 {keep} 轮）没有可折的更早轮"
         return staged, max(size, 0), why
 
     def _advance_fold_line(self, with_catch_up: bool = False) -> None:
-        """水位到了就把有产物、还没折的轮**一次换到位**（§6.2/§6.3）。
+        """公共线内容到 **40% 水位** 就折叠：**只保留最近 `keep` 轮**，更早的轮降成
+        "只留用户输入"（细节要时再展开）。
 
-        只在**轮闭合处**推进（轮内冻结）；水位/宽限与整理同一套旋钮（冷却不设——
-        换档只在到线时发生，且它是唯一允许断前缀的动作）。逐个标 `folded` 标志：
-        渲染只读标志，装配不现场重算，于是 note 迟到或线不动都不会在轮次中部改字节。
+        用户口径（2026-09-22）："折叠时机是公共上下文内容达到 40%，只保留近 50 轮数据。"
+        两级形态：一级（原文 → 一段话）在**轮闭合写段落时就已经生效**（公共线随即按段落渲染）；
+        这里做的是**二级**（一段话 → 只留用户输入），也是真正把公共线压小的那一档。
+
+        只在**轮闭合处**推进（轮内冻结，撞 AGENTS.md §2）；折一次到窗口边界，
+        此后要等公共线重新涨到 40% 线以上才会再折更早的轮（天然滞后，不每轮断前缀）。
         """
         if not self._round_note_enabled():
             return
         closed = [r for r in self.rounds if str(r.get("end_state")) == "completed"]
         if not closed:
             return
-        # **只有水位触发**（2026-09-18 用户口径："将 50 轮那个机制彻底删了，没啥大用"）：
-        # 轮号既不触发折档、也不拦折档——攒着的小轮不到水位就一直留原文，到线才折。
-        if not with_catch_up and self.last_context_estimate < self._org_watermark:
+        line = int(0.4 * float(self._org_watermark))
+        if not with_catch_up and int(self.last_context_estimate or 0) < line:
             return
         if int(closed[-1]["seq"]) <= self._org_grace:
             return
-        # **一次折够**（2026-09-17 实测：按"上次折到哪"逐轮推进会让水位一直悬在线上的
-        # 时候**每轮断一次前缀**——每个工作调用白付 190~260 tok；大会话里这笔是"尾部
-        # 体量"。改成：折到**目标线以下**（水位 × 0.6），于是下次换档要等上下文重新长
-        # 上来（天然滞后）。
-        target = int(self._org_watermark * self._fold_target_ratio())
-        staged, after, why = self._fold_plan(
-            closed, int(self.last_context_estimate or 0)
+        keep = self._fold_keep_rounds()
+        staged, after, why = self._fold_window_plan(
+            closed, int(self.last_context_estimate or 0), keep
         )
         if not staged:
             # 到线却一轮没折 → **必须留痕**（否则"没折"和"没触发"在 history 里长得一样）
             if self.task is not None:
                 self.task.record(
                     "fold",
-                    f"整理未推进：{why}（已闭合 {len(closed)} 轮；装配 "
-                    + f"{int(self.last_context_estimate or 0):,} tok、目标 {target:,}）",
+                    f"折叠未推进：{why}（公共线 {int(self.last_context_estimate or 0):,} tok"
+                    f" / 四成线 {line:,}；已闭合 {len(closed)} 轮）",
                 )
             return
         for r in staged:
-            r["folded"] = True
+            r["folded"] = "users"
         self._persist_rounds()
         if self.task is not None:
             self.task.record(
                 "fold",
-                f"整理：{len(staged)} 轮压缩成一段话（R{staged[0]['seq']}"
-                f"{'' if len(staged) == 1 else '、…、R' + str(staged[-1]['seq'])}）；"
-                f"压到水位 {self._fold_target_ratio():.0%} 以下"
-                f"（目标 {target:,}，整理前 {int(self.last_context_estimate or 0):,}"
-                f" → 整理后 ≈{after:,}）",
+                f"折叠（只留用户输入）：{len(staged)} 轮（R{staged[0]['seq']}"
+                f"{'' if len(staged) == 1 else '、…、R' + str(staged[-1]['seq'])}）"
+                f"；保留最近 {keep} 轮（公共线 "
+                f"{int(self.last_context_estimate or 0):,} → ≈{after:,} tok）；"
+                "细节仍可按轮号/事件号展开取回",
             )
 
     def _ensure_worker(self) -> None:
@@ -2252,13 +2250,16 @@ class _MaintenanceMixin:
                 f" / {int(0.4 * self._org_watermark):,}）",
             )
         seq = int((round_ or {}).get("seq") or 0)
-        entry["forked_at"] = seq
+        # **在轮闭合那一刻生效**：把"到这一轮为止"的全文一起替换掉（这一轮也在被替换的
+        # 全量里），新前缀从**下一轮**起——下一轮开始时它就是已完成的状态（用户口径 2026-09-22）。
+        entry["forked_at"] = seq + 1
         entry["ctx_cur"] = 0
         entry["ctx_peak"] = 0
         self.task.record(
             "route",
-            f"回落：{entry.get('id')} 到水位（{size:,}）→ 从 R{seq} 起重建为"
-            "「当前公共上下文 ＋ 自己的职责」",
+            f"回落：{entry.get('id')} 到水位（{size:,}）→ 在 R{seq} 闭合时替换掉"
+            f"到 R{seq} 为止的全部全文，重建为「当前公共上下文 ＋ 自己的职责」"
+            f"（新前缀从 R{seq + 1} 起）",
         )
         self._persist_rounds()
 
