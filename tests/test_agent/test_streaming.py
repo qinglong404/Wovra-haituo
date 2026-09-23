@@ -269,3 +269,65 @@ def test_stream_call_does_not_swallow_real_errors_as_image_problems():
         raise AssertionError("非图片错误必须原样抛出")
     except RuntimeError as error:
         assert "invalid_request_error" in str(error)
+
+
+def test_nonzero_usage_wins_over_an_empty_shell():
+    """中间分片带**零值 usage** 时，不能被它覆盖掉真值（2026-09-24 修）。
+
+    现场：兼容网关可能每片都带 `usage={prompt_tokens:0,...}`（早期为 0），而真值
+    通常在末片。旧判据是"chunk 有没有 usage 对象"，于是真值被空壳覆盖 → 净结果
+    全零 → 账本行 `prompt=0 cached=0`，用户看到"这轮不花钱"。
+    """
+    agent = _agent_with([], [[
+        _chunk(_delta(content="答"), usage=_usage(0, 0, 0)),
+        _chunk(_delta(content="案"), usage=_usage(120, 30, 150)),
+        _chunk(_delta(content="")) if False else _chunk(_delta(content="！")),
+    ]])
+    agent.task = Task.create(goal="g")
+
+    content, _ordered, usage = agent._stream_call([{"role": "user", "content": "hi"}])
+
+    assert content == "答案！"
+    assert usage is not None and usage.prompt_tokens == 120    # 非零那个胜出
+    rows = [str(h.get("detail")) for h in agent.task.history if h.get("kind") == "llm_call"]
+    assert rows and "prompt=120" in rows[-1]                   # 账本没被写成 0
+
+
+def test_all_zero_usage_still_recorded():
+    """全程只有空壳也留一份（字段齐全，账记 0 是**有据的** 0，不是缺失）。"""
+    agent = _agent_with([], [[_chunk(_delta(content="x"), usage=_usage(0, 0, 0))]])
+    agent.task = Task.create(goal="g")
+
+    _content, _ordered, usage = agent._stream_call([{"role": "user", "content": "hi"}])
+
+    assert usage is not None
+    rows = [str(h.get("detail")) for h in agent.task.history if h.get("kind") == "llm_call"]
+    assert rows and "prompt=0" in rows[-1]
+
+
+def test_mid_stream_cut_still_accounts_the_usage():
+    """流**中途**被掐断时，已收到的 usage 也要落账（2026-09-24 修）。
+
+    聚合收尾原先是循环之后的一段过程代码，中途抛异常会整段跳过——已生成的 token
+    在账本上完全隐身，而"失败尝试的成本不能隐身"是本项目写明的口径。
+    """
+    agent = _agent_with([], [])
+    agent.task = Task.create(goal="g")
+
+    # 直接打桩分片迭代器：给一片带 usage 的分片，然后抛错（模拟端点 internal error）
+    def _chunks(_stream):
+        yield _chunk(_delta(content="答"), usage=_usage(200, 50, 250))
+        raise RuntimeError("流被端点掐断")
+
+    # 签名必须与真实 `_stream_request` 一致（`*, purpose` 是关键字参数）——
+    # 用 `lambda messages, tools` 会抛 TypeError，而它发生在聚合循环**之外**，
+    # 于是断言看到"没落账"却以为是 bug（2026-09-24 踩过）。
+    agent._stream_request = lambda *a, **k: iter([])              # noqa: ARG005
+    agent._cancellable_chunks = _chunks
+
+    with pytest.raises(RuntimeError, match="掐断"):
+        agent._stream_call([{"role": "user", "content": "hi"}])
+
+    rows = [str(h.get("detail")) for h in agent.task.history if h.get("kind") == "llm_call"]
+    assert rows, "中途掐断时 usage 不该丢账"
+    assert "prompt=200" in rows[-1]

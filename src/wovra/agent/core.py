@@ -2181,6 +2181,14 @@ class _CoreMixin:
         每个分片起一个线程（一个流几百片 = 几百线程）。故只起**一个**读取线程
         跑完整条流，分片经 `queue` 转交；主线程按短超时取，取不到就回头查一次
         取消信号。取消时抛出 `KeyboardInterrupt`，读取线程作废（daemon）。
+
+        **取消时必须主动 `close()` 流**（2026-09-24 外部评审查出真泄漏）：
+        `pump` 线程阻塞在 `for item in stream` 的 `next()`（socket read）上，
+        而它**持有 `stream` 引用**——生成器被 GC 也放不掉这个引用，于是
+        `Stream.__del__` 永不触发、底层 socket 不关、线程不退。取消是手按的，
+        若端点已挂死（docstring 上面记的 TCP 半开场景），这个线程和连接就
+        **永久**挂着：反复取消挂死端点 = 每次 +1 线程 +1 连接，无上限。
+        `finally` 里 `close()` 会打断 `next()` 让它抛错，`pump` 随之退出。
         """
         if self.cancel_check is None:
             return iter(stream)             # 没有取消通道 → 原样直读
@@ -2198,18 +2206,28 @@ class _CoreMixin:
         def gen():
             threading.Thread(target=pump, daemon=True,
                              name="wovra-stream-read").start()
-            while True:
-                try:
-                    kind, payload = out.get(timeout=0.25)
-                except queue.Empty:
-                    if self._cancel_requested():
-                        raise KeyboardInterrupt
-                    continue
-                if kind == "z":
-                    return
-                if kind == "e":
-                    raise payload
-                yield payload
+            try:
+                while True:
+                    try:
+                        kind, payload = out.get(timeout=0.25)
+                    except queue.Empty:
+                        if self._cancel_requested():
+                            raise KeyboardInterrupt
+                        continue
+                    if kind == "z":
+                        return
+                    if kind == "e":
+                        raise payload
+                    yield payload
+            finally:
+                # 取消 / 异常退出：断流唤醒 `pump`（见 docstring）。
+                # 正常走完时流本就耗尽，`close()` 是空操作，不必区分。
+                close = getattr(stream, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001——关流失败不该盖住原异常
+                        pass
 
         return gen()
 
@@ -2316,74 +2334,100 @@ class _CoreMixin:
         self._last_thinking = ""   # 流错误中途抛出时不得残留上一步的思考
         tool_calls_acc: dict[int, dict] = {}
         usage = None
+        # `finally` 与正常收尾都会尝试落账（前者防异常路径丢账），用它去重：
+        # **按本次调用重置**（`usage` 对象可能跨调用是不变量，不重置会误判成已记）。
+        self._stream_usage_done = None
         first_token_at: Optional[float] = None
         finish_reason: Optional[str] = None
         chunk_iter = self._cancellable_chunks(stream)
-        while True:
-            try:
-                chunk = next(chunk_iter)
-            except StopIteration:
-                break
-            except KeyboardInterrupt:
-                raise                       # 用户 ⏹：轮保持开放（与 CLI 同语义）
-            except _llm_APIError as error:
-                # 服务端在流中途报错（实测：internal error 打断思考流，
-                # openai.APIError 不是 RuntimeError，穿透 CLI 直接打崩进程）。
-                # 只捕获迭代器自己抛的错——回调/清洗里的 bug 不能被伪装成
-                # 流错误触发重试。转 LLMStreamError：主循环并入空响应护栏，
-                # 重试耗尽后 CLI 按"轮保持开放"收尾。
-                self._last_finish_reason = "stream_error"
-                raise LLMStreamError(str(error)) from error
-            if getattr(chunk, "usage", None):
-                usage = chunk.usage
-            # 步内时长检查点：流式分片是这一步里唯一的"心跳"（见 `_check_segment_timeout`）。
-            self._check_segment_timeout()
-            if not getattr(chunk, "choices", None):
-                continue
-            choice = chunk.choices[0]
-            if getattr(choice, "finish_reason", None):
-                finish_reason = choice.finish_reason
-            delta = choice.delta
-            if delta is None:
-                continue
-            if self.cancel_check is not None and self.cancel_check():
-                raise KeyboardInterrupt   # 流中也可终止（长思考不必等完）
+        # **整段包 try/finally**（2026-09-24）：聚合收尾在循环之后，而流中途被掐断
+        # （端点报错 / 用户 ⏹ / 任何未知异常）会带异常跳出——已生成的 token 在账本上
+        # 完全隐身，与"失败尝试的成本不能隐身"这条既定口径直接矛盾。
+        # 用 finally 而不是逐个 except 分支：**未知异常也覆盖**（我第一版只加了
+        # KeyboardInterrupt 与 APIError 两支，测试立刻证明 RuntimeError 照样丢账）。
+        try:
+            while True:
+                try:
+                    chunk = next(chunk_iter)
+                except StopIteration:
+                    break
+                except KeyboardInterrupt:
+                    raise                   # 用户 ⏹：轮保持开放（与 CLI 同语义）
+                except _llm_APIError as error:
+                    # 服务端在流中途报错（实测：internal error 打断思考流，
+                    # openai.APIError 不是 RuntimeError，穿透 CLI 直接打崩进程）。
+                    # 只捕获迭代器自己抛的错——回调/清洗里的 bug 不能被伪装成
+                    # 流错误触发重试。转 LLMStreamError：主循环并入空响应护栏，
+                    # 重试耗尽后 CLI 按"轮保持开放"收尾。
+                    self._last_finish_reason = "stream_error"
+                    raise LLMStreamError(str(error)) from error
+            # 只在**非零**时覆盖（2026-09-24 修，外部评审查出）：原来判的是"chunk 有没有
+            # usage 对象"，而兼容网关可能**每片都带** `usage={prompt_tokens:0,...}`
+            # （早期为 0）——于是真值（通常在末片）被前面的空壳覆盖，净结果**全零**：
+            # `_accumulate_usage` 累加 0 → 账本行 `prompt=0 cached=0`，用户看到
+            # "这轮不花钱"。取"非零的那个"比取"最后一个"稳（两种端点都覆盖）。
+                cand = getattr(chunk, "usage", None)
+                if cand is not None and int(getattr(cand, "total_tokens", 0) or 0) > 0:
+                    usage = cand
+                elif usage is None and cand is not None:
+                    usage = cand          # 全程只有空壳：留着它（至少字段齐全，账记 0 是有据的）
+                # 步内时长检查点：流式分片是这一步里唯一的"心跳"（见 `_check_segment_timeout`）。
+                self._check_segment_timeout()
+                if not getattr(chunk, "choices", None):
+                    continue
+                choice = chunk.choices[0]
+                if getattr(choice, "finish_reason", None):
+                    finish_reason = choice.finish_reason
+                delta = choice.delta
+                if delta is None:
+                    continue
+                if self.cancel_check is not None and self.cancel_check():
+                    raise KeyboardInterrupt   # 流中也可终止（长思考不必等完）
 
-            thinking = reasoning_of(delta)
-            if thinking:
-                thinking = sanitize_surrogates(thinking)
-                thinking_parts.append(thinking)
-                if on_thinking:
-                    on_thinking(thinking)
+                thinking = reasoning_of(delta)
+                if thinking:
+                    thinking = sanitize_surrogates(thinking)
+                    thinking_parts.append(thinking)
+                    if on_thinking:
+                        on_thinking(thinking)
 
-            if delta.content:
-                text = sanitize_surrogates(delta.content)
-                content_parts.append(text)
-                if on_answer_delta:
-                    on_answer_delta(text)
+                if delta.content:
+                    text = sanitize_surrogates(delta.content)
+                    content_parts.append(text)
+                    if on_answer_delta:
+                        on_answer_delta(text)
 
-            for fragment in delta.tool_calls or []:
-                index = fragment.index or 0
-                if index not in tool_calls_acc:
-                    tool_calls_acc[index] = {"id": "", "name": "", "arguments": ""}
-                acc = tool_calls_acc[index]
-                if fragment.id:
-                    acc["id"] = fragment.id
-                if fragment.function and fragment.function.name:
-                    acc["name"] = fragment.function.name
-                    # 名字一分片到达就提示"正在<动作>…"——用户要的是
-                    # 等待时刻的即时反馈，而不是等参数全部输完
-                    if on_progress:
-                        on_progress(f"正在{_action_word(acc['name'])}…")
-                if fragment.function and fragment.function.arguments:
-                    acc["arguments"] += fragment.function.arguments
+                for fragment in delta.tool_calls or []:
+                    index = fragment.index or 0
+                    if index not in tool_calls_acc:
+                        tool_calls_acc[index] = {"id": "", "name": "", "arguments": ""}
+                    acc = tool_calls_acc[index]
+                    if fragment.id:
+                        acc["id"] = fragment.id
+                    if fragment.function and fragment.function.name:
+                        acc["name"] = fragment.function.name
+                        # 名字一分片到达就提示"正在<动作>…"——用户要的是
+                        # 等待时刻的即时反馈，而不是等参数全部输完
+                        if on_progress:
+                            on_progress(f"正在{_action_word(acc['name'])}…")
+                    if fragment.function and fragment.function.arguments:
+                        acc["arguments"] += fragment.function.arguments
 
-            if first_token_at is None and (
-                thinking or delta.content or (delta.tool_calls or [])
-            ):
-                # 首 token 延迟（TTFT）：prefill + 排队时间，基座的第二张
-                # 面孔（延迟乘数）靠它测量——与总耗时分开记
-                first_token_at = time.monotonic()
+                if first_token_at is None and (
+                    thinking or delta.content or (delta.tool_calls or [])
+                ):
+                    # 首 token 延迟（TTFT）：prefill + 排队时间，基座的第二张
+                    # 面孔（延迟乘数）靠它测量——与总耗时分开记
+                    first_token_at = time.monotonic()
+        finally:
+            # 无论正常走完还是中途被掐断，**已收到的 usage 都要落账**。
+            # 正常路径下面还会再算一次（那次带正确的 `finish_reason`）；
+            # 这里先落一次是为了异常路径不丢账——`_account_stream_usage`
+            # 只写 `llm_call` 行，重复调会多写一行，故用标志位去重。
+            self._account_stream_usage(
+                usage, purpose, first_token_at, attempt_start,
+                time.monotonic() - attempt_start, retries, waited,
+            )
 
         elapsed = time.monotonic() - attempt_start
         # 首字延迟：**成功那次尝试**的"发请求 → 第一个分片"。口径澄清
@@ -2395,30 +2439,9 @@ class _CoreMixin:
         ttft = (first_token_at - attempt_start) if has_first else 0.0
         self._last_finish_reason = finish_reason
         self._last_thinking = "".join(thinking_parts)
-        if usage is not None:
-            self._accumulate_usage(usage, purpose)
-            # 逐调用用量落账（2026-09-09 缓存法医的产物）：usage 行按轮
-            # 聚合，逐调用粒度缺失正是 D/E 归因要做事件重建的原因——
-            # 从今往后每次调用自带 prompt/cached/miss/ttft 对账数据，
-            # provider 上报的可信度可直接用 TTFT 交叉验证
-            if self.task is not None:
-                cached, _miss = cached_tokens_of(usage)
-                extra = ""
-                if retries:
-                    extra += f" retry={retries} wait={waited:.1f}s"
-                if not has_first:
-                    # 一个分片都没收到（空响应/被护栏切断）：**没有首字**，
-                    # 不是"首字延迟 = 全程耗时"。标出来，否则它会以一个大值
-                    # 混进 TTFT 均值（用户报的"虚大"来源之一）。
-                    extra += " nofirst=1"
-                self.task.record(
-                    "llm_call",
-                    f"[{purpose}] prompt={usage.prompt_tokens or 0:,} "
-                    f"cached={cached:,} miss={(usage.prompt_tokens or 0) - cached:,} "
-                    f"completion={usage.completion_tokens or 0:,} "
-                    f"ttft={ttft:.1f}s dur={elapsed:.1f}s "
-                    f"finish={self._last_finish_reason or '未返回'}{extra}",
-                )
+        self._account_stream_usage(
+            usage, purpose, first_token_at, attempt_start, elapsed, retries, waited,
+        )
         if purpose in _MAINTENANCE_PURPOSES:
             # 维护性开销异步执行、可能跨越轮次边界，混进 last_stats 会
             # 漏记（会话结束丢失）或错记进下一轮（实测教训）
@@ -2550,6 +2573,51 @@ class _CoreMixin:
                 f" completion={d['completion']}]"
             )
         return (" by=" + " ".join(parts)) if parts else ""
+
+    def _account_stream_usage(
+        self, usage, purpose: str, first_token_at, attempt_start: float,
+        elapsed: float, retries: int, waited: float,
+    ) -> None:
+        """把一次流式调用的 usage 落账（**抽出来是为了让"中途抛"也能记**）。
+
+        为什么单独成方法（2026-09-24，外部评审查出）：聚合收尾原先是**循环之后**
+        的一段过程代码，而流**中途**被掐断（端点 internal error / 用户 ⏹）会带着
+        异常跳出循环、整段跳过——已生成的 token 在账本上**完全隐身**，而"失败尝试的
+        成本不能隐身"是本项目写明的口径（`_usage_record_and_drain` 的注释）。
+        抽出来之后，两个抛点在 raise 之前各调一次。
+
+        usage 为 None 时什么都不做（一个分片都没收到，本来就没账可记）。
+        **同一份 usage 只记一次**（`finally` 与正常收尾都会调，见调用点）。
+        """
+        if usage is None or usage is getattr(self, "_stream_usage_done", None):
+            return
+        self._stream_usage_done = usage
+        self._accumulate_usage(usage, purpose)
+        # 逐调用用量落账（2026-09-09 缓存法医的产物）：usage 行按轮
+        # 聚合，逐调用粒度缺失正是 D/E 归因要做事件重建的原因——
+        # 从今往后每次调用自带 prompt/cached/miss/ttft 对账数据，
+        # provider 上报的可信度可直接用 TTFT 交叉验证
+        if self.task is None:
+            return
+        cached, _miss = cached_tokens_of(usage)
+        has_first = first_token_at is not None
+        ttft = (first_token_at - attempt_start) if has_first else 0.0
+        extra = ""
+        if retries:
+            extra += f" retry={retries} wait={waited:.1f}s"
+        if not has_first:
+            # 一个分片都没收到（空响应/被护栏切断）：**没有首字**，
+            # 不是"首字延迟 = 全程耗时"。标出来，否则它会以一个大值
+            # 混进 TTFT 均值（用户报的"虚大"来源之一）。
+            extra += " nofirst=1"
+        self.task.record(
+            "llm_call",
+            f"[{purpose}] prompt={usage.prompt_tokens or 0:,} "
+            f"cached={cached:,} miss={(usage.prompt_tokens or 0) - cached:,} "
+            f"completion={usage.completion_tokens or 0:,} "
+            f"ttft={ttft:.1f}s dur={elapsed:.1f}s "
+            f"finish={self._last_finish_reason or '未返回'}{extra}",
+        )
 
     def _accumulate_usage(self, usage, purpose: str) -> None:
         """把一次调用的 usage 记进账本。

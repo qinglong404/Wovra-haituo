@@ -157,3 +157,75 @@ def test_cancellable_chunks_propagates_stream_errors():
         for item in agent._cancellable_chunks(boom()):
             got.append(item)
     assert got == [1]
+
+
+def test_cancel_closes_stream_so_reader_thread_exits():
+    """取消时必须 `close()` 底层流——否则读取线程**永久**挂着（2026-09-24 修）。
+
+    真泄漏（外部评审查出）：`pump` 阻塞在 `for item in stream` 的 `next()` 上，
+    而它**持有 stream 引用**，故生成器被 GC 也放不掉 → `Stream.__del__` 不触发、
+    socket 不关、线程不退。取消是手按的，反复对挂死端点取消 = 每次 +1 线程 +1 连接。
+    """
+    import threading
+    import time
+
+    agent = Agent(llm=_StubLLM(), tools=[])
+    state = {"cancel": False}
+    agent.cancel_check = lambda: state["cancel"]
+
+    released = threading.Event()
+    closed = {"done": False}
+
+    class _HangingStream:
+        """模拟端点挂死：读到第 2 片就永久阻塞，只有 `close()` 能把它弄醒。
+
+        真实场景里 `pump` 卡在 socket read 上，`close()` 打断那次 read 让它抛错。
+        这里用 `released` 复刻同一语义：`close()` 前不回、回了就抛。
+        """
+
+        def __init__(self):
+            self._n = 0
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            self._n += 1
+            if self._n == 1:
+                return 1
+            released.wait(30)          # 卡住：等价于 socket 上吊死
+            if closed["done"]:
+                raise RuntimeError("流已被关闭")
+            return 2
+
+        def close(self):
+            closed["done"] = True
+            released.set()             # 解开 `next()`，让 pump 能退出
+
+    threads_before = {t.name for t in threading.enumerate()}
+    it = agent._cancellable_chunks(_HangingStream())
+    assert next(it) == 1
+
+    def flip_soon():
+        time.sleep(0.4)
+        state["cancel"] = True         # 用户此刻点了 ⏹
+
+    threading.Thread(target=flip_soon, daemon=True).start()
+    started = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        for _ in it:
+            pass
+    assert time.monotonic() - started < 5, "取消没能打断挂死的读流"
+
+    # 关键断言一：底层流被关了（不关就永远泄漏）
+    assert closed["done"] is True, "取消路径没 close() 底层流"
+    # 关键断言二：读取线程真的退出了（不是留着当僵尸）
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        others = {t.name for t in threading.enumerate()} - threads_before
+        if not any(n.startswith("wovra-stream-read") for n in others):
+            break
+        time.sleep(0.05)
+    leaked = {t.name for t in threading.enumerate()} & {
+        "wovra-stream-read"} - threads_before
+    assert not leaked, f"取消后读取线程仍在：{leaked}"
