@@ -97,8 +97,10 @@ SPECS: tuple[Spec, ...] = (
          lo=1000, hi=100000000, hint="到线触发结算/分域/整理；下一轮生效"),
     Spec("WOVRA_FOLD_KEEP_ROUNDS", "折叠保留轮数", "ctx", "int", "50",
          lo=5, hi=1000, hint="公共线到四成水位时折叠：只保留最近这些轮（下一轮生效）"),
-    Spec("WOVRA_COMPRESS_THRESHOLD", "窗口保底阈值", "ctx", "float", "0.8",
-         lo=0.05, hi=1.0),
+    Spec("WOVRA_COMPRESS_THRESHOLD", "窗口保底阈值", "ctx", "float", "0.9",
+         lo=0.05, hi=1.0,
+         hint="紧急折叠线：装配体量估算超过「窗口 × 这个比例」就把最老事件折成"
+              "索引行（轮内的生存线，与四成水位的常规折叠是两回事）"),
     Spec("WOVRA_MAX_TURNS", "单段最大步数（续跑重新给一段）", "ctx", "int", "200",
          lo=1, hi=10000),
     Spec("WOVRA_REPEAT_SOFT", "重复调用提示线（次）", "ctx", "int", "3", lo=0, hi=100,

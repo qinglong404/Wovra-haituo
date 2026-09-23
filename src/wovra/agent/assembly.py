@@ -19,6 +19,7 @@ from ..tools import eyes as eyes_module
 from ..tools import safety as tools_module
 from .support import (
     state_render_budget,
+    compress_threshold,
     _runtime_reminder,
 )
 
@@ -716,7 +717,13 @@ class _AssemblyMixin:
                     if tc.get("id") not in answered:
                         msgs.append({"role": "tool", "tool_call_id": tc["id"],
                                      "content": "（会话在工具执行中被中断，无结果返回）"})
-        budget = int(self.context_limit * 0.9)  # 给最终回答留余量
+        # 给最终回答留余量。**读旋钮**，不是字面量（2026-09-24 修，外部评审查出
+        # "半通电"）：预先写的是 `self.context_limit * 0.9`，而这个 0.9 从来没跟
+        # `WOVRA_COMPRESS_THRESHOLD`（配置面板上的"窗口保底阈值"）对齐——用户改
+        # 那个旋钮**完全不生效**。接上之后默认值同时从 0.8 改成 0.9：三处文档
+        # （context-runtime-v2.md、round11-context-experiment.md ×2）都写 90%，
+        # 硬编码也是 0.9，只有旋钮登记表里那个 0.8 是孤立的错值。
+        budget = int(self.context_limit * compress_threshold())
         # 廉价预检：最坏 1 字 ≈ 1 tok（CJK），字符数不超预算必在窗内。
         # 图片走 `_content_chars`（只算文字说明）：它的 base64 长度不是
         # 上下文成本（真实成本按 TOKENS_PER_IMAGE 计），按字符算会误判超窗

@@ -522,3 +522,59 @@ def test_history_records_usage_for_later_tuning():
     agent.expand_history(pattern="命中词")
     lines = [str(h.get("detail")) for h in task.history if h.get("kind") == "expand"]
     assert lines and "find" in lines[-1] and "返回" in lines[-1]
+
+
+def test_emergency_fold_threshold_reads_the_knob(monkeypatch):
+    """紧急折叠线必须**读旋钮**，不是字面量（2026-09-24 修，外部评审查出）。
+
+    原先写的是 `self.context_limit * 0.9`——这个 0.9 从来没跟配置面板上的
+    `WOVRA_COMPRESS_THRESHOLD`（"窗口保底阈值"）对齐，于是用户改那个旋钮
+    **完全不生效**：一个能改、有说明、但不接线的假旋钮（本项目的"半通电"
+    问题类型，另一个是 `prompt_breakdown`）。
+
+    这条测试同时锁住默认值：接上旋钮时把默认从 0.8 改成 0.9，因为三处文档
+    都写 90%、硬编码也是 0.9，只有旋钮登记表里的 0.8 是孤立的错值——不这么
+    改就等于顺手收紧了紧急折叠的触发点（那是行为变更，不该混在 bug 修复里）。
+    """
+    from wovra import truncate
+
+    def _agent_with_events():
+        agent = _agent_with([])
+        agent.rounds = []
+        agent.current_round = {
+            "seq": 1, "user_input": {"original": "q", "normalized": ""},
+            "events": [], "refined_index": {}, "end_state": "open",
+            "org_state": "",
+        }
+        agent.messages = []
+        for i in range(6):
+            event = truncate.make_event(
+                f"R1-E{i:02d}", "tool_result",
+                {"role": "tool", "tool_call_id": f"c{i}",
+                 "content": "数据" * 100 + f"标记{i}"},
+                tool_name="read_file",
+            )
+            agent.current_round["events"].append(event)
+            agent.messages.append(event["message"])
+        return agent
+
+    # 窗口 400：默认 0.9 → 线 360，6 条 ≈1800 tok 必超 → 折
+    agent = _agent_with_events()
+    agent.context_limit = 400
+    assert "紧急折叠" in json.dumps(agent._assemble_messages(),
+                                   ensure_ascii=False)
+
+    # 把线抬到 100%（0.98 也够）→ 线 392，仍超；换成 5.0 则不可能超
+    monkeypatch.setenv("WOVRA_COMPRESS_THRESHOLD", "5.0")
+    agent = _agent_with_events()
+    agent.context_limit = 400
+    assert "紧急折叠" not in json.dumps(agent._assemble_messages(),
+                                       ensure_ascii=False), \
+        "旋钮没接线：改了阈值行为不变"
+
+    # 反向：把线压到极低 → 必然触发，证明旋钮两个方向都可调
+    monkeypatch.setenv("WOVRA_COMPRESS_THRESHOLD", "0.01")
+    agent = _agent_with_events()
+    agent.context_limit = 400
+    assert "紧急折叠" in json.dumps(agent._assemble_messages(),
+                                   ensure_ascii=False)
