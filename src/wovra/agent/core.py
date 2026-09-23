@@ -25,6 +25,7 @@ from ..task import Task, sanitize_surrogates
 from .. import views as views_module
 from .support import (
     MODE_MANAGED,
+    TOOL_ERROR_PREFIX,
     _MAINTENANCE_PURPOSES,
     context_limit as _env_context_limit,
     fold_keep_rounds as _env_fold_keep_rounds,
@@ -37,15 +38,20 @@ from .support import (
     org_grace_rounds as _env_org_grace,
     org_maint_timeout as _env_org_maint_timeout,
     org_watermark as _env_org_watermark,
+    repeat_soft as _env_repeat_soft,
+    tool_fail_limit as _env_tool_fail_limit,
     _READ_ONLY_TOOLS,
     _VISION_TOOLS,
     _VISION_REFUSED,
     _action_word,
+    _call_fingerprint,
     _runtime_reminder,
     _sanitize_json_strings,
     _schema_of,
     image_budget_refusal,
     image_converge_note,
+    repeat_note,
+    tool_fail_note,
 )
 from .prompts import (
     _CONSULT_SCHEMA,
@@ -512,6 +518,11 @@ class _CoreMixin:
             # 本回合已"看图"次数（view_image 预算的落点，同样随轮持久化——
             # 防视觉题反复裁图空转，见 support.image_view_soft/hard）
             "image_views": 0,
+            # 本回合"同一调用（工具＋参数）"的重复计数 与 "同工具连续失败"计数
+            # （2026-09-23）：到线只在结果里提示、**不拒绝执行**——重复调用有
+            # 合法场景（轮询后台任务、重读文件看变化），硬拒会改工具语义。
+            "tool_repeats": {},
+            "tool_fails": {},
         }
         self.rounds.append(self.current_round)
         self.messages = []
@@ -1739,6 +1750,10 @@ class _CoreMixin:
         # 模型偶发把 emoji 拆成不成对 \uD83D 转义：解析合法但无法
         # 编码落盘——进工具与进历史前一律清洗（实测崩溃教训）
         parsed = _sanitize_json_strings(parsed)
+        return self._watch_tool_calls(name, parsed, self._run_tool(name, parsed))
+
+    def _run_tool(self, name: str, parsed: dict) -> str:
+        """执行一次工具调用（`_invoke_tool` 的主体；护栏在薄壳那一层）。"""
         fn = self.tools.get(name)
         if fn is None:
             return f"未知工具: {name}，可用工具: {list(self.tools)}"
@@ -1765,9 +1780,9 @@ class _CoreMixin:
             # 参数名/数量不对时**给出正确参数名**（TOOLING_REVIEW.md §4.4）：
             # 实测调用方按直觉写 search_files(path=…) 只拿到一句
             # "unexpected keyword argument 'path'"，还得自己去翻签名。
-            return f"工具执行出错: {error!r}{_signature_hint(fn, parsed, error)}"
+            return f"{TOOL_ERROR_PREFIX}: {error!r}{_signature_hint(fn, parsed, error)}"
         except Exception as error:  # noqa: BLE001——错误回传给模型而不是中断循环
-            return f"工具执行出错: {error!r}"
+            return f"{TOOL_ERROR_PREFIX}: {error!r}"
         if not isinstance(result, str):
             result = json.dumps(result, ensure_ascii=False, default=str)
         feedback = tools_module.run_post_hook(name, parsed, result)
@@ -1786,6 +1801,43 @@ class _CoreMixin:
             if name == "screenshot" and over:
                 result = tools_module.eyes.drop_eye_marker(
                     result, self._image_view_count(), _env_image_views_max())
+        return result
+
+    def _watch_tool_calls(self, name: str, parsed: dict, result: str) -> str:
+        """重复调用与连续失败的护栏：到线**只提示、不拒绝**（旋钮见 support）。
+
+        计数落在 `current_round` 上、随轮持久化（与 `image_views` 同款），
+        `\\c` 续跑不重置——续跑接的是同一个回合的活。
+        不拒绝的理由：重复调用有合法场景（轮询后台任务、重读文件看变化），
+        硬拒会改工具语义；看图那条有硬线是因为它每次真金白银注入一张图。
+        """
+        round_ = self.current_round
+        if round_ is None:
+            return result
+        # 连续失败：判据用项目既有的 `status.failed`（error 与 deny 的并集）——
+        # 工具的真实失败绝大多数是**返回错误文本**而不是抛异常，只认
+        # `TOOL_ERROR_PREFIX` 会把它们全当成成功（还会反向清零计数）。
+        # 它只看结果**首行**，而本函数把提示追加在末尾，故不会自我干扰。
+        limit = _env_tool_fail_limit()
+        if limit > 0:
+            fails = round_.setdefault("tool_fails", {})
+            if tools_module.status.failed(result):
+                count = int(fails.get(name) or 0) + 1
+                fails[name] = count
+                if count >= limit:
+                    result = f"{result}\n{tool_fail_note(name, count)}"
+            else:
+                fails.pop(name, None)          # 成功一次就清零（判的是"连续"）
+        # 重复调用：同一工具 ＋ **归一化后同样的参数**（指纹见 support）。
+        # 与看图软线同款——**只在恰好到线那一次**提示，中间每次都贴会白烧 token。
+        soft = _env_repeat_soft()
+        if soft > 0:
+            repeats = round_.setdefault("tool_repeats", {})
+            key = f"{name}:{_call_fingerprint(parsed)}"
+            count = int(repeats.get(key) or 0) + 1
+            repeats[key] = count
+            if count == soft:
+                result = f"{result}\n{repeat_note(name, count)}"
         return result
 
     def _image_view_count(self) -> int:

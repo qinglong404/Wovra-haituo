@@ -5,7 +5,9 @@
 （测试与 scripts 直接引用）。
 """
 
+import hashlib
 import inspect
+import json
 import os
 from typing import Callable
 
@@ -123,6 +125,35 @@ def max_turns() -> int:
     return _env_int("WOVRA_MAX_TURNS", 200)
 
 
+def repeat_soft() -> int:
+    """同一工具＋同样参数在一个回合内重复到几次开始提示（0 = 关）。
+
+    只提示、不拒绝执行：重复调用有合法场景（轮询后台任务、重读文件看变化），
+    硬拒会改工具语义。与看图预算不同——那条是真金白银（每次注入一张图），
+    所以才有硬线。
+    """
+    return _env_int("WOVRA_REPEAT_SOFT", 3)
+
+
+def tool_fail_limit() -> int:
+    """同一工具连续失败到几次开始提示（0 = 关）。"""
+    return _env_int("WOVRA_TOOL_FAIL_LIMIT", 5)
+
+
+def repeat_note(name: str, count: int) -> str:
+    """同一调用重复到软线时的提示（写进工具结果，模型看得见、随轮落盘）。"""
+    return (f"[重复调用] 本回合 `{name}` 用**同样的参数**已调用 {count} 次。"
+            f"前几次没拿到新信息的话，再调一次通常也不会有——换参数、换工具，"
+            f"或基于已有结果下结论并说明卡在哪。")
+
+
+def tool_fail_note(name: str, count: int) -> str:
+    """同一工具连续失败到线时的提示。"""
+    return (f"[连续失败] `{name}` 本回合已连续失败 {count} 次。"
+            f"同一写法再试大概率还是失败——先照错误里的提示改参数（路径、参数名），"
+            f"或改用别的工具，或把卡点交给用户。")
+
+
 
 def image_converge_note(count: int, hard: int) -> str:
     """软线提示：把"该下结论了"写进工具结果（模型看得见，且随轮落盘）。"""
@@ -145,6 +176,10 @@ _VISION_TOOLS = frozenset({"view_image", "screenshot"})
 # 到硬线**拒绝执行**的那些：截图还兼着"落盘留档/给人看"的用途，到线只撤掉它的
 # 投递标记（图仍在盘上、人还能看），不拒绝执行。
 _VISION_REFUSED = frozenset({"view_image"})
+
+# 工具执行失败的返回前缀：`_run_tool` 的异常分支写它，连续失败熔断也按它判
+# ——两处必须一致，故提成常量（改一处就漂移）。
+TOOL_ERROR_PREFIX = "工具执行出错"
 
 # 维护调用（结算/分域）用**与工作对话完全相同的** tools 数组（缓存复议结论，
 # 2026-09-11 实测）：
@@ -218,6 +253,20 @@ def _sanitize_json_strings(obj):
 def _action_word(name: str) -> str:
     """工具名 → 进度提示的动作词（未知工具退回"调用 xxx"）。"""
     return _ACTION_WORDS.get(name, f"调用 {name}")
+
+
+def _call_fingerprint(parsed: dict) -> str:
+    """一次工具调用的指纹：参数 JSON **归一化**（键排序）后的短哈希。
+
+    用哈希而不是原文——参数可能很大（`write_file` 的 content），重复计数
+    与留痕都不该把它们再存一份。键排序让 `{"a":1,"b":2}` 与 `{"b":2,"a":1}`
+    算同一次调用。
+    """
+    try:
+        blob = json.dumps(parsed, sort_keys=True, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        blob = repr(parsed)
+    return hashlib.sha1(blob.encode("utf-8", "replace")).hexdigest()[:12]
 
 def _runtime_reminder(text: str) -> dict:
     """运行时专属注入通道（zcode-borrowings.md 1.1）。
