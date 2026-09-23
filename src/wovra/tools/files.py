@@ -293,6 +293,15 @@ def read_file(path: str, start_line: int = 1, num_lines: int = 200,
     return limits.clip(f"{header}\n{body}", f"read-{Path(path).name}", source=path)
 
 
+def _clip_line(text: str, limit: int) -> str:
+    """按字符截断一行，并**标出**省略号——不静默切。
+
+    AGENTS §1 那条纪律：可以不进上下文，但不能让读的人**不知道**有东西被切了
+    （2026-09-23 外部评审：搜索命中的长行原来是裸 `[:200]`，模型看不出被截）。
+    """
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
 def search_files(pattern: str, directory: str = ".", glob: str = "*",
                  context: int = 0) -> str:
     """在项目内用正则表达式搜索文本文件（类似 grep）；找"某个函数在哪定义"、
@@ -337,12 +346,13 @@ def search_files(pattern: str, directory: str = ".", glob: str = "*",
             if regex.search(line):
                 # 统一用 / 分隔，输出跨平台一致（也便于回填给 read_file 等工具）
                 relative = _display_rel(path).as_posix()
-                entry = f"{relative}:{line_number}: {line.strip()[:200]}"
+                entry = f"{relative}:{line_number}: {_clip_line(line.strip(), 200)}"
                 if context > 0:
                     lo = max(0, line_number - 1 - context)
                     hi = min(len(all_lines), line_number + context)
                     snippet = " ⏎ ".join(
-                        all_lines[i].strip()[:120] for i in range(lo, hi) if all_lines[i].strip()
+                        _clip_line(all_lines[i].strip(), 120)
+                        for i in range(lo, hi) if all_lines[i].strip()
                     )
                     entry += f"  ｜上下文: {snippet}"
                 matches.append(entry)

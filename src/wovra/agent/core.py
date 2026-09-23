@@ -1261,7 +1261,17 @@ class _CoreMixin:
             return False                     # 盘上还是我那一版：不用动
         try:
             fresh = task_module.Task.load(str(self.task.id))
-        except Exception:  # noqa: BLE001——重读失败就按自己那份写（不比原来更差）
+        except Exception as error:  # noqa: BLE001——重读失败就按自己那份写
+            # 但这意味着**别人的改动会被我这份覆盖**（正是本函数要防的事）——
+            # 必须留痕，别让它静默退化成"后写者覆盖"（2026-09-23 外部评审）。
+            try:
+                self.task.record(
+                    "maintenance",
+                    f"重读磁盘失败、按自己那份落盘（可能覆盖别人的改动）："
+                    f"{type(error).__name__}: {error}",
+                )
+            except Exception:  # noqa: BLE001——留痕本身失败也不能再抛
+                pass
             return False
         disk = {r.get("seq"): r for r in (fresh.rounds or [])
                 if isinstance(r, dict)}
