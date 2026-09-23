@@ -659,6 +659,18 @@ def _history_slot(target: Path) -> Path | None:
 _VERSION_SEQ = itertools.count(1)
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """原子写：先写同目录临时文件，再 `os.replace`。
+
+    为什么（2026-09-23 外部评审）：文件工具原先全是裸 `write_text`——断电/崩溃正好
+    落在"写了一半"时，**文件被截断**（对版本档案尤其致命：回滚时拿到的是半截内容）。
+    `os.replace` 在同一文件系统上是原子的（Windows 亦然），失败时旧内容完好。
+    """
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def _archive_version(target: Path) -> str | None:
     """把文件的当前内容归档为一份历史版本，返回版本时间戳（失败返回 None）。
 
@@ -674,7 +686,7 @@ def _archive_version(target: Path) -> str | None:
         return None  # 界外授权文件：不在工作区版本档案内，跳过归档
     slot.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{next(_VERSION_SEQ):04d}"
-    (slot / f"{stamp}.bak").write_text(old, encoding="utf-8")
+    _write_atomic(slot / f"{stamp}.bak", old)
     versions = sorted(slot.glob("*.bak"))
     for stale in versions[:-_HISTORY_KEEP]:
         stale.unlink(missing_ok=True)
@@ -723,7 +735,7 @@ def restore_file(path: str, version: str = "") -> str:
         )
     if target.exists():
         _archive_version(target)  # 当前内容先归档：回滚可撤销
-    target.write_text(matches[0].read_text(encoding="utf-8"), encoding="utf-8")
+    _write_atomic(target, matches[0].read_text(encoding="utf-8"))
     _observe_file(target, matches[0].read_text(encoding="utf-8"))
     safety._audit(f"[restore_file] {path} ← {matches[0].stem}")
     return f"已回滚 {path} 到版本 {matches[0].stem}（回滚前的内容已归档，可再次回滚）"
@@ -883,7 +895,7 @@ def write_file(path: str, content: str, force: bool = False) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
     if existed:
         _archive_version(target)  # 覆盖前归档旧内容：restore_file 可回滚
-    target.write_text(content, encoding="utf-8")
+    _write_atomic(target, content)
     _observe_file(target, content)
     action = "覆盖" if existed else "创建"
     # 写成功即认领：新建（F5）与**公共文件的首次写/改**（P6）都要落册——
@@ -1037,7 +1049,7 @@ def edit_file(path: str, old_text: str, new_text: str,
     n = count if replace_all else 1
     replaced = text.replace(old_text, new_text) if replace_all else text.replace(old_text, new_text, 1)
     _archive_version(target)  # 编辑前归档：restore_file 可回滚
-    target.write_text(replaced, encoding="utf-8")
+    _write_atomic(target, replaced)
     _observe_file(target, replaced)
     # P6：公共文件的**首次改**也认领（同 write_file；不是公共文件时守卫会自己跳过）
     permissions.claim("edit", path)
@@ -1117,7 +1129,7 @@ def replace_lines(path: str, start_line: int, end_line: int, new_content: str) -
     new_lines = new_content.split("\n") if new_content else []
     replaced = lines[:start_line - 1] + new_lines + lines[end_line:]
     _archive_version(target)  # 替换前归档：restore_file 可回滚
-    target.write_text("\n".join(replaced) + ("\n" if trailing else ""), encoding="utf-8")
+    _write_atomic(target, "\n".join(replaced) + ("\n" if trailing else ""))
     _observe_file(target, "\n".join(replaced) + ("\n" if trailing else ""))
     # 旧块与新块都留底（超长截断到 5000，原则与 write_file 备份一致）
     safety._audit(f"[replace_lines] {path} 第 {start_line}-{end_line} 行\n旧内容:\n"
