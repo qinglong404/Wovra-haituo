@@ -222,3 +222,41 @@ def test_snapshot_text_and_stale_report(tmp_path, monkeypatch):
     # 没变 → 空串（不白带一段）
     assert observed_module.stale_report(ws, "Main", rel, "v1\nkeep\n") == ""
     assert observed_module.snapshot_text(ws, "Main", "没有这个文件.py") is None
+
+
+def test_snapshot_write_failure_does_not_record_index(tmp_path, monkeypatch):
+    """快照写失败 → **不写索引**（2026-09-24 修，外部评审查出静默失真）。
+
+    索引里那条记录的唯一用途是指向 hash 文件。文件没落下去却记下 hash，会让
+    `snapshot_text` 命中索引后读不出内容——而它分不清"没有快照"（返回 None
+    是正确的）与"有快照但丢了"（那是失真）。宁可不记：没快照的语义是诚实的，
+    读者会退回"整文件重读"。
+    """
+    seen: list[str] = []
+    monkeypatch.setattr(observed_module, "_note_audit", seen.append)
+    # 让快照写必定失败（目录被占成文件，mkdir/replace 都会 OSError）
+    monkeypatch.setattr(observed_module, "_write_text", lambda p, t: False)
+
+    observed_module.record(tmp_path, "Main", "a.txt", "内容")
+
+    assert observed_module.snapshot_text(tmp_path, "Main", "a.txt") is None, \
+        "快照没写成却能在索引里查到——snapshot_text 会读到空/失真"
+    assert seen and "快照写失败" in seen[-1], "写失败必须留痕，不能静默吞掉"
+
+
+def test_index_write_failure_leaves_a_trace(tmp_path, monkeypatch):
+    """索引写失败要留痕（快照在、索引丢 → 下次读会当作没看过）。"""
+    seen: list[str] = []
+    monkeypatch.setattr(observed_module, "_note_audit", seen.append)
+    monkeypatch.setattr(observed_module, "_dump", lambda p, d: False)
+
+    observed_module.record(tmp_path, "Main", "a.txt", "内容")
+
+    assert seen and "索引写失败" in seen[-1]
+
+
+def test_snapshot_roundtrip_still_works(tmp_path):
+    """正常路径回归：写成功时索引照记、内容取回一字不差。"""
+    observed_module.record(tmp_path, "Main", "a.txt", "第一行\n第二行")
+
+    assert observed_module.snapshot_text(tmp_path, "Main", "a.txt") == "第一行\n第二行"

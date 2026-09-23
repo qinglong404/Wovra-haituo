@@ -63,30 +63,38 @@ def _load(path: Path) -> dict:
 _INDEX_LOCK = threading.Lock()
 
 
-def _dump(path: Path, data: dict) -> None:
-    """原子写（tmp ＋ `os.replace`）：并发/断电都不会留下半截 JSON。"""
+def _dump(path: Path, data: dict) -> bool:
+    """原子写（tmp ＋ `os.replace`）：并发/断电都不会留下半截 JSON。
+
+    返回是否真的落下去了（2026-09-24 修，外部评审查出静默失败）：原先吞掉
+    `OSError` 且不返回任何东西，调用方无从知道索引没写成——而索引是"这个
+    agent 看到过什么"的唯一凭据，写失败还继续往下走等于**假装审计在**。
+    """
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(tmp, path)
+        return True
     except OSError:
-        pass
+        return False
 
 
-def _write_text(path: Path, text: str) -> None:
-    """原子写文本（tmp ＋ `os.replace`）。
+def _write_text(path: Path, text: str) -> bool:
+    """原子写文本（tmp ＋ `os.replace`）。返回是否写成功，理由同 `_dump`。
 
-    为什么（2026-09-23 外部评审）：内容快照原来是裸写，崩在写一半会留下半截文件——
-    而它的文件名是**内容 hash**，半截内容和名字对不上，`snapshot_text` 取回时静默失真。
+    为什么必须原子（2026-09-23 外部评审）：内容快照原来是裸写，崩在写一半会
+    留下半截文件——而它的文件名是**内容 hash**，半截内容和名字对不上，
+    `snapshot_text` 取回时静默失真。
     """
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(text, encoding="utf-8")
         os.replace(tmp, path)
+        return True
     except OSError:
-        pass
+        return False
 
 
 def _digest(text: str) -> str:
@@ -102,14 +110,36 @@ def record(workspace: Path, view: str, rel: str, content: str, *,
     slot = _slot(workspace, view)
     digest = _digest(content)
     target = slot / _safe(rel) / f"{digest}.txt"
-    if not target.exists():
-        _write_text(target, content)
+    if not target.exists() and not _write_text(target, content):
+        # 快照没落下去就**不写索引**（2026-09-24 修，外部评审查出静默失真）：
+        # 索引里那条记录的唯一用途是指向这个 hash 文件，文件不在却记下 hash，
+        # 会让 `snapshot_text` 命中索引后读不出内容——它分不清"没有快照"
+        # （返回 None 是正确的）与"有快照但丢了"（应当报错）。宁可不记：
+        # 没快照的语义是诚实的，读者会退回"整文件重读"。
+        _note_audit(f"[observed][快照写失败] {view}/{rel}（索引未记录，"
+                    f"该文件退回整文件重读）")
+        return
     with _INDEX_LOCK:
         index = _load(slot / _INDEX)
         index[rel] = {"hash": digest, "at": time.time(),
                       "lines": content.count("\n") + 1,
                       "chars": len(content), "by": by}
-        _dump(slot / _INDEX, index)
+        if not _dump(slot / _INDEX, index):
+            _note_audit(f"[observed][索引写失败] {view}/{rel}"
+                        f"（快照在、索引丢，下次读会当作没看过）")
+
+
+def _note_audit(text: str) -> None:
+    """往会话审计链留一条（懒导入 `safety`，避免 observed↔tools 循环依赖）。
+
+    `safety._audit` 在没绑 recorder 时静默 return（CLI 直调、测试等场景），
+    那是正常情形——这里只负责"有机会就留痕"，不保证一定写到。
+    """
+    try:
+        from .tools import safety as _safety
+        _safety._audit(text)
+    except Exception:  # noqa: BLE001——留痕本身失败不该让调用方崩
+        pass
 
 
 def note_write(workspace: Path, view: str, rel: str, seq: int = 0,
@@ -139,7 +169,9 @@ def note_write(workspace: Path, view: str, rel: str, seq: int = 0,
                         "task": str(task or ""), "at": time.time(),
                         "hash": _digest(content) if content is not None else ""})
         data[key] = entries[-_WRITE_LOG_KEEP:]
-        _dump(path, data)
+        if not _dump(path, data):
+            _note_audit(f"[observed][写入日志落盘失败] {key}"
+                        f"（下次判断'是谁改的'可能把工具改的当成用户改的）")
 
 
 def _write_entries(writes: dict, rel: str) -> list[dict]:

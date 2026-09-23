@@ -1154,8 +1154,16 @@ class _MaintenanceMixin:
             self._advance_fold_line(with_catch_up=True)
             try:
                 self._refresh_view_observations()   # 折档改了共享线 → 观测跟着重算
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as error:  # noqa: BLE001
+                # 留痕而不是静默（2026-09-24 修，外部评审查出）：同一个动作在
+                # `core._finalize_round` 里有 `task.record(...)`，只有这里是裸 pass
+                # ——不重算的话界面挂旧数，而失败原因在历史里一个字都找不到。
+                if self.task is not None:
+                    self.task.record(
+                        "maintenance",
+                        f"观测量重算失败（补齐路径，不影响闭合）："
+                        f"{type(error).__name__}: {error}",
+                    )
 
     def _product_parent_id(self, parent: str) -> str:
         """产物挂在哪条职责线下（嵌套分域时 = 被再裂的那个子域条目 id）。"""
@@ -3235,6 +3243,11 @@ class _MaintenanceMixin:
                         self._assemble_messages(deliver=False)))
                     item["degraded"] = False
                 except Exception:  # noqa: BLE001
+                    # 刻意静默（2026-09-24 核实）：这条是**材料口径的降级路径**，
+                    # 失败时 `item["tokens"]` 保持上面的 `material_tokens`、
+                    # `degraded` 保持 True——读者看得出来"这是退化的数"。
+                    # 不在这里留痕是因为它跑在每次体量核算的高频路径上，
+                    # 留痕会把噪声灌进历史；出口已由 `degraded` 给出。
                     pass
             if watermark is not None:
                 item["over"] = item["tokens"] >= int(watermark)
