@@ -87,12 +87,27 @@ def workspace(tmp_path, monkeypatch):
     (root / "sub" / "t1.txt").write_text("SUB VERSION\n", encoding="utf-8")
     (root / "real.txt").write_text("REAL TARGET\n", encoding="utf-8")
     # 指向界外文件的链接、指向界外目录的链接、指向界内文件的链接
-    try:
-        _os.symlink(outside / "secret.md", root / "link_escape.md")
-        _os.symlink(outside, root / "dirlink")
-        _os.symlink(root / "real.txt", root / "alias.txt")
-    except (OSError, NotImplementedError):  # Windows 无权限建链接
-        pytest.skip("当前环境不支持创建符号链接")
+    #
+    # 三个链接**各自独立** try（2026-09-23 修）：共用一个 try 时，第一个失败就把后两个
+    # 一起吞掉——而 Windows 默认无 symlink 特权（`WinError 1314`），于是**这一整批
+    # 安全断言在 Windows 上从没跑过**（实测 33 条 skip）。独立建之后至少能建几个测几个。
+    built: list[str] = []
+    for target, name in (
+        (outside / "secret.md", "link_escape.md"),
+        (outside, "dirlink"),
+        (root / "real.txt", "alias.txt"),
+    ):
+        try:
+            _os.symlink(target, root / name)
+            built.append(name)
+        except (OSError, NotImplementedError):
+            pass
+    if len(built) < 3:
+        pytest.skip(
+            f"建不出符号链接（成了 {built or '0 个'}，需要 3 个）——**链接相关的安全断言"
+            f"（越界穿透、链接逃逸）在本机没有跑**，别把「全绿」读成「验过了」。"
+            f"Windows 上开「开发者模式」或以管理员运行即可建链接。"
+        )
 
     monkeypatch.setattr(tools_module.safety, "PROJECT_ROOT", root)
     monkeypatch.setattr(tools_module.safety, "_audit", lambda detail: None)
