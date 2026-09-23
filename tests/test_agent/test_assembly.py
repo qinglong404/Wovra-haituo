@@ -578,3 +578,60 @@ def test_emergency_fold_threshold_reads_the_knob(monkeypatch):
     agent.context_limit = 400
     assert "紧急折叠" in json.dumps(agent._assemble_messages(),
                                    ensure_ascii=False)
+
+
+def test_emergency_fold_never_starts_with_orphan_tool():
+    """折叠边界不许落在 `tool` 上（2026-09-24 修，外部评审查出）。
+
+    折叠循环只看 token 预算、零协议检查，而 `[block] + msgs[fold:]` 若切在
+    `assistant(tool_calls)` 与其 `tool(result)` 之间，剩下第一条就是**孤立的
+    tool**——配对的那个 assistant 已被折进索引行文本，严格端点必 400。
+    实测原实现里 **fold 取奇数必触发**（事件序列是 assistant/tool 交替）。
+
+    修法是往前推一格（把配对的 assistant 一起折进去），与上面"宁多折不少折"
+    同口径。这条测试遍历各个窗口大小，把每个可能的 fold 值都走一遍。
+    """
+    from wovra import truncate
+
+    def build_agent(limit: int):
+        agent = _agent_with([])
+        agent.rounds = []
+        agent.current_round = {
+            "seq": 1, "user_input": {"original": "q", "normalized": ""},
+            "events": [], "refined_index": {}, "end_state": "open",
+            "org_state": "",
+        }
+        agent.messages = []
+        for i in range(4):
+            for kind, msg in (
+                ("tool_call", {"role": "assistant", "content": "",
+                               "tool_calls": [{"id": f"c{i}", "type": "function",
+                                               "function": {"name": "read_file",
+                                                            "arguments": "{}"}}]}),
+                ("tool_result", {"role": "tool", "tool_call_id": f"c{i}",
+                                 "content": "结果" * 60}),
+            ):
+                ev = truncate.make_event(f"R1-E{i:02d}{kind[0]}", kind, msg,
+                                         tool_name="read_file")
+                agent.current_round["events"].append(ev)
+                agent.messages.append(ev["message"])
+        agent.context_limit = limit
+        return agent
+
+    # 扫一遍窗口大小，覆盖各种 fold 落点
+    for limit in range(200, 1600, 37):
+        msgs = build_agent(limit)._assemble_messages()
+        assert msgs, f"limit={limit} 装配出空数组"
+        first = msgs[0]
+        # 第一条要么是折叠索引行（user），要么是正常起点；
+        # **绝不能是孤立 tool**（那说明它的 assistant 被折掉了）
+        assert first.get("role") != "tool", (
+            f"limit={limit}：折叠后首条是孤立 tool"
+            f"（tool_call_id={first.get('tool_call_id')}），严格端点会 400"
+        )
+        if "紧急折叠" in str(first.get("content")):
+            assert first["role"] == "user"          # 索引行必须是 user
+            if len(msgs) > 1:
+                assert msgs[1].get("role") != "tool", \
+                    f"limit={limit}：索引行之后紧跟孤立 tool"
+            # len(msgs)==1 是合法结果：全部事件都折进索引行，没有 remainder

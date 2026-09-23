@@ -740,6 +740,21 @@ class _AssemblyMixin:
         while fold < len(events) - 1 and kept + fold * 150 + 200 > budget:
             kept -= sizes[fold]
             fold += 1
+        # **折叠边界不许落在 `tool` 上**（2026-09-24 修，外部评审查出）：
+        # 上面那个循环只看 token 预算、零协议检查，而 `[block] + msgs[fold:]`
+        # 切在 `assistant(tool_calls)` 与其 `tool(result)` 之间时，剩下第一条
+        # 就是**孤立的 tool**——它的配对 assistant 已被折进索引行文本，严格
+        # 端点必 400（实测真序列 assistant/tool 交替时，fold 取奇数即触发）。
+        # 修法：若切点落在 `tool` 上，把切点退到**那个 tool 的配对 assistant**
+        # （即它前面最近的 assistant）——remainder 于是以 assistant 开头，
+        # 配对完整。往前进是错的：那只是把配对的两个**一起**折掉，remainder
+        # 照样以 tool 开头。
+        if 0 < fold < len(msgs) and msgs[fold].get("role") == "tool":
+            anchor = fold - 1
+            while anchor > 0 and msgs[anchor].get("role") != "assistant":
+                anchor -= 1
+            if msgs[anchor].get("role") == "assistant":
+                fold = anchor
         lines = [truncate.event_index_line(e) for e in events[:fold]]
         block = {"role": "user", "content": (
             f"[紧急折叠：当前轮上下文估算已超模型窗口（{self.context_limit:,} tok），"
