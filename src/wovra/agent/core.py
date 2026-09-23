@@ -16,6 +16,7 @@ from typing import Any, Callable, Optional
 from .. import blocks as blocks_module
 from .. import observed as observed_module
 from .. import registry as registry_module
+from .. import task as task_module
 from .. import tools as tools_module
 from .. import tokens as tokens
 from .. import truncate as truncate
@@ -1326,7 +1327,13 @@ class _CoreMixin:
 
     def _persist_rounds(self) -> None:
         if self.task is not None:
-            with self._save_lock:
+            # 用**按 task id 的模块级锁**，不是实例锁：serve 每轮新建 agent，而后台
+            # 维护线程属于**旧实例**——两边各持自己的实例锁等于不互斥，于是
+            # "stat 判别人写过没有 → 并集 → 整份落盘"这三步会被交叉：B 的 stat 落在
+            # A 的 `os.replace` 之前，B 读到旧签名、跳过并集，随后整份覆盖，A 的维护
+            # 产物就没了（§86 修过这个坑，但只修了"要不要重读"，没修"三步要原子"）。
+            # 模块锁是 RLock，`Task.save` 内部再取一次无害。
+            with task_module._save_lock(self.task.id):
                 # 落盘前先看盘上有没有**别人写的**（一次 stat；真被改过才重读整份
                 # 并并集）。两个写者都得这么做才成立：后台维护线程与下一轮的 agent
                 # 同时写同一份 task.json，而最后写的通常是**下一轮**（它跑得久），
