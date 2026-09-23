@@ -295,13 +295,13 @@ def read_file(path: str, start_line: int = 1, num_lines: int = 200,
 
 def search_files(pattern: str, directory: str = ".", glob: str = "*",
                  context: int = 0) -> str:
-    """在项目内用正则表达式搜索文本文件（类似 grep）。
+    """在项目内用正则表达式搜索文本文件（类似 grep）；找"某个函数在哪定义"、
+    "哪个文件用了某配置"都靠它。
 
     返回 `路径:行号: 行内容` 格式的匹配，默认最多 200 条
     （WOVRA_OUTPUT_LIMIT 可调大）；超出时完整清单落盘并报出总条数，
     可用 read_file 取回（不丢结果）；
-    自动跳过 .git/.venv 等噪声目录。找"某个函数在哪定义"、
-    "哪个文件用了某配置" 都靠它。
+    自动跳过 .git/.venv 等噪声目录。
     context：每个匹配额外附带前后 N 行上下文（类似 grep -C，单行内
     以 ⏎ 连接）——判断匹配性质用；默认 0（省 token）。
     """
@@ -819,10 +819,10 @@ def move_file(path: str, new_path: str) -> str:
 
 
 def write_file(path: str, content: str, force: bool = False) -> str:
-    """创建或整体覆盖项目内的一个文本文件。
+    """创建或**整体覆盖**项目内的一个文本文件；只改一部分请用 edit_file。
 
-    覆盖是全量的——只改一部分请用 edit_file，它要求唯一定位，
-    误伤面小得多。覆盖时旧内容会完整归档（restore_file 可回滚）
+    覆盖是全量的——edit_file 要求唯一定位，误伤面小得多。覆盖时旧内容会完整归档
+    （restore_file 可回滚）
     并通过审计挂钩留底。若文件在你上次读取后被外部修改过，
     会拒绝执行并要求重新确认。
     防呆：新内容比现有内容缩小过半（且现有内容 ≥1000 字符）时拦截，

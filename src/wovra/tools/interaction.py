@@ -62,9 +62,8 @@ def _read_answer(prompt_text: str) -> str:
 
 
 def ask_user(question: str, choices: str = "", multi: bool = False) -> str:
-    """就需求或编码细节向用户提问，等待用户在终端输入答案。
-
-    choices 用 | 分隔候选项（如 "是|否|继续"），不要用换行或列表。
+    """就需求或编码细节向用户提问，等待用户在终端输入答案；给选项时 `choices`
+    用 | 分隔（如 "是|否|继续"），不要用换行或列表。
     """
     options = _split_choices(choices)
     letters = "ABCDEFGH"
