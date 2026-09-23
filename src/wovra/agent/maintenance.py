@@ -1066,7 +1066,21 @@ class _MaintenanceMixin:
                 else:
                     for r in batch:
                         self._note_failed(r, "后台结算异常（不重发，原文继续顶着）")
-                self._persist_rounds()
+                try:
+                    self._persist_rounds()
+                except Exception as error:  # noqa: BLE001——**绝不能让线程死掉**
+                    # 落盘再失败时若放任上抛，`_org_worker` 的 while 会退出——此后
+                    # **所有维护静默停摆**（没有告警、没有留痕，界面只是"再也不动了"）。
+                    # 这里吞掉它、让队列继续消费；pending 还在内存里，下次轮闭合会重试。
+                    if self.task is not None:
+                        try:
+                            self.task.record(
+                                "maintenance",
+                                f"维护产物落盘失败（线程继续）："
+                                f"{type(error).__name__}: {error}",
+                            )
+                        except Exception:  # noqa: BLE001——留痕本身失败也不能再抛
+                            pass
             finally:
                 self._org_queue.task_done()
                 for r in batch:

@@ -858,8 +858,14 @@ class _AssemblyMixin:
         if not parts and not skipped:
             return None
         # 图片按注入上限截断时，被截掉的那些同样要说明（否则"说过会给我看"没下文）
+        # ——2026-09-23 补：原先只切片、不说明，注释承诺了却没做（外部评审抓到）。
         if len(parts) > eyes_module.MAX_INJECTED_IMAGES:
+            dropped = len(parts) - eyes_module.MAX_INJECTED_IMAGES
             parts = parts[-eyes_module.MAX_INJECTED_IMAGES:]
+            skipped.append(
+                f"另有 {dropped} 张因超出单次注入上限"
+                f"（{eyes_module.MAX_INJECTED_IMAGES} 张）被丢弃，你看不到"
+            )
         lines = []
         if parts:
             lines.append(f"[图片]（view_image 送来的 {len(parts)} 张图；图在本消息之后。"

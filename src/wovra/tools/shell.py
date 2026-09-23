@@ -76,6 +76,30 @@ def _decode_output(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+def _partial_output_note(out_f, err_f, limit: int = 2000) -> str:
+    """命令被强杀时，把**已经收到**的输出带出来。
+
+    为什么要有（2026-09-23，外部评审）：中止路径明说了"输出未回显"，超时路径却连
+    提都不提——模型以为命令什么都没输出，而它其实已经打了一堆（AGENTS §1 那条
+    "不要截断丢失文本"的纪律：可以不进上下文，但不能**悄悄**丢）。
+    """
+    try:
+        out_f.seek(0)
+        err_f.seek(0)
+        out = _decode_output(out_f.read()).strip()
+        err = _decode_output(err_f.read()).strip()
+    except OSError:
+        return "（终止前已收到的输出未能读回）"
+    if not out and not err:
+        return "（终止前没有任何输出）"
+    parts = []
+    for label, text in (("stdout", out), ("stderr", err)):
+        if text:
+            tail = "（已截断）" if len(text) > limit else ""
+            parts.append(f"[{label} 部分{tail}]\n{text[:limit]}")
+    return "终止前已收到的输出：\n" + "\n".join(parts)
+
+
 def run_command(command: str, timeout: int | None = None) -> str:
     """在项目根目录运行一条 shell 命令，返回退出码与输出。默认 60 秒
     超时整树强杀（timeout 可调，1-600 秒）；不要运行前台常驻服务
@@ -205,7 +229,8 @@ def run_command(command: str, timeout: int | None = None) -> str:
                     proc.wait(timeout=5)  # 整树已灭，这只是兜底限时
                 except subprocess.TimeoutExpired:
                     pass
-                return f"命令执行失败（超时 {wait} 秒被强制终止）：{command[:200]}"
+                return (f"命令执行失败（超时 {wait} 秒被强制终止）：{command[:200]}\n"
+                        + _partial_output_note(out_f, err_f))
             try:
                 proc.wait(timeout=min(_ABORT_POLL_SECONDS, remaining))
                 break
