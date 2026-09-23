@@ -20,6 +20,7 @@
 | 文档 | 一句话 |
 |---|---|
 | [architecture-status.md](architecture-status.md) | **代码级现状审查**：现行机制清单、仍残留清单、待办（本文档体系的地图） |
+| [code-reading-guide.md](code-reading-guide.md) | **代码阅读理解指南**：按运行主线导航，标注深读/浅读，两小时通读路径 |
 | [worklog-20260911.md](worklog-20260911.md) | 工程日志：每批改动的动机/证据/回滚方式，随工作**追加**不重写 |
 | [context-management-v4-intent.md](context-management-v4-intent.md) | **V4 上下文模型（已实现，现行）**：取消重组，共享叙事 + 文件归属；原本是"草稿待拍板"，现已全线落地 |
 | [organization-split-explained.md](organization-split-explained.md) | V4 整理与分域流程的通俗版（每轮一段话 + 分域画树） |
