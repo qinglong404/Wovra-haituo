@@ -1082,14 +1082,20 @@ class _MaintenanceMixin:
                         except Exception:  # noqa: BLE001——留痕本身失败也不能再抛
                             pass
             finally:
-                self._org_queue.task_done()
                 for r in batch:
                     self._org_inflight.discard(r["seq"])
                 # 后台整理跑完：用户此刻若没在轮里（正在打字/空闲），立刻生效
                 # ——子 agent 与其重组上下文在下一轮开场前就建好（§50）。
+                #
+                # **`task_done()` 必须放在这两步之后**（2026-09-23 外部评审抓到）：
+                # `flush_organization` 等的是 `unfinished_tasks == 0`，而这两步都会写盘
+                # （`_promote_org_results` → `_persist_rounds`、结算、落地留痕）。
+                # 原来 `task_done()` 在最前面，等的人会在**线程仍在写**时被放行——
+                # `serve` 那边"等维护跑完再放会话锁"（§257）就落了空。
                 self._settle_after_maintenance()
                 if kind == "v4":
                     self._catch_up_after_maintenance()
+                self._org_queue.task_done()
 
     def _run_v4_maintenance(self, batch: list[dict]) -> None:
         """后台跑完冻结批次：这批的结算（一次调用）＋ 分域分析（树描述现状）。

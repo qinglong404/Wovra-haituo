@@ -74,6 +74,21 @@ def _dump(path: Path, data: dict) -> None:
         pass
 
 
+def _write_text(path: Path, text: str) -> None:
+    """原子写文本（tmp ＋ `os.replace`）。
+
+    为什么（2026-09-23 外部评审）：内容快照原来是裸写，崩在写一半会留下半截文件——
+    而它的文件名是**内容 hash**，半截内容和名字对不上，`snapshot_text` 取回时静默失真。
+    """
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
 def _digest(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:12]
 
@@ -87,12 +102,8 @@ def record(workspace: Path, view: str, rel: str, content: str, *,
     slot = _slot(workspace, view)
     digest = _digest(content)
     target = slot / _safe(rel) / f"{digest}.txt"
-    try:
-        if not target.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
-    except OSError:
-        return
+    if not target.exists():
+        _write_text(target, content)
     with _INDEX_LOCK:
         index = _load(slot / _INDEX)
         index[rel] = {"hash": digest, "at": time.time(),

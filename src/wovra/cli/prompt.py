@@ -315,8 +315,9 @@ def _build_agent(task: Task, mode: str = MODE_MANAGED, async_organization: bool 
             except Exception:  # noqa: BLE001——留痕失败不影响构造
                 pass
             task.__dict__["_workspace_bind_failed"] = workspace
-    return Agent(
-        system_prompt=_system_prompt(mode, _prompt_stage(task)),
+    stage = _prompt_stage(task)
+    agent = Agent(
+        system_prompt=_system_prompt(mode, stage),
         tools=[
             get_current_time,
             list_files,
@@ -353,3 +354,8 @@ def _build_agent(task: Task, mode: str = MODE_MANAGED, async_organization: bool 
         context_mode=mode,
         async_organization=async_organization,
     )
+    # 记下构造时的阶段：CLI 那边每轮用 `_sync_prompt_stage` 与它比对，没变就不动。
+    # 不在这里设的话，首轮必然重赋一次 system_prompt（无害，但白改一次、注释里
+    # "stage 没变就什么都不做"也不成立）。
+    agent._prompt_stage = stage
+    return agent

@@ -1577,12 +1577,16 @@ class _CoreMixin:
         if timeout > 0:
             elapsed = time.monotonic() - started
             if elapsed > timeout:
+                # 抛之前先落盘（同步数用尽那条，core.py 的 `_persist_rounds()` ＋ raise）：
+                # `steps_used` 是本步刚加的，不落盘的话重启后读到的步数比实际少一步。
+                self._persist_rounds()
                 raise RuntimeError(
                     f"本段已跑 {elapsed / 60:.1f} 分钟（上限 {timeout / 60:.0f} 分钟，"
                     f"WOVRA_TURN_TIMEOUT）——轮保持开放，确认还要继续就续跑。"
                 )
         budget = _env_turn_token_budget()
         if budget > 0 and prompt_tokens >= budget:
+            self._persist_rounds()
             raise RuntimeError(
                 f"本段累计输入 {prompt_tokens:,} tok（上限 {budget:,}，"
                 f"WOVRA_TURN_TOKEN_BUDGET）——轮保持开放，确认还要继续就续跑。"

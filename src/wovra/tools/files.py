@@ -10,9 +10,11 @@
 agent-test/tool-layer-audit-20260909.md 问题 #1 的教训。
 """
 
+import contextlib
 import itertools
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -667,16 +669,44 @@ def _history_slot(target: Path) -> Path | None:
 _VERSION_SEQ = itertools.count(1)
 
 
+_TMP_SEQ = itertools.count(1)
+
+
 def _write_atomic(path: Path, text: str) -> None:
-    """原子写：先写同目录临时文件，再 `os.replace`。
+    """原子写：唯一 tmp → fsync → `os.replace`（带 PermissionError 退避重试）。
 
     为什么（2026-09-23 外部评审）：文件工具原先全是裸 `write_text`——断电/崩溃正好
     落在"写了一半"时，**文件被截断**（对版本档案尤其致命：回滚时拿到的是半截内容）。
-    `os.replace` 在同一文件系统上是原子的（Windows 亦然），失败时旧内容完好。
+
+    两个细节照 `task.py` 的同名函数来（那是更强的版本，但 `task.py` import 了 tools，
+    这边反向 import 会成环，故就地实现）：
+    * **tmp 名唯一**（pid ＋ 线程 id ＋ 序号）——固定名会让同工作区的两个进程抢同一个
+      tmp，后到的 `os.replace` 撞 `FileNotFoundError`；
+    * **PermissionError 退避重试**——Windows 上外部句柄（杀软、编辑器）持有目标文件是
+      短暂的，裸 `replace` 会把它冒成"工具执行出错"。
     """
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = path.with_name(
+        f"{path.name}.tmp.{os.getpid()}.{threading.get_ident()}.{next(_TMP_SEQ)}"
+    )
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        delay = 0.05
+        for attempt in range(6):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 5:
+                    raise
+                time.sleep(delay)
+                delay *= 2
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
 
 
 def _archive_version(target: Path) -> str | None:
