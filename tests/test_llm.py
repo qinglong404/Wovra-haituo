@@ -141,3 +141,52 @@ def test_connection_error_points_to_endpoint():
     error = openai.APIConnectionError(request=request)
     with pytest.raises(LLMConfigError, match="无法连接"):
         _llm_that_raises(error).chat([{"role": "user", "content": "hi"}])
+
+
+def test_chat_injects_reasoning_when_extra_body_is_none(monkeypatch):
+    """回归（2026-09-24 提交 2f7b046）：core._stream_request 显式传
+    `extra_body=None`，旧判断 `"extra_body" not in kwargs` 把 None 当成
+    "已给"，reasoning_body() 从不执行 → 思考强度配置（含 off）在 agent
+    路径上全部失效。None 必须视同未给，照常注入 reasoning_body()。"""
+    llm = LLM(api_key="test", base_url="http://localhost:9999",
+              model="m", reasoning="off")
+    captured = {}
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            captured.update(kwargs)
+            return None
+
+    class FakeChat:
+        completions = FakeCompletions()
+
+    class FakeClient:
+        chat = FakeChat()
+
+    monkeypatch.setattr(llm, "_client", FakeClient())
+    llm.chat([{"role": "user", "content": "hi"}], stream=False, extra_body=None)
+    # 非 volces 端点 + off → OpenAI 风格最低档
+    assert captured.get("extra_body") == {"reasoning_effort": "minimal"}
+
+
+def test_chat_keeps_explicit_extra_body(monkeypatch):
+    """调用方显式给的 extra_body 优先，不被 reasoning_body() 覆盖。"""
+    llm = LLM(api_key="test", base_url="http://localhost:9999",
+              model="m", reasoning="off")
+    captured = {}
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            captured.update(kwargs)
+            return None
+
+    class FakeChat:
+        completions = FakeCompletions()
+
+    class FakeClient:
+        chat = FakeChat()
+
+    monkeypatch.setattr(llm, "_client", FakeClient())
+    explicit = {"thinking": {"type": "disabled"}}
+    llm.chat([{"role": "user", "content": "hi"}], stream=False, extra_body=explicit)
+    assert captured.get("extra_body") == explicit
