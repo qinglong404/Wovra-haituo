@@ -666,10 +666,19 @@ class _LedgerMixin:
         if entry.get("id") == MAIN_AGENT_ID:
             return "不要 consult 主 agent（那就是你自己）——需要用户输入请用 ask_user。"
 
+        # 归属读 `files`（与 routing.identity_card 同口径，2026-09-18 修）：V4 落地把
+        # 归宿写在 `files` 里，`file_domains` 是旧链路前缀，`_bind_files_by_path` 早把它
+        # 清空重建了。此前只读 `file_domains` → consult 发给目标 agent 的系统提示恒报
+        # "所有权文件域：未划定"，目标 agent 据此误判"文件不归我管"（与 identity_card
+        # 修过的同类 bug）。
+        owned = [str(f) for f in (entry.get("files") or []) if str(f).strip()]
+        if not owned:
+            owned = [str(f) for f in (entry.get("file_domains") or []) if str(f).strip()]
+        fds = "、".join(owned) or "未划定"
         system = (
             f"你是 {entry.get('name')}（{entry.get('id')}）——"
             f"{entry.get('description', '')}。"
-            f"所有权文件域：{', '.join(entry.get('file_domains') or []) or '未划定'}。"
+            f"所有权文件域：{fds}。"
             "主对话正就以下问题与你对齐：用你的职责视角回答，只答职责内"
             "的内容，简明扼要，不要客套。"
         )

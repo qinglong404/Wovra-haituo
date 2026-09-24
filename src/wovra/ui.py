@@ -407,7 +407,11 @@ def _registry_lines(registry: list | None, ledger: dict | None = None) -> list[s
         if desc:
             cut = desc[:160]
             lines.append(f"{indent}  描述：{cut}{'…' if len(desc) > 160 else ''}")
-        files = [str(f) for f in (entry.get("file_domains") or [])]
+        # 归属读 `files`（与 routing.identity_card 同口径）：V4 把归宿写在 `files`，
+        # `file_domains` 是旧链路前缀已清空；只读它 → 终端 views 恒显"所有权文件域"为空。
+        files = [str(f) for f in (entry.get("files") or []) if str(f).strip()]
+        if not files:
+            files = [str(f) for f in (entry.get("file_domains") or []) if str(f).strip()]
         if files:
             shown = "、".join(files[:6]) + ("…" if len(files) > 6 else "")
             lines.append(f"{indent}  所有权文件域：{shown}")

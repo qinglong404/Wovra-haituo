@@ -878,11 +878,19 @@ class _CoreMixin:
         queue = list(r.get("participants") or [])
         if not queue:
             return False
-        nxt = queue.pop(0)
-        target = str((nxt or {}).get("agent") or "")
+        # 空/无效目标守卫（H3，2026-09-24）：队列里连续空 `agent` 名时此前是无限自递归
+        # （`if not target: return self._relay_to_next_participant(...)` → RecursionError）。
+        # 参与者名字是 join 时的名字，分域改名/回落改 id 后可能失配；空目标直接跳过，
+        # 不再递归。带计数上限，防极端情况下队列被清空还兜不住。
+        target = ""
+        guard = 0
+        while queue and not target and guard < len(r.get("participants") or []):
+            nxt = queue.pop(0)
+            target = str((nxt or {}).get("agent") or "")
+            guard += 1
         r["participants"] = queue
         if not target:
-            return self._relay_to_next_participant(answer)
+            return False
         me = self._active_view()
         if self.task is not None:
             self.task.chat.append({
@@ -1349,8 +1357,10 @@ class _CoreMixin:
         # 就地新建的 agent 若没自己补职责 → 用这一轮的段落兜底（2026-09-17 用户口径）
         try:
             self._fill_spawned_agent_duties(self.current_round)
-        except Exception:  # noqa: BLE001——兜底失败不影响闭合
-            pass
+        except Exception as error:  # noqa: BLE001——兜底失败不影响闭合，但必须留痕
+            if self.task is not None:
+                self.task.record("maintenance",
+                                 f"close_round 填充 spawn 职责失败：{type(error).__name__}: {str(error)[:120]}")
         # 阶段锚点回填（§53）：块切分完成才能说清"这次阶段验收落在哪个块"。
         self._backfill_stage_anchors()
         # **刚闭合的那一轮要留住**：下面"子 agent 到水位＝回落"按它的 `active_view`
@@ -1371,15 +1381,19 @@ class _CoreMixin:
             # 子 agent 到水位＝回落（V4 §3.8）：重建为"当前公共上下文 ＋ 自己的职责"
             try:
                 self._maybe_fall_back_to_public(just_closed)
-            except Exception:  # noqa: BLE001——回落失败不影响闭合
-                pass
+            except Exception as error:  # noqa: BLE001——回落失败不影响闭合，但必须留痕
+                if self.task is not None:
+                    self.task.record("maintenance",
+                                     f"close_round 回落失败：{type(error).__name__}: {str(error)[:120]}")
             # **各 agent 的上下文观测量重算一次**（2026-09-21）：上面的整理/生效/折档/回落
             # 都在改"它现在会看到多少"，而这几个 agent 本人没跑——不重算，界面就一直挂着旧数，
             # 非要整页刷新才动（用户："上下文窗口显示延迟"；实测真实 7.8K 却显示 113.6K）。
             try:
                 self._refresh_view_observations()
-            except Exception:  # noqa: BLE001——量体量失败不该影响闭合
-                pass
+            except Exception as error:  # noqa: BLE001——量体量失败不该影响闭合，但必须留痕
+                if self.task is not None:
+                    self.task.record("maintenance",
+                                     f"close_round 刷新观测失败：{type(error).__name__}: {str(error)[:120]}")
         self._round_schemas = None          # 轮闭合：解冻（下一轮按新阶段重新冻结）
 
     def finalize_round(self, end_state: str = "open") -> None:

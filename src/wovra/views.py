@@ -1159,7 +1159,11 @@ def view_for_domain(
             card.append(f"职责：{node['description']}")
         if node.get("goal"):
             card.append(f"目标：{node['goal']}")
-        fds = [str(f) for f in (node.get("file_domains") or [])]
+        # 归属读 `files`（与 routing.identity_card 同口径）：V4 把归宿写在 `files`，
+        # `file_domains` 是旧链路前缀已清空；只读它 → 域卡恒写"未划定"。
+        fds = [str(f) for f in (node.get("files") or []) if str(f).strip()]
+        if not fds:
+            fds = [str(f) for f in (node.get("file_domains") or []) if str(f).strip()]
         card.append(f"所有权文件域：{'、'.join(fds) if fds else '未划定'}")
         sup = node.get("superseded") or []
         for s in sup:
