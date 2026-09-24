@@ -358,7 +358,11 @@ class LLM:
             kwargs.setdefault("stream_options", {"include_usage": True})
         # 思考强度（会话级）：调用方显式给了 extra_body 就以它为准（维护调用要
         # 关思考）；否则按本会话选的强度发。端点已经拒过一次就不再白试。
-        if "extra_body" not in kwargs and not getattr(self, "_no_reasoning", False):
+        # **None 视同未给**（2026-09-24 实测 bug）：_stream_request 总是显式传
+        # `extra_body=None`，`"extra_body" not in kwargs` 恒为 False，导致
+        # reasoning_body() 从不执行、请求不带 thinking 字段、供应商默认思考全开
+        # ——task.reasoning 的 off/档位映射在 agent 路径上全部失效。
+        if kwargs.get("extra_body") is None and not getattr(self, "_no_reasoning", False):
             body = self.reasoning_body()
             if body:
                 kwargs["extra_body"] = body
