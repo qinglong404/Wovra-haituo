@@ -645,3 +645,35 @@ def test_image_suffix_tables_agree_across_modules():
     # 常见的那几种必须都在（防止有人"合并"时把集合改小）
     for suffix in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"):
         assert suffix in sets["eyes"], f"{suffix} 从图片后缀里掉了"
+
+
+def test_image_loading_cannot_escape_the_workspace(eye_root, tmp_path):
+    """`load_image_part` / `image_reject_reason` 必须过**边界检查**（2026-09-24 修）。
+
+    原先两处都写 `Path(workspace_root()) / path`——而 `pathlib` 的 `/` 遇到**绝对
+    路径会把左边整个丢掉**（`Path("/ws") / "/etc/x"` == `/etc/x`），`../` 也能直接
+    上溯。实测两者**都真的把界外图片读了出来**。
+
+    可达面不是"模型直接调 view_image"（那个已过 `_safe_write_path`），而是**装配期
+    扫工具结果文本里的 `【图片】path=…` 标记**——工作区里**任何一个文件**只要含这样
+    一行，界外图片就会被 base64 注入进模型上下文。
+    """
+    from wovra.tools import eyes
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
+    (outside / "secret.png").write_bytes(png)
+    (eye_root / "inside.png").write_bytes(png)
+
+    # ① 绝对路径（界外）：原先能加载
+    assert eyes.load_image_part(str(outside / "secret.png")) is None, \
+        "绝对路径读到了界外图片"
+    # ② `../` 上溯：原先能加载
+    assert eyes.load_image_part(f"../{outside.name}/secret.png") is None, \
+        "`..` 上溯读到了界外图片"
+    # ③ 界内图片照常（别把闸门做成一堵墙）
+    assert eyes.load_image_part("inside.png") is not None
+    # ④ 提示要分清"越界"与"不存在"（别让模型去别处瞎找）
+    assert "工作区之外" in eyes.image_reject_reason(str(outside / "secret.png"))
+    assert "不存在" in eyes.image_reject_reason("nope.png")

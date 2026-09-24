@@ -1011,6 +1011,19 @@ _READONLY_MUTATE_VERBS = re.compile(
     # `powershell Set-Content tasks/x/task.json {}` 就能静默改写会话记录。
     r"|remove-item|remove-itemproperty|set-content|add-content|clear-content"
     r"|out-file|new-item|copy-item|move-item|rename-item|set-item|set-itemproperty"
+    # **Windows 原生动词与 PowerShell 别名**（2026-09-24 第二次补，外部评审查出）：
+    # 上一轮补的是 **cmdlet 全名**，而 `cmd.exe` 的原生动词（del/copy/move/xcopy…）
+    # 与 PowerShell 的**别名**（sc=Set-Content、ni=New-Item、ri=Remove-Item…）一个都
+    # 没盖。实测七条全部放过：`del tasks/s1/task.json`、`copy a.txt tasks/s1/x.txt`、
+    # `xcopy /y …`、`powershell -c "sc tasks/s1/task.json y"` 等，而同义的 POSIX
+    # `cp a.txt tasks/s1/x.txt` **是拦住的**——等于只防住了一半平台。
+    # 非交互环境（serve / agent 常态）确认门自动放行，这些是真能落地的写。
+    #
+    # 误伤风险很低：这个表只决定"要不要去扫全部路径 token"，而**拒绝还要那个
+    # token 真的落在 tasks/ 下**（见 `_readonly_tokens`）——所以 `sc query` 这类
+    # 不含 tasks/ 的命令即使被认成"有写意图"，也不会被拒。
+    r"|del|erase|copy|move|ren|rename|xcopy|robocopy|attrib|replace|rd|md"
+    r"|sc|ni|ri|ci|mi|rni|si|ac|clc|sp|sv"
     r")\b",
     re.IGNORECASE,
 )

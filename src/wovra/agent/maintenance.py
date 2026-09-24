@@ -3285,6 +3285,25 @@ class _MaintenanceMixin:
             domains=domains,
             registry=(self.task.registry if self.task is not None else None),
         )
+        # **量体量会顺手改写水位判据量，故先存后恢复**（2026-09-24，外部评审查出）：
+        # 下面 `self._assemble_messages(deliver=False)` 会**就地写**
+        # `self.last_context_estimate`（`assembly._assemble_messages` 的赋值点），
+        # 而那是**水位判据**（`_maybe_organize_batch` 拿它比 `org_watermark`）、
+        # 折叠线（`_advance_fold_line`）、`context=` 落账、`economics` 的 B 值
+        # 共用的量。量完不还回去，后面读到的就是"最后一个视图的体量"而不是
+        # "本轮真实装配体量"（实测闭合后 30,836 → 803，**−97.4%**）。
+        #
+        # `core._refresh_view_observations` 的同款调用**是有**存/恢复的
+        # （它那段注释还专门写着"水位判定依赖它"）——同源不同命，这里补齐。
+        saved_estimate = self.last_context_estimate
+        try:
+            out = self._view_watermarks_inner(domains, material, watermark)
+        finally:
+            self.last_context_estimate = saved_estimate
+        return out
+
+    def _view_watermarks_inner(self, domains, material, watermark):
+        """`_view_assembly_watermarks` 的实体（拆出来只为让存/恢复包住整段）。"""
         out: dict[str, dict] = {}
         for name, mark in material.items():
             item = dict(mark)

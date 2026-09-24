@@ -635,3 +635,55 @@ def test_emergency_fold_never_starts_with_orphan_tool():
                 assert msgs[1].get("role") != "tool", \
                     f"limit={limit}：索引行之后紧跟孤立 tool"
             # len(msgs)==1 是合法结果：全部事件都折进索引行，没有 remainder
+
+
+def test_tools_array_counts_toward_the_context_estimate(monkeypatch, tmp_path):
+    """tools 数组要**算进** `last_context_estimate`（2026-09-24，外部评审查出）。
+
+    它随**每一次**请求发出（实测分域前 6,665 tok、分域后 8,564 tok），而原先
+    `_estimate_messages` 只看消息——于是水位判据（拿这个数跟 `org_watermark` 比）
+    系统性低估：水位设 100K 时真实体量到 ~107K 才触发。小会话上更夸张
+    （空会话估 799 vs 真实 7,464，9.3 倍）。`context=` 落账、窗口占比展示、
+    `economics` 的 B 值都读这个数，全是同一份低估。
+    """
+    from wovra.agent import Agent
+    from wovra.task import Task
+    from wovra import task as task_module
+
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
+    task = Task.create(goal="g")
+    agent = Agent(llm=_StubLLM(), tools=[], task=task)
+
+    msgs = agent._assemble_messages()
+    tools_tokens = agent._tools_tokens()
+    assert tools_tokens > 0, "tools 估算为 0——它明明随每次请求发出"
+    assert agent.last_context_estimate == agent._estimate_messages(msgs) + tools_tokens, \
+        "tools 没被算进体量"
+
+
+def test_measuring_view_watermarks_does_not_clobber_the_estimate(monkeypatch, tmp_path):
+    """量各视图体量**不许顺手改掉水位判据量**（2026-09-24，外部评审查出）。
+
+    `_view_assembly_watermarks` 里的 `_assemble_messages(deliver=False)` 会**就地写**
+    `last_context_estimate`，而那是水位判据/折叠线/落账/economics 共用的量。量完不
+    还回去，后面读到的就是"最后一个视图的体量"（实测 −97.4%）。
+    `core._refresh_view_observations` 的同款调用**是有**存/恢复的——同源不同命。
+    """
+    from wovra import task as task_module
+    from wovra.agent import Agent
+    from wovra.task import Task
+
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
+    task = Task.create(goal="g")
+    task.rounds = [{"seq": 1, "active_view": "Main", "events": [],
+                    "end_state": "completed"}]
+    task.registry.append({"id": "A", "name": "甲", "status": "active", "inbox": []})
+    agent = Agent(llm=_StubLLM(), tools=[], task=task)
+    agent.rounds = task.rounds
+    agent.last_context_estimate = 30000          # 假装这是本轮真实装配体量
+
+    out = agent._view_assembly_watermarks(task.registry)
+    assert out, "逐视图读数还是要产出"
+    assert agent.last_context_estimate == 30000, (
+        f"量体量顺手改掉了水位判据量：{agent.last_context_estimate}"
+    )

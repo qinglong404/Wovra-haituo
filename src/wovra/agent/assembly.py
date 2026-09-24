@@ -60,7 +60,16 @@ class _AssemblyMixin:
         """
         msgs = self._assemble_messages_impl(deliver=deliver,
                                             full_material=full_material)
-        self.last_context_estimate = self._estimate_messages(msgs)
+        # **tools 数组也要算进体量**（2026-09-24，外部评审查出）：它随**每一次**
+        # 请求发出（实测分域前 6,665 tok、分域后 8,564 tok），原先 `_estimate_messages`
+        # 只看消息——于是 `last_context_estimate` **系统性低估**，而水位判定
+        # （`maintenance._maybe_organize_batch` 拿它跟 `org_watermark` 比）就建在它上面：
+        # 水位设 100K 时真实体量到 ~107K 才触发。小会话上偏差更夸张（空会话
+        # 估 799 vs 真实 7,464，**9.3 倍**）。
+        # 一并修掉的不只是水位：`context=` 落账、窗口占比展示、`economics` 的 B 值
+        # 都读这个数，全是同一份低估。
+        self.last_context_estimate = (self._estimate_messages(msgs)
+                                      + self._tools_tokens())
         # 3a：per-agent 上下文账（每个 agent 自己的体量与窗口占比）——记的是
         # **本轮真实生效的那个视图**（开关关掉时 = 主 agent）。
         self._touch_view_context(self._active_view(), self.last_context_estimate)
@@ -804,6 +813,22 @@ class _AssemblyMixin:
             + "\n".join(lines)
         )}
         return [block] + list(msgs[fold:])
+
+    def _tools_tokens(self) -> int:
+        """本轮 tools 数组的 token 估算（它随每次请求发出，属上下文的一部分）。
+
+        按 `json.dumps` 后的文本估——tools 是协议里独立的一段，服务端照样计费；
+        序列化一次的成本可忽略（体量估算本来就是每步做一次的事）。
+        """
+        try:
+            import json as _json
+
+            schemas = self._stage_schemas()
+            if not schemas:
+                return 0
+            return tokens.estimate(_json.dumps(schemas, ensure_ascii=False))
+        except Exception:  # noqa: BLE001——估不出来就按 0（不该拖垮装配）
+            return 0
 
     @staticmethod
     def _estimate_messages(msgs: list[dict]) -> int:

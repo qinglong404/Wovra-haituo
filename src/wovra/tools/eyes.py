@@ -737,10 +737,16 @@ def image_reject_reason(path: str) -> str:
     作为图像出现"就变成谎言：模型会以为看到了图并据此描述（2026-09-15 实测
     这类误判正是 TOOLING_REVIEW.md 记过的痛点）。
     """
+    target = _resolve_image(path)
+    if target is None:
+        # **越界与不存在分开说**（同一个 `_resolve_image` 收口，但提示要准确）：
+        # 越界时明说"在工作区外"，别让模型以为"文件不存在"而去别处瞎找。
+        try:
+            safety._safe_read_path(path)
+        except (ValueError, OSError):
+            return f"路径在工作区之外（{path}）——只能看图工作区内的图片"
+        return f"文件不存在（{path}）"
     try:
-        target = Path(safety.workspace_root()) / path
-        if not target.is_file():
-            return f"文件不存在（{path}）"
         raw = target.read_bytes()
     except OSError:
         return f"读不到（{path}）"
@@ -763,16 +769,44 @@ def image_reject_reason(path: str) -> str:
     return ""
 
 
+def _resolve_image(path: str) -> Path | None:
+    """图片路径 → 工作区内的真实文件；越界/不存在返回 None。
+
+    **必须过边界检查**（2026-09-24，外部评审查出）：原先两处都写
+    `Path(safety.workspace_root()) / path`——而 `pathlib` 的 `/` 遇到**绝对路径**
+    会把左边**整个丢掉**（`Path("/ws") / "/etc/x"` == `/etc/x`），`../` 也能直接
+    上溯。于是 `load_image_part("C:/Users/me/secret.png")` 与
+    `load_image_part("../outside.png")` **都真的把界外图片读了出来**（实测）。
+
+    这条路的可达面不是"模型直接调 view_image"（那个已经过 `_safe_write_path`），
+    而是**装配期扫工具结果文本里的 `【图片】path=…` 标记**
+    （`assembly._eye_parts`）——工作区里**任何一个文件**（模型读过的、用户放进去的）
+    只要含这样一行，界外图片就会被 base64 注入进模型上下文。属"由数据决定的路径"
+    未校验，故在这里收口。
+
+    `_safe_read_path` 已做词法层（拒绝对路径与 `..`）＋解析层（符号链接不得穿出）
+    两道判定，正是这里要的；它抛 `ValueError`，转成 None（装配不该因一张坏图整体失败）。
+    """
+    try:
+        target = safety._safe_read_path(path)
+    except (ValueError, OSError):
+        return None
+    try:
+        return target if target.is_file() else None
+    except OSError:
+        return None
+
+
 def load_image_part(path: str) -> dict | None:
     """把工作区内的图片读成 OpenAI 协议的 image_url part（装配期用）。
 
-    读不到/超限/格式不支持/超尺寸都返回 None——装配绝不能因为一张坏图整体失败，
-    更不能把图塞进请求让服务端 400（那样整轮都再也发不出去）。
+    读不到/超限/格式不支持/超尺寸/越界都返回 None——装配绝不能因为一张坏图整体
+    失败，更不能把图塞进请求让服务端 400（那样整轮都再也发不出去）。
     """
+    target = _resolve_image(path)
+    if target is None:
+        return None
     try:
-        target = Path(safety.workspace_root()) / path
-        if not target.is_file():
-            return None
         raw = target.read_bytes()
     except OSError:
         return None
