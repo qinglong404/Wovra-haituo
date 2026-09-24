@@ -95,9 +95,9 @@
 
 | 顺序 | 文件 | 解读 | 状态 | 一句话 |
 |---|---|---|---|---|
-| F1 | `src/wovra/llm.py`（354 行） | `jiangjie/llm.md` | ⬜ | 模型出口：chat/stream/reasoning/缓存对账 |
-| F2 | `src/wovra/providers.py`（443 行） | `jiangjie/providers.md` | ⬜ | 渠道商档案：端点/模型/能力/effort_map |
-| F3 | `src/wovra/settings.py`（268 行） | `jiangjie/settings.md` | ⬜ | 运行参数登记表 |
+| F1 | `src/wovra/llm.py`（354 行） | `jiangjie/llm.md` | ✅ | 模型出口：chat/stream/reasoning/缓存对账 |
+| F2 | `src/wovra/providers.py`（443 行） | `jiangjie/providers.md` | ✅ | 渠道商档案：端点/模型/能力/effort_map |
+| F3 | `src/wovra/settings.py`（268 行） | `jiangjie/settings.md` | ✅ | 运行参数登记表 |
 | F4 | `src/wovra/tokens.py`（168 行） | `jiangjie/tokens.md` | ⬜ | token 估算 |
 | F5 | `src/wovra/envfile.py`（116 行） | `jiangjie/envfile.md` | ⬜ | .env 原子读写 |
 
@@ -105,9 +105,9 @@
 
 | 顺序 | 文件 | 解读 | 状态 | 一句话 |
 |---|---|---|---|---|
-| G1 | `src/wovra/serve.py`（2478 行） | `jiangjie/serve.md` | ⬜ | HTTP API + 静态前端；只读投影 |
-| G2 | `src/wovra/ui.py`（768 行） | `jiangjie/ui.md` | ⬜ | 终端渲染 |
-| G3 | `src/wovra/observed.py`（261 行） | `jiangjie/observed.md` | ⬜ | 观察快照 + "文件变了"通知 |
+| G1 | `src/wovra/serve.py`（2478 行） | `jiangjie/serve.md` | ✅ | HTTP API + 静态前端；只读投影 |
+| G2 | `src/wovra/ui.py`（768 行） | `jiangjie/ui.md` | ✅ | 终端渲染 |
+| G3 | `src/wovra/observed.py`（261 行） | `jiangjie/observed.md` | ✅ | 观察快照 + "文件变了"通知 |
 | G4 | `src/wovra/attachments.py`（191 行） | `jiangjie/attachments.md` | ⬜ | 附件落盘与注入 |
 
 ### 阶段 H · 工具 / 入口 / 杂项（浅读为主）
@@ -155,8 +155,8 @@
 | 1 | 3 | `task` `registry` `note` | ✅ 已完成 |
 | 2 | 3 | `core` `ledger` `routing` | ✅ 已完成 |
 | 3 | 1 | `maintenance`（拆多篇） | ✅ 已完成 |
-| 4 | 4 | `views` `serve` `ui` `observed` | 🔄 进行中（views 完成） |
-| 5 | 6 | `llm` `providers` `settings` `tokens` `envfile` `attachments` | ⬜ |
+| 4 | 4 | `views` `serve` `ui` `observed` | ✅ 已完成 |
+| 5 | 6 | `llm` `providers` `settings` `tokens` `envfile` `attachments` | 🔄 进行中（llm/providers/settings 完成） |
 | 6 | 12 | `tools/*` | ⬜ |
 | 7 | 10 | `cli/*` + `blocks/*` | ⬜ |
 | 8 | 7 | 杂项（lifecycle/truncate/pathmatch/economics/split_lifecycle/__init__/__main__） | ⬜ |
