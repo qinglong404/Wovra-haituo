@@ -2099,6 +2099,36 @@ class _CoreMixin:
         finally:
             self._tools_running = False
 
+    def _route_suppression(self, tc: dict) -> str:
+        """本批已转交时，这个工具该不该被跳过？返回跳过理由（空串 = 照常执行）。
+
+        **为什么需要**（2026-09-24，外部评审查出）：`route_to` 的回执写着"就此停手
+        ——不要再自己动手"，但那只约束给模型看**下一步**；而同一批里**后面还有几个
+        工具调用**时，它们照样执行——实测混批（`route_to` + `write_file`）会真的把
+        文件写了。转出方按回执已停手、不会复查，接手方也不知道，于是改动静默落地。
+        装配层那点补救（`_strip_router_steps`）只解决"接手方读到写给转出方的话"，
+        解决不了**副作用已经发生**。
+
+        判据用"非只读"而不是 `_WRITE_TOOLS`：`run_command` / `delete_file` /
+        `move_file` 都不在 `_WRITE_TOOLS` 里，但它们照样改世界（写日志、跑脚本）。
+        转交的语义是"我不干了"，那就只剩观察类动作还允许（读文件、看看时间——
+        它们不改变任何状态，留着也许正给接手方留证）。
+
+        只跳过**同批里排在 `route_to` 之后**的：`route_to` 之前那些已经执行完了，
+        回滚它们既不可能也不合理。
+        """
+        if not self._pending_route:
+            return ""
+        if tc.get("name") == "route_to":
+            return ""
+        if tc.get("name") in _READ_ONLY_TOOLS:
+            return ""
+        return (
+            "[已转交作废] 本批前面的 `route_to` 已把这一回合交给别的 agent，"
+            "你在回执里答应过就此停手——**本次调用未执行**，没有任何改动落地。"
+            "不要重试、不要换个写法再来一次；接手方会在新视图里做该做的事。"
+        )
+
     def _run_tool_batch_inner(self, ordered: list[dict]) -> None:
         """（_run_tool_batch 的实体，见其 docstring。）"""
         if len(ordered) > 1 and all(tc["name"] in _READ_ONLY_TOOLS for tc in ordered):
@@ -2113,6 +2143,8 @@ class _CoreMixin:
             # 必须在**提交前**从主线程取出：进了 worker 就取不到了（thread-local
             # 隔离正是它的用途）。`bind_agent` 不需要这样带——它绑的是
             # `self._active_view()`，在 worker 里算也一样。
+            #
+            # 这条分支全是只读工具，故不必查转交抑制（转交只挡"改世界"的调用）。
             recorder = tools_module.safety.current_audit_recorder()
 
             def _call(tc):
@@ -2126,6 +2158,13 @@ class _CoreMixin:
                 self._finish_tool_result(tc["id"], tc["name"], tc["arguments"], result)
             return
         for tc in ordered:
+            skipped = self._route_suppression(tc)
+            if skipped:
+                # 走正常收口路径（落事件、记账、上屏），只是结果是"没执行"——
+                # 这样模型看到的是一条**结果**而不是工具消失，结构合法（严格端点
+                # 要求每个 tool_call 都有对应 tool 结果）。
+                self._finish_tool_result(tc["id"], tc["name"], tc["arguments"], skipped)
+                continue
             self._execute(tc["id"], tc["name"], tc["arguments"])
 
     @staticmethod

@@ -54,6 +54,93 @@ def test_load_migrates_legacy_agent_ids_exactly_once(monkeypatch, tmp_path):
     assert again.agent_id_scheme == 2
 
 
+def test_load_does_not_rewrite_the_dead_pending_view_field(monkeypatch, tmp_path):
+    """纯读的加载动作不许**不可逆**改写 `pending_view`（2026-09-24，外部评审查出）。
+
+    该字段自己的注释就写着"没有任何读取方"，实测全仓只有迁移这一处在写、零处在
+    读。原实现会把旧体系的 `A` 归一成 `Main` 并落盘——"打开一个会话"就把一个谁也
+    不看的历史值改掉了，且这个改动不在任何轮的事件流里（`/undo` 都回不来）。
+    数据卫生收益为零（没人读），代价是静默改用户数据。
+    """
+    _use_tmp_root(monkeypatch, tmp_path)
+    task = Task.create(goal="g")
+    task.registry = [{"id": "A", "name": "主agent", "status": "active", "inbox": []}]
+    task.pending_view = "A"          # 旧体系的历史值
+    task.agent_id_scheme = 1
+    task.save()
+
+    loaded = Task.load(task.id)
+    assert loaded.agent_id_scheme == 2, "ID 迁移本身仍要做"
+    assert loaded.pending_view == "A", (
+        f"纯读的加载改写了无读取方的历史字段：{loaded.pending_view!r}"
+    )
+    # 再读一次也一样（幂等，不会被"下次加载"补改）
+    assert Task.load(task.id).pending_view == "A"
+
+
+def test_load_reports_a_future_scheme_instead_of_silently_reading_it(
+        monkeypatch, tmp_path):
+    """比本程序新的文件要留痕，不能静默按旧假设读（2026-09-24）。
+
+    `agent_id_scheme > 本版` 时原实现什么都不做、静默保留该值——这份文件由更新
+    版本写过，本程序对它的假设可能已不成立。留痕（不改值、不拒绝：只读打开仍应可用）。
+    """
+    _use_tmp_root(monkeypatch, tmp_path)
+    task = Task.create(goal="g")
+    task.agent_id_scheme = 99
+    task.save()
+
+    loaded = Task.load(task.id)
+    assert loaded.agent_id_scheme == 99, "不许擅自改未来版本写的标记"
+    assert any(
+        "高于本程序支持" in str(h.get("detail"))
+        for h in loaded.history if h.get("kind") == "maintenance"
+    ), f"没有留痕：{loaded.history}"
+
+
+def test_load_tolerates_a_non_numeric_scheme_marker(monkeypatch, tmp_path):
+    """手改成非数字的标记不该让整个会话打不开（按旧体系读 + 留痕）。"""
+    _use_tmp_root(monkeypatch, tmp_path)
+    tdir = tmp_path / "handedited"
+    tdir.mkdir(parents=True)
+    (tdir / "task.json").write_text(
+        json.dumps({"id": "handedited", "goal": "g", "agent_id_scheme": "two",
+                    "rounds": [], "history": [], "registry": []}, ensure_ascii=False),
+        encoding="utf-8")
+
+    loaded = Task.load("handedited")          # 不该抛
+    assert any("agent_id_scheme 值非法" in str(h.get("detail"))
+               for h in loaded.history if h.get("kind") == "maintenance"), loaded.history
+
+
+@pytest.mark.parametrize("field,value", [
+    ("rounds", "not-a-list"),
+    ("rounds", ["garbage"]),            # 元素类型错 → 原先 AttributeError
+    ("history", ["s"]),                 # → 原先 save 里 TypeError
+    ("registry", [42]),
+])
+def test_load_rejects_wrong_element_types_as_value_error(monkeypatch, tmp_path, field, value):
+    """`rounds`/`history` 里的类型错必须走 `ValueError`（2026-09-24 修）。
+
+    顶层是对象还不够：元素混进字符串时崩点在很后面的迁移/渲染里，抛
+    `AttributeError` / `TypeError`——**不在任何调用点的 except 元组里**（那些兜的
+    是 `(OSError, ValueError, json.JSONDecodeError)`），于是绕过 serve 的 404 兜底
+    直接 500 崩在聊天主路径。
+    """
+    _use_tmp_root(monkeypatch, tmp_path)
+    tdir = tmp_path / "typed"
+    tdir.mkdir(parents=True)
+    payload = {"id": "typed", "goal": "g", "rounds": [], "history": [],
+               "registry": [], "chat": []}
+    payload[field] = value
+    (tdir / "task.json").write_text(
+        json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    with pytest.raises(ValueError) as info:
+        Task.load("typed")
+    assert field in str(info.value), str(info.value)
+
+
 def test_create_and_save_load_roundtrip(monkeypatch, tmp_path):
     _use_tmp_root(monkeypatch, tmp_path)
 

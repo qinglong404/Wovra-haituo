@@ -794,6 +794,28 @@ class Task:
         dropped = sorted(set(data) - known_fields)
         for key in dropped:
             data.pop(key, None)
+        # **列表元素的类型也要挡**（2026-09-24，外部评审查出）：顶层是对象还不
+        # 够——`rounds` / `history` 里混进字符串这类"合法 JSON、元素类型错"的东西
+        # 时，崩点出现在很后面的迁移/渲染里（`migrate_rounds` 的 `round_.get`、
+        # `_render_report` 的 `event["time"]`），抛的是 `AttributeError` /
+        # `TypeError`——**不在任何调用点的 except 元组里**（那些兜的是
+        # `(OSError, ValueError, json.JSONDecodeError)`），于是绕过 serve 的 404
+        # 兜底直接 500 崩在聊天主路径。这里在边界处统一转成 `ValueError`。
+        for field_name in ("rounds", "history", "registry", "chat"):
+            value = data.get(field_name)
+            if value is None:
+                continue
+            if not isinstance(value, list):
+                raise ValueError(
+                    f"会话文件的 `{field_name}` 不是列表（{path}，"
+                    f"实际 {type(value).__name__}）"
+                )
+            if any(not isinstance(item, dict) for item in value):
+                bad = next(type(i).__name__ for i in value if not isinstance(i, dict))
+                raise ValueError(
+                    f"会话文件的 `{field_name}` 里有非对象元素（{path}，"
+                    f"如 {bad}）——文件可能被外部工具改写或写坏了"
+                )
         task = cls(**data)
         task._saved_sig = loaded_sig   # "我看到的是哪一版盘"（见 save() 里那段注释）
         if dropped:
@@ -810,15 +832,43 @@ class Task:
         # 走加载期自愈（与下方块迁移/回填同一模式），但**必须先看版本标记**：
         # 迁移非幂等（新体系里 `A-1` = "域 A 的子域 1"），重复迁移会把子域
         # 读成顶层域。故只在 `agent_id_scheme < 2` 时做一次，做完落 2。
-        if int(getattr(task, "agent_id_scheme", 1) or 1) < registry_module.AGENT_ID_SCHEME:
+        # 标记值先安全解析（2026-09-24，外部评审查出）：原写法 `int(x or 1)` 在
+        # 手改过/未来版本写成非数字（`"two"`）时抛 `ValueError`——虽然它在调用方
+        # 的 except 元组里、不会 500，但**整个会话直接打不开**且不留痕，用户只看到
+        # "加载失败"。解析不了就按 1（旧体系）读，并留痕说明；这是唯一能让人事后
+        # 知道"这份文件被人动过"的线索。
+        raw_scheme = getattr(task, "agent_id_scheme", 1)
+        try:
+            scheme = int(raw_scheme or 1)
+        except (TypeError, ValueError):
+            scheme = 1
+            task.record(
+                "maintenance",
+                f"load：agent_id_scheme 值非法（{raw_scheme!r}），按旧体系（1）处理"
+                "——文件可能被外部工具改写",
+            )
+        # **未来版本的文件要出声**（同上）：`scheme > 本版` 时原实现静默保留该值、
+        # 什么都不做——这份文件比本程序新，本程序对它的假设可能已不成立，静默
+        # 打开是在拿旧代码读新数据。留痕（不改值、不拒绝：只读打开仍应可用）。
+        if scheme > registry_module.AGENT_ID_SCHEME:
+            task.record(
+                "maintenance",
+                f"load：该会话的 agent_id_scheme={scheme} 高于本程序支持的 "
+                f"{registry_module.AGENT_ID_SCHEME}——文件可能由更新版本写过，"
+                f"本程序按自己的假设读取，如有异常请用更新版本打开",
+            )
+        if scheme < registry_module.AGENT_ID_SCHEME:
             moved, samples = registry_module.migrate_agent_ids(
                 task.registry, task.rounds
             )
-            if str(getattr(task, "pending_view", "") or "") == (
-                registry_module.LEGACY_MAIN_AGENT_ID
-            ):
-                task.pending_view = registry_module.MAIN_AGENT_ID
-                moved += 1
+            # **不再改写 `pending_view`**（2026-09-24，外部评审查出）：原实现会把
+            # 旧体系的 `A` 归一成 `Main` 并落盘，可字段自己的注释（上面定义处）
+            # 早写着"**没有任何读取方**"——实测全仓只有这一处在写、零处在读。
+            # 于是"打开一个会话"这个纯读动作，会把一个谁也不看的历史值**不可逆**
+            # 改掉（`/undo` 之类都回不来：那是 load 期副作用，不在任何轮的事件流里）。
+            # 数据卫生的收益为零（没人读），代价是静默改用户数据，故停写。
+            # 字段本身留着：老 `task.json` 里可能仍有它，删字段会让加载的兼容
+            # 过滤把值丢掉并留一条"丢弃已删字段"的痕（噪声），留着更干净。
             task.agent_id_scheme = registry_module.AGENT_ID_SCHEME
             task.record(
                 "maintenance",

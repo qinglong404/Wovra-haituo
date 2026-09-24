@@ -582,30 +582,53 @@ class _AssemblyMixin:
 
         路由动作是**路由器那一层的私有动作**，对目标域没有信息价值：用户原话
         已在消息里，转交理由另以运行时信封补上（`_handoff_lines`）。故整条剥掉。
-        只在结构干净时动手——同一条 assistant 消息里若还夹着别的工具调用
-        （混批），保留原样：宁多留一条，不坏协议结构。
+
+        **混批要脱敏而不是原样留着**（2026-09-24，外部评审查出）：同一条 assistant
+        消息里还夹着别的工具调用（`route_to` + `write_file`）时，原先整条保留——
+        于是那条"**就此停手**——不要再自己动手、不要复述用户的话"的**回执**
+        （写给转出方的话）原样进入接手方上下文，接手方会把它当结论读。原先的理由
+        是"宁多留一条，不坏协议结构"，但脱敏**不会**坏结构：消息与 tool_call 都留着，
+        只把它对应的 tool **结果内容**换成中性句——既保住同批 `write_file` 的结果
+        （接手方可能需要知道"它改过 a.py"），又让那段私有指令读不到。
+        混批同样产出 `handoff`（`_handoff_lines` 才补得上"谁转来的、为什么"）。
 
         返回（消息列表, 转交说明 dict 或 None）。
         """
         keep: list[dict] = []
         dropped = 0
         pending_tool = 0
+        mixed_route_ids: set[str] = set()   # 混批里需要脱敏的 route_to 结果
         for m in msgs:
             if pending_tool > 0 and m.get("role") == "tool":
                 pending_tool -= 1
                 dropped += 1
                 continue
             pending_tool = 0
-            names = [
-                (c.get("function") or {}).get("name")
-                for c in (m.get("tool_calls") or [])
-            ]
+            calls = m.get("tool_calls") or []
+            names = [(c.get("function") or {}).get("name") for c in calls]
             if names == ["route_to"]:
                 pending_tool = 1
                 dropped += 1
                 continue
+            if "route_to" in names:
+                # 混批：记住它的 id，等一下把对应结果脱敏（不删消息）
+                mixed_route_ids = {
+                    str(c.get("id") or "") for c in calls
+                    if (c.get("function") or {}).get("name") == "route_to"
+                }
+                keep.append(m)
+                continue
+            if (m.get("role") == "tool"
+                    and str(m.get("tool_call_id") or "") in mixed_route_ids):
+                m = dict(m)
+                m["content"] = (
+                    "（本回合已转交，这一步是转出方的动作，与你无关——"
+                    "不必复述，直接做你该做的。）"
+                )
+                keep.append(m)
+                continue
             keep.append(m)
-        if not dropped:
+        if not dropped and not mixed_route_ids:
             return keep, None
         rec = dict((self.current_round or {}).get("route_handoff") or {})
         rec.setdefault("to", "")

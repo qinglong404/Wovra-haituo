@@ -105,6 +105,52 @@ def test_route_to_only_registers_intent_until_batch_finishes(monkeypatch):
     assert agent.current_round["route_hops"] == 1
 
 
+def test_mixed_batch_after_route_to_does_not_touch_the_world(monkeypatch):
+    """同批里排在 `route_to` **之后**的变更类工具必须不执行（2026-09-24 修）。
+
+    回执写着"就此停手——不要再自己动手"，但那只约束模型的**下一步**；同一批里
+    后面还挂着的工具调用照样跑。实测混批（`route_to` + `write_file`）会真的把
+    文件写掉——转出方按回执已停手、不会复查，接手方也不知情，**改动静默落地**。
+    """
+    import wovra.tools as tools_module
+
+    task = _task_with_domains([_mk_file_round(1, "写工具层", ["src/wovra/tools/safety.py"])])
+    agent = Agent(llm=_StubLLM(), tools=[], task=task)
+    agent._open_or_reuse_round("把那块收一收")
+    assert agent.route_to(agent="工具层", reason="归它") != ""
+
+    calls: list[str] = []
+
+    def _spy(name, arguments, result):
+        calls.append(name)
+
+    monkeypatch.setattr(agent, "_execute",
+                        lambda cid, name, args: calls.append(f"EXEC:{name}"))
+    monkeypatch.setattr(agent, "_finish_tool_result",
+                        lambda cid, name, args, result: calls.append(f"RES:{name}"))
+
+    batch = [
+        {"id": "c1", "name": "route_to", "arguments": "{}"},
+        {"id": "c2", "name": "write_file", "arguments": "{}"},
+        {"id": "c3", "name": "run_command", "arguments": "{}"},
+        {"id": "c4", "name": "read_file", "arguments": "{}"},   # 只读：放行
+    ]
+    agent._run_tool_batch_inner(batch)
+
+    assert "EXEC:write_file" not in calls, f"转交后还写了文件：{calls}"
+    assert "EXEC:run_command" not in calls, f"转交后还跑了命令：{calls}"
+    assert "EXEC:read_file" in calls, f"只读动作被误伤（不该挡）：{calls}"
+    # 但每个 tool_call 都要有**结果**（严格端点要求一一对应，不能凭空少一条）
+    for cid, name in (("c2", "write_file"), ("c3", "run_command")):
+        assert f"RES:{name}" in calls, f"{name} 没落结果，结构会不合法：{calls}"
+
+    # 没有活跃转交时一切照常（别把闸门做成一堵墙）
+    agent._pending_route = ""
+    calls.clear()
+    agent._run_tool_batch_inner([{"id": "c5", "name": "write_file", "arguments": "{}"}])
+    assert "EXEC:write_file" in calls, calls
+
+
 def test_route_to_refuses_past_hop_limit(monkeypatch):
     """跳数上限：踢皮球链必须收口（宁可交回用户，也不烧光一轮步数）。"""
     task = _task_with_domains([_mk_file_round(1, "写工具层", ["src/wovra/tools/safety.py"])])
@@ -185,6 +231,47 @@ def test_main_agent_still_sees_its_own_route_step(monkeypatch):
              {"role": "tool", "content": "别的工具结果"}]
     kept2, handoff2 = agent._strip_router_steps(plain)
     assert kept2 == plain and handoff2 is None
+
+
+def test_mixed_batch_handoff_sanitizes_the_router_receipt(monkeypatch):
+    """混批时：消息与 tool_call 结构不动，但 route_to 的**回执内容**要脱敏。
+
+    "就此停手——不要复述用户的话"那段是写给**转出方**的私有指令。混批
+    （`route_to` + `write_file`）以前整条保留 → 那段话原样进接手方上下文，
+    接手方把它当结论读。脱敏不删消息（保住同批 `write_file` 的结果，接手方
+    可能需要知道"它改过 a.py"），也让混批一样产得出 `handoff`。
+    """
+    task = _task_with_domains([_mk_file_round(1, "写工具层", ["src/wovra/tools/safety.py"])])
+    agent = Agent(llm=_StubLLM(), tools=[], task=task)
+    agent._open_or_reuse_round("把那块收一收")
+    agent.route_to(agent="工具层", reason="安全层归它")
+
+    msgs = [
+        {"role": "assistant", "content": "我先转给工具层，顺手改一下。",
+         "tool_calls": [
+             {"id": "c1", "type": "function",
+              "function": {"name": "route_to", "arguments": "{}"}},
+             {"id": "c2", "type": "function",
+              "function": {"name": "write_file", "arguments": "{}"}},
+         ]},
+        {"role": "tool", "tool_call_id": "c1",
+         "content": "已转交 工具层：**就此停手**——不要再自己动手、不要复述用户的话。"},
+        {"role": "tool", "tool_call_id": "c2", "content": "已写入 a.py（3 行）"},
+        {"role": "user", "content": "用户原话"},
+    ]
+    kept, handoff = agent._strip_router_steps(msgs)
+
+    body = "\n".join(str(m.get("content") or "") for m in kept)
+    assert "就此停手" not in body, f"转出方的私有指令漏给接手方了：{body}"
+    # write_file 的结果必须留着（接手方要知道它改过什么）
+    assert "已写入 a.py" in body, body
+    # **结构不变**：tool_call 一个不少（少了就成悬空 tool → 严格端点 400）
+    calls = [c["id"] for m in kept for c in (m.get("tool_calls") or [])]
+    assert calls == ["c1", "c2"], calls
+    tool_ids = [m.get("tool_call_id") for m in kept if m.get("role") == "tool"]
+    assert tool_ids == ["c1", "c2"], tool_ids      # 每个 tool_call 都有对应结果
+    # 混批也要有 handoff（否则接手方不知道谁转来的、为什么）
+    assert handoff and handoff["to"] == "工具层" and handoff["reason"] == "安全层归它"
 
 
 def test_two_hop_handoff_answers_in_same_turn(monkeypatch):
