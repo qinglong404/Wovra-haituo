@@ -49,6 +49,29 @@ def end_state_is_closed(state) -> bool:
     return str(state) in CLOSED_END_STATES
 
 
+# 一轮"还开着"的两种写法：`"open"`（现行代码开轮时写死的值）与 `""`（更早的
+# 写法，`test_serve.py` 有一条用例把它钉成"开"）。
+_OPEN_END_STATES = ("", "open")
+
+
+def end_state_is_open(round_: dict | None) -> bool:
+    """这一轮**还开着**吗？（`\\c` 续跑、维护取开放轮、并轮判定都用它）
+
+    **缺失与 `""` 同义**（2026-09-24，外部评审查出）：原先六处判定里，三处写
+    `str(x or "")`（缺失 → 当"开"）、三处写 `x in ("", "open")`（缺失 → 当"关"）
+    ——**同一份数据两个答案**。后果分两种：说它"开"的会**把新输入并进一个状态
+    不明的老轮**；说它"关"的会让 `\\c` 拒绝续跑。两边都不可接受，故统一。
+
+    取"缺失 = 开"而不是"缺失 = 关"，依据是**既有口径**：`""` 已被
+    `test_serve.py` 的用例钉成"开"，而缺失只是"这个键还没被写过"——它与 `""`
+    在"还没闭合"这件事上没有区别（新轮开出来就带 `"open"`，写不进去才会缺）。
+    六处现在共用这一个判据，不会再各答各的。
+    """
+    if not isinstance(round_, dict):
+        return False
+    return str(round_.get("end_state") or "") in _OPEN_END_STATES
+
+
 def _split_retry_limit() -> int:
     """同一批材料上分域最多尝试几次（含首次），1 = 一次失败即放弃。
 

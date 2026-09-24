@@ -841,6 +841,10 @@ class Task:
                 )
         task = cls(**data)
         task._saved_sig = loaded_sig   # "我看到的是哪一版盘"（见 save() 里那段注释）
+        # 加载期把各段迁移的 `save()` 攒起来，全部走完再落一次盘（见本方法尾部
+        # 那段说明）——避免"中途抛异常 → 半迁移态被持久化"。
+        task._defer_save = True
+        task._save_pending = False
         # 把保留下来的未知键挂上（`save` 时并回去，见字段定义处的说明）
         if carried:
             task.unknown_keys = carried
@@ -973,6 +977,19 @@ class Task:
                 "（人视图此前显示“目标待明确”）",
             )
             task.save()
+        # **加载期的落盘合并成一次**（2026-09-24，外部评审查出）：上面每段迁移
+        # 各自 `save()`（共 7 处），于是某一段中途抛异常时，**前面的已经写进盘了**
+        # ——留下"ID 已迁、块未迁"这类**半迁移态**，而重试总在同一处崩，会话就此
+        # 永久打不开。改成：迁移期间只改内存，全部走完再落一次盘；任何一步抛异常
+        # 都等于"什么都没发生"（盘上仍是原样，下次可重试）。
+        #
+        # 为什么要在这里兜住而不是让每段自己回滚：回滚要记录每一步的前像，而
+        # "攒到最后一次写"在语义上等价、实现上简单得多（本方法本来就以 `save()`
+        # 收尾）。
+        task._defer_save = False
+        if getattr(task, "_save_pending", False):
+            task._save_pending = False
+            task.save()
         # **加载不再改工作区**（2026-09-15 用户报障修复）：这里曾把进程级
         # `safety.PROJECT_ROOT` 改成本会话的 workspace——serve 是多线程的，
         # 于是"另一个标签页点开别的会话"就能把正在跑的那一轮的文件世界换掉
@@ -1039,6 +1056,13 @@ class Task:
         """
         directory = TASKS_ROOT / self.id
         directory.mkdir(parents=True, exist_ok=True)
+        # **加载期只登记、不落盘**（2026-09-24，外部评审查出）：`load` 里有多段
+        # 迁移，每段都会调 `save()`；若某段中途抛异常，前面几段已经写进盘，留下
+        # 半迁移态。加载期把落盘攒到最后一次（见 `load` 尾部），任何一步失败都等于
+        # "盘上什么都没变"。
+        if getattr(self, "_defer_save", False):
+            self._save_pending = True
+            return
         # **保留下来的未知键要并回顶层**（2026-09-24）：`asdict(self)` 只会写出
         # dataclass 的字段，这些键不在其中——不并回去就等于"load 收进来、save 丢掉"，
         # 白留（见字段定义处的说明：往返不该销毁自己看不懂的数据）。
@@ -1051,7 +1075,25 @@ class Task:
                 payload.setdefault(key, value)
         # 兜底清洗：任何环节漏掉代理字符，落盘前最后一道闸
         data = sanitize_surrogates(json.dumps(payload, ensure_ascii=False, indent=2))
-        report = sanitize_surrogates(self._render_report())
+        # **渲染失败不许拖垮保存**（2026-09-24，外部评审查出）：`report.md` 是
+        # **派生的人视图**（见本方法 docstring 里那段"失败策略不对称"），而
+        # `_render_report()` 走的是 history 里的每一条事件——只要有一条**脏**事件
+        # （缺 `time`/`detail`，来自老版本、手改或外部工具），它就抛 `KeyError`
+        # 并穿透出去。后果不是"报告不好看"，而是**`task.json` 也写不下去**，
+        # 而 `load()` 里多处迁移都会 `save()` → **整个会话永久打不开**
+        # （实测：一条缺 `detail` 的事件即可复现），serve 主路径还会 500。
+        # 处置与下面 `_write_atomic(report.md)` 那条 `except OSError` 同源：
+        # 派生视图失败只记账，数据本身照写。
+        try:
+            report = sanitize_surrogates(self._render_report())
+        except Exception as error:  # noqa: BLE001——派生视图的任何渲染失败都只记账
+            report = ""
+            self.record(
+                "maintenance",
+                f"report.md 渲染失败（{type(error).__name__}: {str(error)[:120]}）"
+                "——人视图是派生物，task.json 照常落盘；"
+                "多半是某条历史事件缺字段（老版本/手改数据）",
+            )
         with _save_lock(self.id):
             _write_atomic(directory / "task.json", data)
             # 记下"我写完之后盘上是什么样"（2026-09-13，worklog §86）：
@@ -1065,7 +1107,10 @@ class Task:
             except OSError:
                 self._saved_sig = None
             try:
-                _write_atomic(directory / "report.md", report)
+                # `report` 为空 = 上面渲染失败了：**别用空内容覆盖**已有的报告
+                # （那份至少还是上一次的好版本），只记账、下次成功时自然重写。
+                if report:
+                    _write_atomic(directory / "report.md", report)
             except OSError as error:
                 self.record(
                     "maintenance",

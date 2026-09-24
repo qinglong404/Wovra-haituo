@@ -26,6 +26,7 @@ from ..task import Task, sanitize_surrogates
 from .. import views as views_module
 from .support import (
     MODE_MANAGED,
+    end_state_is_open,
     TOOL_ERROR_PREFIX,
     _MAINTENANCE_PURPOSES,
     context_limit as _env_context_limit,
@@ -566,7 +567,7 @@ class _CoreMixin:
 
     def _open_or_reuse_round_locked(self, user_input: str) -> bool:
         last = self.rounds[-1] if self.rounds else None
-        if last is not None and last.get("end_state") in ("", "open"):
+        if last is not None and end_state_is_open(last):
             self.current_round = last
             # 协议消息从事件的 Full 中重建（它们就是事实来源）
             self.messages = [e["message"] for e in last["events"]]
@@ -1632,7 +1633,7 @@ class _CoreMixin:
         直接进工作循环，装配与轮内上下文原样继续。没有开放轮时报错。
         """
         last = self.rounds[-1] if self.rounds else None
-        if last is None or last.get("end_state") not in ("", "open"):
+        if not end_state_is_open(last):
             raise RuntimeError("没有可继续的开放轮次")
         self.current_round = last
         # 协议消息从事件的 Full 中重建（它们就是事实来源）

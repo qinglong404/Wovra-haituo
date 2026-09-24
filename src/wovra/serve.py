@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import registry as registry_module
 from . import task as task_module
+from .agent.support import end_state_is_open
 from . import tokens as tokens_module
 from . import views as views_module
 from .tools import eyes as eyes_module
@@ -1146,7 +1147,7 @@ def _round_open(data: dict) -> bool:
     last = rounds[-1] if rounds else None
     if not isinstance(last, dict):
         return False
-    return str(last.get("end_state") or "") in ("", "open")
+    return end_state_is_open(last)
 
 
 def _plans_of(data: dict) -> dict:
@@ -2554,7 +2555,7 @@ class _Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError, json.JSONDecodeError):
             return self._json({"error": "session not found"}, 404)
         rounds = task.rounds or []
-        if not rounds or rounds[-1].get("end_state") not in ("", "open"):
+        if not rounds or not end_state_is_open(rounds[-1]):
             return self._json(
                 {"error": "最后一轮已闭合（有最终回答）——只撤销开放中的轮次"}, 409)
         n = len(rounds[-1].get("events") or [])

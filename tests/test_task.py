@@ -1021,3 +1021,83 @@ def test_load_drops_removed_field_keys(monkeypatch, tmp_path):
     assert "acceptance_criteria" not in after, after.keys()
     assert after.get("some_future_field") == {"x": 1}, after.get("some_future_field")
     assert "unknown_keys" not in after, "承载字段本身不该写进文件"
+
+
+def test_a_dirty_history_event_does_not_make_the_session_unopenable(monkeypatch, tmp_path):
+    """一条脏历史事件不许让会话**永久打不开**（2026-09-24，外部评审查出）。
+
+    `report.md` 是**派生的人视图**，而 `_render_report()` 走 history 的每一条
+    事件——只要有一条缺 `time`/`detail`（老版本、手改、外部工具写过），它就抛
+    `KeyError` 并穿透出去。后果不是"报告不好看"，而是 **`task.json` 也写不下去**，
+    而 `load()` 里多处迁移都会 `save()` → 整个会话打不开，serve 主路径还 500。
+    实测：一条缺 `detail` 的事件即可复现。
+    """
+    _use_tmp_root(monkeypatch, tmp_path)
+    d = tmp_path / "dirty"
+    d.mkdir(parents=True)
+    (d / "task.json").write_text(json.dumps({
+        "id": "dirty", "goal": "g", "rounds": [], "registry": [],
+        "history": [{"time": "2026-01-01T00:00:00", "kind": "user_input"}],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    task = Task.load("dirty")            # 不该抛
+    assert task.goal == "g"
+    # 渲染失败要**留痕**（否则只是"报告空了"，没人知道为什么）
+    assert any("report.md 渲染失败" in str(h.get("detail") or "")
+               for h in (task.history or [])), task.history
+    # 再读一次也稳（幂等）
+    assert Task.load("dirty").goal == "g"
+
+
+def test_migration_failure_leaves_the_file_untouched(monkeypatch, tmp_path):
+    """迁移中途失败**不许留下半迁移态**（2026-09-24，外部评审查出）。
+
+    `load` 里有多段迁移，原先每段各自 `save()`——某段抛异常时前面几段**已经写进
+    盘了**，留下"ID 已迁、块未迁"这类半迁移态，而重试总在同一处崩，会话就此永久
+    打不开。现在加载期把落盘攒到最后一次，任何一步失败都等于"盘上什么都没变"。
+    """
+    from wovra import registry as registry_module
+
+    _use_tmp_root(monkeypatch, tmp_path)
+    d = tmp_path / "old"
+    d.mkdir(parents=True)
+    path = d / "task.json"
+    path.write_text(json.dumps({
+        "id": "old", "goal": "g", "agent_id_scheme": 1,
+        "registry": [{"id": "A", "name": "主agent", "status": "active", "inbox": []}],
+        "rounds": [{"seq": 1, "active_view": "A", "events": []}],
+        "history": [],
+    }, ensure_ascii=False), encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+
+    # 让**第二段**迁移（注册表回填）抛异常——ID 迁移已经跑过了
+    def _boom(*_a, **_k):
+        raise RuntimeError("模拟迁移中途失败")
+
+    monkeypatch.setattr(registry_module, "backfill", _boom)
+    with pytest.raises(RuntimeError):
+        Task.load("old")
+
+    after = path.read_text(encoding="utf-8")
+    assert before == after, "迁移失败却把半迁移态写进了盘"
+    data = json.loads(after)
+    assert data["agent_id_scheme"] == 1, "ID 迁移被持久化了（半迁移）"
+    assert data["registry"][0]["id"] == "A", data["registry"]
+
+
+def test_end_state_missing_and_empty_agree():
+    r"""`end_state` 缺失与 `""` 必须**同义**（2026-09-24，外部评审查出）。
+
+    原先六处判定里，三处写 `str(x or "")`（缺失 → 当"开"）、三处写
+    `x in ("", "open")`（缺失 → 当"关"）——**同一份数据两个答案**：说它"开"的会
+    把新输入并进一个状态不明的老轮，说它"关"的会让 `\c` 拒绝续跑。
+    """
+    from wovra.agent.support import end_state_is_open
+
+    assert end_state_is_open({"end_state": "open"}) is True
+    assert end_state_is_open({"end_state": ""}) is True
+    assert end_state_is_open({}) is True                      # 缺失 = 与 "" 同义
+    assert end_state_is_open({"end_state": None}) is True
+    assert end_state_is_open({"end_state": "completed"}) is False
+    assert end_state_is_open({"end_state": "failed"}) is False
+    assert end_state_is_open(None) is False                   # 没有轮

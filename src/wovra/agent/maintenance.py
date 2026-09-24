@@ -22,6 +22,7 @@ from .support import (
     _clip_quote,
     _split_retry_limit,
     end_state_is_closed,
+    end_state_is_open,
     maint_tools,
 )
 from .prompts import (
@@ -1393,7 +1394,7 @@ class _MaintenanceMixin:
         except Exception:  # noqa: BLE001——重读失败按自己这份判（不比原来更差）
             pass
         last = self.rounds[-1] if self.rounds else None
-        if last is not None and str(last.get("end_state") or "") in ("", "open"):
+        if last is not None and end_state_is_open(last):
             return last
         return None
 
@@ -1403,7 +1404,7 @@ class _MaintenanceMixin:
             return True
         if not self.rounds or r is not self.rounds[-1]:
             return False
-        return str(r.get("end_state") or "") in ("", "open")
+        return end_state_is_open(r)
 
     def _prepare_settle_views(self, open_round: dict) -> int:
         """产物就绪但轮在进行中：**判定照做、先记预备区**，边界才生效。
