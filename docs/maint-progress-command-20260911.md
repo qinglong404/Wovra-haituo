@@ -1,6 +1,9 @@
 # wovra maint：整理与分裂进度查看命令（2026-09-11）
 > [!IMPORTANT]
 > **文档状态：现状** — wovra maint 维护进度命令，已实现
+>
+> **V4 口径注（2026-09-24 docs 审计）**：V4 下展示的是**轮闭合结算/分域/折叠进度**；
+> 文档提到的 `org_state`/`org_generation`/`pending_org` 字段仅作老会话数据兼容读（org 已取消）。
 
 
 ## 背景
