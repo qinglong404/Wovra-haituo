@@ -6,13 +6,13 @@
 三条形态约束（与 `tools/eyes.py` 的图片通道同源）：
 
 * **原文不进 task.json**：会话存档已 MB 级，粘贴一份几万行日志塞进去等于
-  把存档撑爆。落盘到工作区 `attachments/`，存档里只留一行路径引用。
+  把存档撑爆。落盘到工作区 `wovra-attachments/`，存档里只留一行路径引用。
 * **注入走装配期**：`agent/assembly.py::_attachment_message` 扫当前轮的引用
   标记并按需展开——轮内注入、零工具往返。
 * **放不进去就说放不进去**：超限/读不到/格式不支持都要在注入的说明里写出
   来，否则模型会以为"用户给我的东西我看过了"。
 
-引用标记形如 `【附件】path=attachments/pasted-20260917-170102.py`（行首），
+引用标记形如 `【附件】path=wovra-attachments/pasted-20260917-170102.py`（行首），
 用户消息里就带这一行；历史轮次保留它，模型需要细节时自己 read_file。
 """
 
@@ -71,7 +71,7 @@ def unique_name(name: str, base: Path) -> str:
 
 
 def save(data: bytes, name: str) -> str:
-    """把附件写进工作区 `attachments/`，返回相对路径（如 attachments/x.py）。"""
+    """把附件写进工作区 `wovra-attachments/`，返回相对路径（如 wovra-attachments/x.py）。"""
     workspace = Path(safety.workspace_root())
     folder = workspace / ATTACH_DIR
     folder.mkdir(parents=True, exist_ok=True)

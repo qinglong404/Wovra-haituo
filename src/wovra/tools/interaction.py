@@ -88,7 +88,7 @@ def ask_user(question: str, choices: str = "", multi: bool = False) -> str:
     if options and answer:
         # 字母选择 → 展开为选项原文；无法解析为字母的输入按自由文本采纳
         tokens = [t.strip().rstrip(".").upper() for t in answer.split(",")] if multi             else [answer.rstrip(".").upper()]
-        last = letters[len(options) - 1]
+        last = letters[min(len(options), 8) - 1]
         if all(len(t) == 1 and "A" <= t <= last for t in tokens):
             picked = " | ".join(options[ord(t) - ord("A")] for t in tokens)
             return f"用户的回答: {picked}"

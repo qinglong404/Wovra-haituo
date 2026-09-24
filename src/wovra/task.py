@@ -251,10 +251,7 @@ def sanitize_surrogates(text: str) -> str:
 
 
 def find_children(parent_id: str) -> list[dict]:
-    """扫描任务目录，返回 parent_id 匹配的子任务摘要（id/status/goal）。
-
-    组织运行时的派发板、report 命令、\\sub 页面共用这一个扫描。
-    """
+    """扫描任务目录，返回 parent_id 匹配的子任务摘要（id/status/goal）。"""
     children: list[dict] = []
     if not TASKS_ROOT.exists():
         return children

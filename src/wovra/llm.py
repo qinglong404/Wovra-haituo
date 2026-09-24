@@ -119,12 +119,15 @@ def _raw_detail(error: Exception) -> str:
 
 def _is_bad_param(error: Exception) -> bool:
     """错误像"端点不认这个参数"吗（用于去掉可选字段重发一次）。"""
-    text = str(error).lower()
+    try:
+        text = str(error).lower()
+    except Exception:  # noqa: BLE001——错误文本拿不到时按"不是参数问题"处理
+        return False
     return any(k in text for k in (
         "extra_body", "reasoning_effort", "thinking", "unknown", "unrecognized",
         "unsupported", "invalid", "unexpected",
-    ) and ("400" in text or "422" in text or "invalid" in text
-           or "unsupported" in text or "unknown" in text))
+    )) and ("400" in text or "422" in text or "invalid" in text
+            or "unsupported" in text or "unknown" in text)
 
 
 def _config_hint(error: Exception, model: str, base_url: Optional[str]) -> str:

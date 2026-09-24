@@ -16,7 +16,7 @@ Wovra 此前能"看 DOM、看不见像素"——界面类交付只能靠人眼�
    所以多模态图片**不能内联在工具结果字符串里**。
 
 于是设计成：`view_image` 只返回一行**引用标记**（纯文本，可落 task.json），
-图片本体由**装配期**（`agent/assembly.py::_eye_image_parts`）展开成
+图片本体由**装配期**（`agent/assembly.py::_eye_image_message`）展开成
 user 消息的 image parts 追加在尾部。好处：task.json 不被 base64 撑爆
 （真实会话已 16MB 级）、引用是纯文本可检索、追加在尾部不破坏前缀缓存。
 

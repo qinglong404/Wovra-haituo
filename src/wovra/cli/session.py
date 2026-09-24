@@ -173,5 +173,5 @@ def _record_leftover_maintenance(agent, task, note: str) -> None:
         task.save()
 
 def _child_summaries(parent_id: str) -> list[dict]:
-    """子任务摘要（委托给 task.find_children，供 report/\\sub 共用）。"""
+    """子任务摘要（委托给 task 模块的模块级函数 find_children）。"""
     return task_module.find_children(parent_id)
