@@ -148,7 +148,7 @@ _SAVE_BACKOFF = float(os.environ.get("WOVRA_SAVE_BACKOFF", "0.05"))  # 70
 **为什么这么麻烦**（54–60 注释）：**同一个任务的保存不止一个线程在做**——主线程（账本工具/转交/轮闭合）
 与后台整理线程会同时 `save()`。Windows 上固定 tmp 名直接 PermissionError 崩掉整个会话。
 
-**三层保护**（62–64）：①唯一 tmp 名（pid/线程/序号）；②按 task id 串行（锁在模块级，跨 Agent 实例有效）；
+**三层保护**（62–65）：①唯一 tmp 名（pid/线程/序号）；②按 task id 串行（锁在模块级，跨 Agent 实例有效）；
 ③replace 遇 PermissionError 退避重试。
 
 **四个模块级常量**：
@@ -421,27 +421,27 @@ def find_children(parent_id: str) -> list[dict]:                    # 253
 
     组织运行时的派发板、report 命令、\\sub 页面共用这一个扫描。
     """
-    children: list[dict] = []                                       # 258
-    if not TASKS_ROOT.exists():                                     # 259
-        return children                                             # 260
-    for directory in sorted(TASKS_ROOT.iterdir()):                   # 261
-        path = directory / "task.json"                              # 262
-        if not path.exists():                                       # 263
+    children: list[dict] = []  # 255
+    if not TASKS_ROOT.exists():  # 256
+        return children  # 257
+    for directory in sorted(TASKS_ROOT.iterdir()):  # 258
+        path = directory / "task.json"  # 259
+        if not path.exists():  # 260
             continue                                                # 264
         try:                                                        # 265
-            data = json.loads(path.read_text(encoding="utf-8"))     # 266
-        except (json.JSONDecodeError, OSError):                     # 267
+            data = json.loads(path.read_text(encoding="utf-8"))  # 263
+        except (json.JSONDecodeError, OSError):  # 264
             continue                                                # 268
-        if data.get("parent_id") == parent_id:                      # 269
-            children.append({                                       # 270
-                "id": data.get("id", directory.name),               # 271
-                "status": data.get("status", ""),                   # 272
-                "goal": data.get("goal", ""),                       # 273
+        if data.get("parent_id") == parent_id:  # 266
+            children.append({  # 267
+                "id": data.get("id", directory.name),  # 268
+                "status": data.get("status", ""),  # 269
+                "goal": data.get("goal", ""),  # 270
             })                                                      # 274
-    return children                                                 # 275
+    return children  # 257
 ```
 
-**扫描整个任务目录，找 `parent_id` 匹配的子任务**。`parent_id` 是**遗产字段**（§9.9 会讲：多 agent 编排已废，
+**扫描整个任务目录，找 `parent_id` 匹配的子任务**。`parent_id` 是**遗产字段**（§9.2 会讲：多 agent 编排已废，
 但子任务扫描/报告仍读得到）。**组织运行时已废弃**，但派发板/report 命令还在用它——读代码时留意这是"读兼容"。
 
 ---
@@ -459,19 +459,19 @@ class TaskState:                                                    # 279
     它通过 Round Organization 产出的 patch 增量更新，从不整体重写；
     设有大小限制，防止它自己变成新的无限上下文。
     """                                                             # 279–285
-    goal: str = ""                                                  # 287
-    constraints: list[str] = field(default_factory=list)             # 288
-    decisions: list[str] = field(default_factory=list)               # 289
-    completed: list[str] = field(default_factory=list)               # 290
-    known_issues: list[str] = field(default_factory=list)            # 291
-    open_questions: list[str] = field(default_factory=list)          # 292
+    goal: str = ""  # 284
+    constraints: list[str] = field(default_factory=list)  # 285
+    decisions: list[str] = field(default_factory=list)  # 286
+    completed: list[str] = field(default_factory=list)  # 287
+    known_issues: list[str] = field(default_factory=list)  # 288
+    open_questions: list[str] = field(default_factory=list)  # 289
     # 组织运行时（organization-runtime-v1.md）：
     # escalations = 决策升级（实测与预期不符、影响方向、需人拍板的事项）
     # experiments = 待办实验（机器无法闭环验证、需要人当传感器的事项）
-    escalations: list[str] = field(default_factory=list)             # 296
-    experiments: list[str] = field(default_factory=list)             # 297
-    current_status: str = ""                                         # 298
-    is_done: bool = False                                            # 299
+    escalations: list[str] = field(default_factory=list)  # 293
+    experiments: list[str] = field(default_factory=list)  # 294
+    current_status: str = ""  # 295
+    is_done: bool = False  # 296
 ```
 
 **这是"History 之外的另一本账"**：History 回答"过去发生了什么"，TaskState 回答"现在是什么状态"。
@@ -497,7 +497,7 @@ class TaskState:                                                    # 279
 ## 7.2 `close_items`（301–323）——结案（唯一匹配才移除）
 
 ```python
-    def close_items(self, field: str, snippets: list[str]) -> tuple[list[str], list[str], list[str]]:  # 301
+    def close_items(self, field: str, snippets: list[str]) -> tuple[list[str], list[str], list[str]]:  # 298
         """按片段从某个列表字段里结案（移除）条目。
 
         返回 `(存活条目, 已结案条目文本, 未匹配片段)`。机械匹配纪律：
@@ -505,21 +505,21 @@ class TaskState:                                                    # 279
         交由调用方留痕——宁可留着化石，不可误删活账（错删比滞留危险：
         滞留只是噪，误删会丢约束）。
         """
-        items = list(getattr(self, field) or [])                    # 309
-        closed: list[str] = []                                      # 310
-        unmatched: list[str] = []                                   # 311
-        for raw in snippets:                                        # 312
-            snippet = str(raw).strip()                              # 313
-            if not snippet:                                         # 314
+        items = list(getattr(self, field) or [])  # 306
+        closed: list[str] = []  # 307
+        unmatched: list[str] = []  # 308
+        for raw in snippets:  # 309
+            snippet = str(raw).strip()  # 310
+            if not snippet:  # 311
                 continue                                            # 315
-            hits = [x for x in items if snippet in x]               # 316
-            if len(hits) != 1:                                      # 317
-                unmatched.append(snippet)                            # 318
+            hits = [x for x in items if snippet in x]  # 313
+            if len(hits) != 1:  # 314
+                unmatched.append(snippet)  # 315
                 continue                                            # 319
-            items.remove(hits[0])                                   # 320
-            closed.append(hits[0])                                  # 321
-        setattr(self, field, items)                                 # 322
-        return items, closed, unmatched                             # 323
+            items.remove(hits[0])  # 317
+            closed.append(hits[0])  # 318
+        setattr(self, field, items)  # 319
+        return items, closed, unmatched  # 320
 ```
 
 | 行 | 做什么 | 关键点 |
@@ -531,7 +531,7 @@ class TaskState:                                                    # 279
 ## 7.3 `apply_patch`（325–369）——应用整理产出的补丁
 
 ```python
-    def apply_patch(self, patch: dict) -> dict:                     # 325
+    def apply_patch(self, patch: dict) -> dict:  # 322
         """应用一轮 Organization 产出的状态补丁。
 
         * 列表字段：追加去重，超出容量淘汰最旧
@@ -542,42 +542,42 @@ class TaskState:                                                    # 279
 
         返回结案报告 `{"closed": [...], "unmatched": [...]}`。
         """
-        if patch.get("goal"):                                       # 337
-            self.goal = str(patch["goal"])                          # 338
-        if isinstance(patch.get("is_done"), bool):                  # 339
-            self.is_done = patch["is_done"]                         # 340
-        if patch.get("current_status"):                             # 341
-            self.current_status = str(patch["current_status"])      # 342
-        for name in _PATCH_LIST_FIELDS:                              # 343
-            items = patch.get(name)                                 # 344
-            if not isinstance(items, list):                         # 345
+        if patch.get("goal"):  # 334
+            self.goal = str(patch["goal"])  # 335
+        if isinstance(patch.get("is_done"), bool):  # 336
+            self.is_done = patch["is_done"]  # 337
+        if patch.get("current_status"):  # 338
+            self.current_status = str(patch["current_status"])  # 339
+        for name in _PATCH_LIST_FIELDS:  # 340
+            items = patch.get(name)  # 341
+            if not isinstance(items, list):  # 342
                 continue                                            # 346
-            merged = getattr(self, name)                             # 347
-            for item in items:                                      # 348
-                text = str(item).strip()                            # 349
-                if text and text not in merged:                     # 350
-                    merged.append(text)                             # 351
-            del merged[: max(0, len(merged) - STATE_LIST_CAP)]       # 352
+            merged = getattr(self, name)  # 344
+            for item in items:  # 345
+                text = str(item).strip()  # 346
+                if text and text not in merged:  # 347
+                    merged.append(text)  # 348
+            del merged[: max(0, len(merged) - STATE_LIST_CAP)]  # 349
 
-        report: dict = {"closed": [], "unmatched": []}              # 354
-        for entry in patch.get("closed") or []:                     # 355
-            if not isinstance(entry, dict):                         # 356
+        report: dict = {"closed": [], "unmatched": []}  # 351
+        for entry in patch.get("closed") or []:  # 352
+            if not isinstance(entry, dict):  # 353
                 continue                                            # 357
-            field = str(entry.get("field") or "").strip()            # 358
-            snippet = entry.get("match")                            # 359
-            if field not in _PATCH_LIST_FIELDS or not snippet:       # 360
+            field = str(entry.get("field") or "").strip()  # 355
+            snippet = entry.get("match")  # 356
+            if field not in _PATCH_LIST_FIELDS or not snippet:  # 357
                 continue                                            # 361
             # 先追加再结案：同一批里"新增即结案"（历史里已解决的问题
             # 被重复提到）也应当能结掉，否则化石要等下一批
-            _items, closed, unmatched = self.close_items(field, [str(snippet)])  # 364
+            _items, closed, unmatched = self.close_items(field, [str(snippet)])  # 361
             if closed:                                              # 365
-                report["closed"].append((field, closed[0]))         # 366
-            elif unmatched:                                         # 367
-                report["unmatched"].append((field, unmatched[0]))   # 368
-        return report                                               # 369
+                report["closed"].append((field, closed[0]))  # 363
+            elif unmatched:  # 364
+                report["unmatched"].append((field, unmatched[0]))  # 365
+        return report  # 366
 ```
 
-**四个处理分支**：
+**五个处理分支**：
 
 | patch 字段 | 处理 |
 |---|---|
@@ -595,7 +595,7 @@ class TaskState:                                                    # 279
 ## 7.4 `render`（371–430）——渲染成给模型看的文本块
 
 ```python
-    def render(self, budget: int | None = None, sections: tuple[str, ...] | None = None) -> str:  # 371
+    def render(self, budget: int | None = None, sections: tuple[str, ...] | None = None) -> str:  # 368
         """渲染成给模型看的文本块。
 
         空状态返回空串——新会话不给模型一个空的任务状态头
@@ -606,49 +606,49 @@ class TaskState:                                                    # 279
         关键节优先取满、每节在配额内保最新条目、被裁条数显式标注。
         sections：只渲染指定的节（模型侧注入用 `_MODEL_SIDE_SECTIONS`）。
         """
-        head: list[str] = []                                        # 388
-        if self.goal:                                               # 389
-            head.append(f"目标：{self.goal}")                        # 390
-        if self.current_status:                                     # 391
-            head.append(f"当前状态：{self.current_status}")           # 392
-        if self.is_done:                                            # 393
-            head.append("任务已完成。")                               # 394
-        sections = [                                                # 395
-            (label, name, getattr(self, name))                      # 396
-            for label, name in _STATE_SECTION_ORDER                  # 397
-            if getattr(self, name) and (sections is None or name in sections)  # 398
+        head: list[str] = []  # 385
+        if self.goal:  # 386
+            head.append(f"目标：{self.goal}")  # 387
+        if self.current_status:  # 388
+            head.append(f"当前状态：{self.current_status}")  # 389
+        if self.is_done:  # 390
+            head.append("任务已完成。")  # 391
+        sections = [  # 392
+            (label, name, getattr(self, name))  # 393
+            for label, name in _STATE_SECTION_ORDER  # 394
+            if getattr(self, name) and (sections is None or name in sections)  # 395
         ]                                                           # 399
-        if not head and not sections:                               # 400
+        if not head and not sections:  # 397
             return ""                                               # 401
-        if budget is None:                                          # 402
-            lines = head + [                                        # 403
-                f"{label}：" + "；".join(items) for label, _name, items in sections  # 404
+        if budget is None:  # 399
+            lines = head + [  # 400
+                f"{label}：" + "；".join(items) for label, _name, items in sections  # 401
             ]                                                       # 405
-            return "\n".join(["[任务状态]"] + lines)                 # 406
+            return "\n".join(["[任务状态]"] + lines)  # 403
 
         # 按节分配：头部固定开销先扣，再给裁剪提示留一行
-        fixed = len("[任务状态]") + 1 + sum(len(x) + 1 for x in head)  # 409
-        quota = max(0, budget - fixed - len(_STATE_TRIM_NOTE) - 1)   # 410
-        share: dict[str, int] = {}                                  # 411
-        left = quota                                                # 412
-        by_name = {name: (label, items) for label, name, items in sections}  # 413
-        for name in _STATE_SECTION_PRIORITY:                        # 414
-            if name not in by_name:                                 # 415
+        fixed = len("[任务状态]") + 1 + sum(len(x) + 1 for x in head)  # 406
+        quota = max(0, budget - fixed - len(_STATE_TRIM_NOTE) - 1)  # 407
+        share: dict[str, int] = {}  # 408
+        left = quota  # 409
+        by_name = {name: (label, items) for label, name, items in sections}  # 410
+        for name in _STATE_SECTION_PRIORITY:  # 411
+            if name not in by_name:  # 412
                 continue                                            # 416
-            label, items = by_name[name]                            # 417
-            take = min(_section_need(label, items), left)            # 418
-            share[name] = take                                      # 419
-            left -= take                                            # 420
+            label, items = by_name[name]  # 414
+            take = min(_section_need(label, items), left)  # 415
+            share[name] = take  # 416
+            left -= take  # 417
 
-        trimmed = False                                             # 422
-        lines = list(head)                                          # 423
-        for label, name, items in sections:                         # 424
-            text, omitted = _fit_section(label, items, share.get(name, 0))  # 425
-            trimmed = trimmed or omitted > 0                        # 426
-            lines.append(text)                                      # 427
+        trimmed = False  # 419
+        lines = list(head)  # 420
+        for label, name, items in sections:  # 421
+            text, omitted = _fit_section(label, items, share.get(name, 0))  # 422
+            trimmed = trimmed or omitted > 0  # 423
+            lines.append(text)  # 424
         if trimmed:                                                 # 428
-            lines.append(_STATE_TRIM_NOTE)                          # 429
-        return "\n".join(["[任务状态]"] + lines)                     # 430
+            lines.append(_STATE_TRIM_NOTE)  # 426
+        return "\n".join(["[任务状态]"] + lines)  # 403
 ```
 
 **这是装配层直接调用的函数**（`assembly._assemble_messages_impl` 里 `task.get_state().render(state_render_budget(), sections=_MODEL_SIDE_SECTIONS)`）——**理解装配就看这里**。
@@ -673,13 +673,13 @@ class TaskState:                                                    # 279
 
 ```python
 _KIND_LABELS = {                                                    # 434
-    "user_input": "用户输入",                                        # 435
-    "tool_call": "调用工具",                                          # 436
-    "tool_result": "工具结果",                                        # 437
-    "final_answer": "最终回答",                                        # 438
-    "task_context_loaded": "加载上下文",                               # 439
-    "file_change": "文件变更",                                        # 440
-    "usage": "用量",                                                 # 441
+    "user_input": "用户输入",  # 432
+    "tool_call": "调用工具",  # 433
+    "tool_result": "工具结果",  # 434
+    "final_answer": "最终回答",  # 435
+    "task_context_loaded": "加载上下文",  # 436
+    "file_change": "文件变更",  # 437
+    "usage": "用量",  # 438
 }                                                                   # 442
 ```
 
@@ -694,8 +694,8 @@ def _one_line(text: str, limit: int = 120) -> str:                   # 445
     报告里的每个事件必须恰好占一行——否则工具返回的文件内容、
     多行回答会把 Markdown 列表结构冲垮，这正是报告"看不懂"的根源。
     """
-    collapsed = " ".join(text.split())                               # 451
-    return collapsed if len(collapsed) <= limit else collapsed[:limit] + "…"  # 452
+    collapsed = " ".join(text.split())  # 448
+    return collapsed if len(collapsed) <= limit else collapsed[:limit] + "…"  # 449
 ```
 
 **把多行压成一行**：`text.split()` 折叠所有空白为单个空格。**为什么必须单行**（448–450）：否则工具返回的
@@ -727,33 +727,33 @@ class Task:                                                         # 456
 ```python
     id: str                                                         # 466
     goal: str                                                       # 467
-    requirements: list[str] = field(default_factory=list)           # 471
-    status: str = "in_progress"                                     # 472
-    summary: str = ""                                               # 476
-    history: list[dict] = field(default_factory=list)                # 479
-    rounds: list[dict] = field(default_factory=list)                # 481
-    task_state: dict = field(default_factory=dict)                   # 482
-    workspace: str = ""                                             # 488
-    safety_mode: str = "approve"                                     # 491
-    approved_tags: list[str] = field(default_factory=list)           # 494
-    mode: str = ""                                                   # 496
-    provider: str = ""                                               # 500
-    model: str = ""                                                  # 501
-    reasoning: str = ""                                              # 502
-    parent_id: str = ""                                              # 512
-    org_context: str = ""                                            # 513
-    pending_instruction: str = ""                                    # 514
-    todo: dict = field(default_factory=dict)                         # 515
-    todos: dict = field(default_factory=dict)                        # 519
-    registry: list[dict] = field(default_factory=list)               # 523
-    agent_id_scheme: int = 1                                         # 527
-    pending_view: str = ""                                           # 531
-    chat: list = field(default_factory=list)                         # 535
-    file_map_sig: str = ""                                           # 539
-    public_files: list = field(default_factory=list)                 # 545
-    notes_started: bool = False                                      # 549
-    created_at: str = ""                                             # 550
-    updated_at: str = ""                                             # 551
+    requirements: list[str] = field(default_factory=list)  # 468
+    status: str = "in_progress"  # 469
+    summary: str = ""  # 473
+    history: list[dict] = field(default_factory=list)  # 476
+    rounds: list[dict] = field(default_factory=list)  # 478
+    task_state: dict = field(default_factory=dict)  # 479
+    workspace: str = ""  # 485
+    safety_mode: str = "approve"  # 488
+    approved_tags: list[str] = field(default_factory=list)  # 491
+    mode: str = ""  # 493
+    provider: str = ""  # 497
+    model: str = ""  # 498
+    reasoning: str = ""  # 499
+    parent_id: str = ""  # 509
+    org_context: str = ""  # 510
+    pending_instruction: str = ""  # 511
+    todo: dict = field(default_factory=dict)  # 512
+    todos: dict = field(default_factory=dict)  # 516
+    registry: list[dict] = field(default_factory=list)  # 520
+    agent_id_scheme: int = 1  # 524
+    pending_view: str = ""  # 528
+    chat: list = field(default_factory=list)  # 532
+    file_map_sig: str = ""  # 536
+    public_files: list = field(default_factory=list)  # 542
+    notes_started: bool = False  # 546
+    created_at: str = ""  # 547
+    updated_at: str = ""  # 548
 ```
 
 **字段分组**（这是理解整个数据模型的钥匙）：
@@ -809,25 +809,25 @@ class Task:                                                         # 456
 ## 9.3 `apply_state_patch`（553–576）
 
 ```python
-    def apply_state_patch(self, patch: dict) -> dict:                # 553
+    def apply_state_patch(self, patch: dict) -> dict:  # 550
         """把 Organization 的 state_patch 合并进任务状态（持久化字段）。
 
         返回结案报告（`{"closed": [...], "unmatched": [...]}`）供调用方
         留痕——结案是删除操作，必须可见。
         """
-        state = TaskState(**(self.task_state or {}))                 # 559
-        report = state.apply_patch(patch)                            # 560
-        self.task_state = asdict(state)                              # 561
+        state = TaskState(**(self.task_state or {}))  # 556
+        report = state.apply_patch(patch)  # 557
+        self.task_state = asdict(state)  # 558
         # goal 同步（2026-09-11 用户拍板）：`Task.goal` 是**人视图**显示的目标，
         # `TaskState.goal` 是整理产出的**权威**当前目标。此前两者各自为政，
         # 实测活会话 `Task.goal` 为空而 `TaskState.goal` 写满了整段真实目标…
-        if state.goal:                                              # 569
-            self.goal = state.goal                                   # 570
+        if state.goal:  # 566
+            self.goal = state.goal  # 567
         # is_done 与粗粒度状态机打通：整理判定完成 → status=done
-        if patch.get("is_done") is True and self.status != "done":    # 573
-            self.status = "done"                                     # 574
-            self.updated_at = datetime.now().isoformat(timespec="seconds")  # 575
-        return report                                                # 576
+        if patch.get("is_done") is True and self.status != "done":  # 570
+            self.status = "done"  # 571
+            self.updated_at = datetime.now().isoformat(timespec="seconds")  # 572
+        return report  # 366
 ```
 
 **这是 Task 层对 `TaskState.apply_patch` 的包装**：
@@ -840,11 +840,11 @@ class Task:                                                         # 456
 ## 9.4 `get_state`（578–582）
 
 ```python
-    def get_state(self) -> TaskState:                                # 578
+    def get_state(self) -> TaskState:  # 575
         """以 TaskState 对象的形式读取当前任务状态。"""
-        state = TaskState()                                          # 580
-        state.__dict__.update(self.task_state or {})                 # 581
-        return state                                                 # 582
+        state = TaskState()  # 577
+        state.__dict__.update(self.task_state or {})  # 578
+        return state  # 579
 ```
 
 **一行模式**：新建空 `TaskState`，用 `__dict__.update` 把 `task_state` dict 灌进去。**注意**：不校验字段名——
@@ -853,28 +853,28 @@ class Task:                                                         # 456
 ## 9.5 计划账本四件套（584–606）
 
 ```python
-    def plan_of(self, name: str) -> dict:                            # 584
+    def plan_of(self, name: str) -> dict:  # 581
         """某个 agent 的计划账本（不存在就建空的；**只有它自己能改**）。"""
-        key = str(name or "").strip()                                # 586
+        key = str(name or "").strip()  # 583
         if not key:                                                  # 587
             return {}                                                # 588
-        return self.todos.setdefault(key, {})                        # 589
+        return self.todos.setdefault(key, {})  # 586
 
-    def plan_read(self, name: str) -> dict:                          # 591
+    def plan_read(self, name: str) -> dict:  # 588
         """**只读**看某人的计划（读别人的计划不建、不改）。"""
-        return dict(self.todos.get(str(name or "").strip()) or {})   # 593
+        return dict(self.todos.get(str(name or "").strip()) or {})  # 590
 
-    def set_plan(self, name: str, todo: dict) -> None:               # 595
-        key = str(name or "").strip()                                # 596
+    def set_plan(self, name: str, todo: dict) -> None:  # 592
+        key = str(name or "").strip()  # 583
         if not key:                                                  # 597
             return                                                   # 598
-        self.todos[key] = dict(todo or {})                           # 599
+        self.todos[key] = dict(todo or {})  # 596
 
-    def plans_index(self) -> dict[str, dict]:                        # 601
+    def plans_index(self) -> dict[str, dict]:  # 598
         """所有 agent 的计划（含迁移过来的旧全局计划）。"""
-        out = {k: v for k, v in (self.todos or {}).items() if isinstance(v, dict)}  # 603
-        if self.todo and not out:                                    # 604
-            out = {registry_module.MAIN_AGENT_ID: self.todo}         # 605
+        out = {k: v for k, v in (self.todos or {}).items() if isinstance(v, dict)}  # 600
+        if self.todo and not out:  # 601
+            out = {registry_module.MAIN_AGENT_ID: self.todo}  # 602
         return out                                                   # 606
 ```
 
@@ -889,25 +889,25 @@ class Task:                                                         # 456
 ## 9.6 `todo_lines` / `_one_plan_lines`（608–671）——计划的人视图
 
 ```python
-    def todo_lines(self) -> list[str]:                               # 608
+    def todo_lines(self) -> list[str]:  # 605
         """机械渲染当前阶段 / 工作项计划账本（人视图共用，零 LLM）。
 
         词表（2026-09-12 用户口径）：**阶段**（Stage，M{n}）= 可验收的推进增量；
         **工作项**（Item）= 阶段内的拆解。旧名"大步/小步"带"步"字，与执行账里的
         "步数"撞车，故只改看得见的词（落盘键不变）。
         """
-        plans = self.plans_index()                                   # 616
-        if not plans:                                                # 617
-            return ["-（无进行中的阶段）"]                             # 618
-        if len(plans) > 1:                                           # 619
+        plans = self.plans_index()  # 613
+        if not plans:  # 614
+            return ["-（无进行中的阶段）"]  # 615
+        if len(plans) > 1:  # 616
             # **计划按 agent 分**（2026-09-22 用户口径）：人视图逐本列，写明归属
-            out: list[str] = []                                      # 621
-            for owner, plan in sorted(plans.items()):                 # 622
-                out.append(f"- 「{owner}」的计划：")                   # 623
-                out += ["  " + ln for ln in self._one_plan_lines(plan)]  # 624
+            out: list[str] = []  # 618
+            for owner, plan in sorted(plans.items()):  # 619
+                out.append(f"- 「{owner}」的计划：")  # 620
+                out += ["  " + ln for ln in self._one_plan_lines(plan)]  # 621
             return out                                               # 625
-        todo = next(iter(plans.values()))                            # 626
-        return self._one_plan_lines(todo)                             # 627
+        todo = next(iter(plans.values()))  # 623
+        return self._one_plan_lines(todo)  # 624
 ```
 
 **`todo_lines`**：人视图（`wovra report`）读计划。**计划按 agent 分**（619–625）：多本时逐本列、写明归属；
@@ -917,48 +917,48 @@ class Task:                                                         # 456
 已弃用**（带"步"字与执行账的"步数"撞车，只改看得见的词，落盘键不变）。
 
 ```python
-    def _one_plan_lines(self, todo: dict) -> list[str]:              # 629
+    def _one_plan_lines(self, todo: dict) -> list[str]:  # 626
         """一本书的渲染（`todo_lines` 的分支；按 agent 分之后逐本用）。"""
-        todo = todo or {}                                            # 631
-        milestone = todo.get("milestone")                            # 632
-        steps = todo.get("steps") or []                              # 633
-        history = todo.get("history") or []                          # 634
-        if not milestone:                                            # 635
-            lines = ["-（无进行中的阶段）"]                             # 636
+        todo = todo or {}  # 628
+        milestone = todo.get("milestone")  # 629
+        steps = todo.get("steps") or []  # 630
+        history = todo.get("history") or []  # 631
+        if not milestone:  # 632
+            lines = ["-（无进行中的阶段）"]  # 633
             if history:                                              # 637
-                last = history[-1]                                   # 639
-                label = f"{last.get('id')} " if last.get("id") else ""  # 640
-                lines.append(                                        # 641
+                last = history[-1]  # 636
+                label = f"{last.get('id')} " if last.get("id") else ""  # 637
+                lines.append(  # 424
                     f"- 已验收 {len(history)} 个阶段"
-                    f"（最近：{label}{_one_line(str(last.get('goal', '')), 50)}）"  # 643
+                    f"（最近：{label}{_one_line(str(last.get('goal', '')), 50)}）"  # 640
                 )                                                    # 644
-            return lines                                             # 645
-        done_n = sum(1 for s in steps if s.get("done"))              # 646
+            return lines  # 642
+        done_n = sum(1 for s in steps if s.get("done"))  # 643
         detail = []                                                  # 647
-        if milestone.get("started_seq") is not None:                 # 648
-            detail.append(f"自 R{milestone['started_seq']}")          # 649
-        if steps or milestone.get("planned"):                        # 650
-            detail.append(f"工作项 {done_n}/{len(steps)}")            # 651
-        stage_id = f"{milestone.get('id')} " if milestone.get("id") else ""  # 652
+        if milestone.get("started_seq") is not None:  # 645
+            detail.append(f"自 R{milestone['started_seq']}")  # 646
+        if steps or milestone.get("planned"):  # 647
+            detail.append(f"工作项 {done_n}/{len(steps)}")  # 648
+        stage_id = f"{milestone.get('id')} " if milestone.get("id") else ""  # 649
         lines = [                                                    # 653
-            f"- 阶段 {stage_id}{_one_line(str(milestone.get('goal', '')), 80)}"  # 654
-            + (f"（{'；'.join(detail)}）" if detail else "")           # 655
+            f"- 阶段 {stage_id}{_one_line(str(milestone.get('goal', '')), 80)}"  # 651
+            + (f"（{'；'.join(detail)}）" if detail else "")  # 652
         ]                                                            # 656
-        if not milestone.get("planned"):                             # 657
-            lines.append("  - 尚未拆工作项——先 add_item 拆出阶段内的工作项")  # 658
-        acceptance = milestone.get("acceptance") or []               # 659
-        if acceptance:                                               # 660
-            lines.append(                                            # 661
-                "- 验收标准：" + "；".join(_one_line(str(a), 60) for a in acceptance)  # 662
+        if not milestone.get("planned"):  # 654
+            lines.append("  - 尚未拆工作项——先 add_item 拆出阶段内的工作项")  # 655
+        acceptance = milestone.get("acceptance") or []  # 656
+        if acceptance:  # 657
+            lines.append(  # 424
+                "- 验收标准：" + "；".join(_one_line(str(a), 60) for a in acceptance)  # 659
             )                                                        # 663
-        for s in steps:                                              # 664
-            mark = "x" if s.get("done") else " "                     # 665
-            lines.append(f"  - [{mark}] {_one_line(str(s.get('text', '')), 80)}")  # 666
-        for d in milestone.get("deferred") or []:                    # 667
-            lines.append(f"  - [待人工验收] {_one_line(str(d), 60)}")  # 668
+        for s in steps:  # 661
+            mark = "x" if s.get("done") else " "  # 662
+            lines.append(f"  - [{mark}] {_one_line(str(s.get('text', '')), 80)}")  # 663
+        for d in milestone.get("deferred") or []:  # 664
+            lines.append(f"  - [待人工验收] {_one_line(str(d), 60)}")  # 665
         if history:                                                  # 669
-            lines.append(f"- 已验收 {len(history)} 个阶段")             # 670
-        return lines                                                 # 671
+            lines.append(f"- 已验收 {len(history)} 个阶段")  # 667
+        return lines  # 642
 ```
 
 **一本账的渲染**：
@@ -969,32 +969,32 @@ class Task:                                                         # 456
 ## 9.7 `todo_summary_line`（673–703）——终端底栏单行
 
 ```python
-    def todo_summary_line(self) -> str:                              # 673
+    def todo_summary_line(self) -> str:  # 670
         """当前阶段 / 工作项的单行摘要（终端底栏用，无颜色）。…"""
-        plans = self.plans_index()                                   # 679
+        plans = self.plans_index()  # 613
         # 终端底栏只有一行：多本时先报"谁是当前阶段"（有 milestone 的第一本，优先 Main）
-        todo = next((plans[k] for k in (registry_module.MAIN_AGENT_ID, *plans)  # 681
-                     if (plans.get(k) or {}).get("milestone")), None) or {}  # 682
-        if not todo and plans:                                       # 683
-            todo = next(iter(plans.values()))                        # 684
-        milestone = todo.get("milestone")                            # 685
-        history = todo.get("history") or []                          # 686
-        if not milestone:                                            # 687
-            line = "无进行中的阶段"                                    # 688
+        todo = next((plans[k] for k in (registry_module.MAIN_AGENT_ID, *plans)  # 678
+                     if (plans.get(k) or {}).get("milestone")), None) or {}  # 679
+        if not todo and plans:  # 680
+            todo = next(iter(plans.values()))  # 623
+        milestone = todo.get("milestone")  # 629
+        history = todo.get("history") or []  # 631
+        if not milestone:  # 632
+            line = "无进行中的阶段"  # 685
             if history:                                              # 689
-                line += f" · 已验收 {len(history)} 个"                 # 690
+                line += f" · 已验收 {len(history)} 个"  # 687
             return line                                              # 691
-        steps = todo.get("steps") or []                              # 692
-        stage_id = f"{milestone.get('id')} " if milestone.get("id") else ""  # 693
-        line = f"阶段 {stage_id}{_one_line(str(milestone.get('goal', '')), 40)}"  # 694
-        if milestone.get("planned") or steps:                        # 695
-            done_n = sum(1 for s in steps if s.get("done"))          # 696
-            line += f" · 工作项 {done_n}/{len(steps)}"                # 697
+        steps = todo.get("steps") or []  # 630
+        stage_id = f"{milestone.get('id')} " if milestone.get("id") else ""  # 649
+        line = f"阶段 {stage_id}{_one_line(str(milestone.get('goal', '')), 40)}"  # 691
+        if milestone.get("planned") or steps:  # 692
+            done_n = sum(1 for s in steps if s.get("done"))  # 643
+            line += f" · 工作项 {done_n}/{len(steps)}"  # 694
         else:                                                        # 698
-            line += " · 未拆工作项"                                    # 699
-        deferred = milestone.get("deferred") or []                   # 700
-        if deferred:                                                 # 701
-            line += f" · 待验收 {len(deferred)}"                       # 702
+            line += " · 未拆工作项"  # 696
+        deferred = milestone.get("deferred") or []  # 697
+        if deferred:  # 698
+            line += f" · 待验收 {len(deferred)}"  # 699
         return line                                                  # 703
 ```
 
@@ -1009,28 +1009,28 @@ class Task:                                                         # 456
 
 ```python
     @classmethod
-    def create(cls, goal: str, requirements: list[str] | None = None) -> "Task":  # 707–712
+    def create(cls, goal: str, requirements: list[str] | None = None) -> "Task":  # 705–712
         """新建一个任务。id 用日期 + 短随机串，保证可读又不冲突。
 
         `acceptance_criteria` 参数已删除（2026-09-11 遗产整治）：实测
         0/77 会话有数据、src 内 0 处消费者…现行验收口径是阶段的 `acceptance` 字段。
         """
-        now = datetime.now()                                         # 720
-        task_id = now.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]  # 721
+        now = datetime.now()  # 717
+        task_id = now.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]  # 718
         return cls(                                                  # 722
             id=task_id,                                              # 723
             goal=goal,                                               # 724
-            requirements=list(requirements or []),                   # 725
-            workspace=str(tools_module.safety.workspace_root()),     # 726
+            requirements=list(requirements or []),  # 722
+            workspace=str(tools_module.safety.workspace_root()),  # 723
             registry=[{                                              # 730
-                "id": registry_module.MAIN_AGENT_ID, "name": "主agent",  # 731
-                "description": "全局协调与未归属事务",                  # 732
-                "file_domains": [], "status": "active", "inbox": [],  # 733
-                "ctx_cur": 0, "ctx_peak": 0, "window": 0,             # 736
+                "id": registry_module.MAIN_AGENT_ID, "name": "主agent",  # 728
+                "description": "全局协调与未归属事务",  # 729
+                "file_domains": [], "status": "active", "inbox": [],  # 730
+                "ctx_cur": 0, "ctx_peak": 0, "window": 0,  # 733
             }],                                                      # 737
-            agent_id_scheme=registry_module.AGENT_ID_SCHEME,         # 738
-            created_at=now.isoformat(timespec="seconds"),            # 739
-            updated_at=now.isoformat(timespec="seconds"),            # 740
+            agent_id_scheme=registry_module.AGENT_ID_SCHEME,  # 735
+            created_at=now.isoformat(timespec="seconds"),  # 736
+            updated_at=now.isoformat(timespec="seconds"),  # 737
         )                                                            # 741
 ```
 
@@ -1048,30 +1048,30 @@ class Task:                                                         # 456
 
 ```python
     @classmethod
-    def load(cls, task_id: str) -> "Task":                           # 744
+    def load(cls, task_id: str) -> "Task":  # 741
         """从磁盘加载任务。task.json 是唯一的事实来源（source of truth）。
 
         加载期自愈（2026-09-11）：历史会话落盘的 `blocks` 可能是旧的 v1
         粗分块…迁移是**确定性、幂等**的，故可无风险随加载进行。
         """
-        from . import registry as registry_module                    # 757
-        from .blocks import migrate as migrate_module                # 758
+        from . import registry as registry_module  # 39
+        from .blocks import migrate as migrate_module  # 755
 
-        path = TASKS_ROOT / task_id / "task.json"                    # 760
-        data = json.loads(path.read_text(encoding="utf-8"))          # 761
+        path = TASKS_ROOT / task_id / "task.json"  # 757
+        data = json.loads(path.read_text(encoding="utf-8"))  # 263
         try:                                                         # 762
-            st = path.stat()                                         # 763
-            loaded_sig = (st.st_mtime_ns, st.st_size)                # 764
-        except OSError:                                              # 765
-            loaded_sig = None                                        # 766
-        known_fields = {f.name for f in dataclass_fields(cls)}        # 773
-        dropped = sorted(set(data) - known_fields)                   # 774
-        for key in dropped:                                          # 775
-            data.pop(key, None)                                      # 776
-        task = cls(**data)                                           # 777
-        task._saved_sig = loaded_sig                                 # 778
+            st = path.stat()  # 760
+            loaded_sig = (st.st_mtime_ns, st.st_size)  # 761
+        except OSError:  # 127
+            loaded_sig = None  # 763
+        known_fields = {f.name for f in dataclass_fields(cls)}  # 770
+        dropped = sorted(set(data) - known_fields)  # 771
+        for key in dropped:  # 772
+            data.pop(key, None)  # 773
+        task = cls(**data)  # 774
+        task._saved_sig = loaded_sig  # 775
         if dropped:                                                  # 779
-            task.record("maintenance", "load：丢弃已删字段的遗留键（…）")  # 780–785
+            task.record("maintenance", "load：丢弃已删字段的遗留键（…）")  # 835–840
             task.save()                                              # 786
         # …（后面是一长串加载期自愈，见下）
         return task                                                  # 879
@@ -1123,12 +1123,12 @@ workspace——serve 是多线程的，于是"另一个标签页点开别的会�
 ```python
     @classmethod
     def load_or_create(cls, task_id: str, goal: str,
-                       requirements: list[str] | None = None) -> "Task":  # 881–887
+                       requirements: list[str] | None = None) -> "Task":  # 468–474
         """已存在则加载（断点续做），否则新建。演示"停止-恢复"的入口。"""
-        if (TASKS_ROOT / task_id / "task.json").exists():            # 889
-            return cls.load(task_id)                                 # 890
-        task = cls.create(goal, requirements)                        # 891
-        task.id = task_id  # 固定 id，让第二次运行能找到同一个任务      # 892
+        if (TASKS_ROOT / task_id / "task.json").exists():  # 886
+            return cls.load(task_id)  # 887
+        task = cls.create(goal, requirements)  # 888
+        task.id = task_id  # 固定 id，让第二次运行能找到同一个任务  # 889
         return task                                                  # 893
 ```
 
@@ -1141,14 +1141,14 @@ workspace——serve 是多线程的，于是"另一个标签页点开别的会�
 ## 11.1 `record`（897–906）
 
 ```python
-    def record(self, kind: str, detail: str) -> None:                # 897
+    def record(self, kind: str, detail: str) -> None:  # 894
         """向历史追加一条事件，并刷新更新时间。"""
-        self.history.append({                                        # 899
-            "time": datetime.now().isoformat(timespec="seconds"),    # 901
-            "kind": kind,      # 如 user_input / tool_call / tool_result / final_answer  # 902
-            "detail": detail,                                       # 903
-        })                                                           # 274
-        self.updated_at = datetime.now().isoformat(timespec="seconds")  # 904
+        self.history.append({  # 896
+            "time": datetime.now().isoformat(timespec="seconds"),  # 898
+            "kind": kind,      # 如 user_input / tool_call / tool_result / final_answer  # 899
+            "detail": detail,  # 900
+        })                                                           # 904–905
+        self.updated_at = datetime.now().isoformat(timespec="seconds")  # 572
 ```
 
 **追加一条历史事件**。`kind` 取 `_KIND_LABELS` 里的值（user_input/tool_call/tool_result/final_answer/...）。
@@ -1159,26 +1159,26 @@ workspace——serve 是多线程的，于是"另一个标签页点开别的会�
 ## 11.2 `save`（919–964）
 
 ```python
-    def save(self) -> None:                                          # 919
+    def save(self) -> None:  # 916
         """把当前状态写到磁盘：task.json + report.md。…"""
-        directory = TASKS_ROOT / self.id                              # 937
-        directory.mkdir(parents=True, exist_ok=True)                  # 938
-        data = sanitize_surrogates(                                   # 940
-            json.dumps(asdict(self), ensure_ascii=False, indent=2)    # 941
+        directory = TASKS_ROOT / self.id  # 934
+        directory.mkdir(parents=True, exist_ok=True)  # 935
+        data = sanitize_surrogates(  # 937
+            json.dumps(asdict(self), ensure_ascii=False, indent=2)  # 938
         )                                                            # 942
-        report = sanitize_surrogates(self._render_report())           # 943
-        with _save_lock(self.id):                                     # 944
-            _write_atomic(directory / "task.json", data)              # 945
+        report = sanitize_surrogates(self._render_report())  # 940
+        with _save_lock(self.id):  # 941
+            _write_atomic(directory / "task.json", data)  # 942
             try:                                                      # 951
-                st = (directory / "task.json").stat()                 # 952
-                self._saved_sig = (st.st_mtime_ns, st.st_size)        # 953
-            except OSError:                                           # 954
-                self._saved_sig = None                                # 955
+                st = (directory / "task.json").stat()  # 949
+                self._saved_sig = (st.st_mtime_ns, st.st_size)  # 950
+            except OSError:  # 127
+                self._saved_sig = None  # 952
             try:                                                      # 956
-                _write_atomic(directory / "report.md", report)        # 957
-            except OSError as error:                                  # 958
-                self.record("maintenance", f"report.md 写入失败（{error}）…")  # 959–963
-            _cleanup_stale_tmp(directory)                             # 964
+                _write_atomic(directory / "report.md", report)  # 954
+            except OSError as error:  # 955
+                self.record("maintenance", f"report.md 写入失败（{error}）…")  # 956–960
+            _cleanup_stale_tmp(directory)  # 961
 ```
 
 **写到两个文件**：
@@ -1199,7 +1199,7 @@ workspace——serve 是多线程的，于是"另一个标签页点开别的会�
 ## 12.1 `context`（968–999）——给模型的任务上下文（⚠ 遗产）
 
 ```python
-    def context(self, last_n: int = 10) -> str:                      # 968
+    def context(self, last_n: int = 10) -> str:  # 965
         """生成给模型看的任务上下文（作为 system prompt 的一部分）。
 
         ⚠ 遗产·待处置（2026-09-11 遗产整治残留）：src/ 内**已无消费者**——
@@ -1208,21 +1208,21 @@ workspace——serve 是多线程的，于是"另一个标签页点开别的会�
         （Level 1 装配按域分化）一并裁定去留。
         """
         lines = ["# 当前任务"]                                        # 981
-        if self.goal:                                                # 982
-            lines.append(f"\n目标：{self.goal}")                       # 983
+        if self.goal:  # 386
+            lines.append(f"\n目标：{self.goal}")  # 980
         else:                                                        # 984
-            lines.append("\n目标：尚未明确。请在对话中逐步理解用户想做什么，…")  # 985–988
-        if self.requirements:                                        # 989
-            lines.append("\n## 需求\n" + "\n".join(f"- {r}" for r in self.requirements))  # 990
-        lines.append(f"\n状态：{self.status}")                         # 991
-        if self.summary:                                             # 992
-            lines.append("\n## 之前的进展摘要\n" + self.summary)       # 993
-        if self.history:                                              # 994
-            lines.append("\n## 最近发生\n" + "\n".join(               # 995
-                f"- [{e['time']}] {e['kind']}: {e['detail']}"          # 996
-                for e in self.history[-last_n:]                        # 997
+            lines.append("\n目标：尚未明确。请在对话中逐步理解用户想做什么，…")  # 981–984
+        if self.requirements:  # 986
+            lines.append("\n## 需求\n" + "\n".join(f"- {r}" for r in self.requirements))  # 987
+        lines.append(f"\n状态：{self.status}")  # 988
+        if self.summary:  # 989
+            lines.append("\n## 之前的进展摘要\n" + self.summary)  # 987
+        if self.history:  # 991
+            lines.append("\n## 最近发生\n" + "\n".join(  # 987
+                f"- [{e['time']}] {e['kind']}: {e['detail']}"  # 993
+                for e in self.history[-last_n:]  # 994
             ))                                                       # 998
-        return "\n".join(lines)                                       # 999
+        return "\n".join(lines)  # 996
 ```
 
 **⚠ 遗产·待处置**（971 注释）：src/ 内**已无消费者**——现行装配由 `cli/prompt.py::_system_prompt` 与
@@ -1231,28 +1231,28 @@ workspace——serve 是多线程的，于是"另一个标签页点开别的会�
 ## 12.2 `_render_report`（1001–1031）——人读的 report.md
 
 ```python
-    def _render_report(self) -> str:                                  # 1001
+    def _render_report(self) -> str:  # 998
         """渲染人类可读的 report.md。…"""
         lines = [                                                    # 1008
             f"# 任务报告：{self.id}",                                  # 1009
             "",                                                       # 1010
-            f"- **目标**：{self.goal}",                                # 1011
-            f"- **状态**：{self.status}",                              # 1012
-            f"- **创建时间**：{self.created_at}",                       # 1013
-            f"- **更新时间**：{self.updated_at}",                       # 1014
+            f"- **目标**：{self.goal}",  # 1008
+            f"- **状态**：{self.status}",  # 1009
+            f"- **创建时间**：{self.created_at}",  # 1010
+            f"- **更新时间**：{self.updated_at}",  # 1011
         ]                                                            # 1015
-        if self.requirements:                                        # 1016
-            lines.append("\n## 需求\n")                               # 1017
-            lines += [f"- {r}" for r in self.requirements]            # 1018
-        lines.append("\n## 计划（阶段 / 工作项）\n")                    # 1019
-        lines += self.todo_lines()                                    # 1020
-        lines.append("\n## 当前进展（AI 维护）\n")                      # 1021
-        lines.append(self.summary or "_尚无进展摘要。_")                # 1022
-        if self.history:                                              # 1023
-            lines.append("\n## 时间线\n")                              # 1024
-            lines += self._render_timeline(self.history)               # 1027
-            lines.append("\n> 各事件为单行摘要；未截断的工具返回原文见同目录 task.json。")  # 1028–1030
-        return "\n".join(lines) + "\n"                                # 1031
+        if self.requirements:  # 986
+            lines.append("\n## 需求\n")  # 987
+            lines += [f"- {r}" for r in self.requirements]  # 1015
+        lines.append("\n## 计划（阶段 / 工作项）\n")  # 987
+        lines += self.todo_lines()  # 1017
+        lines.append("\n## 当前进展（AI 维护）\n")  # 987
+        lines.append(self.summary or "_尚无进展摘要。_")  # 1019
+        if self.history:  # 991
+            lines.append("\n## 时间线\n")  # 987
+            lines += self._render_timeline(self.history)  # 1024
+            lines.append("\n> 各事件为单行摘要；未截断的工具返回原文见同目录 task.json。")  # 1026–1028
+        return "\n".join(lines) + "\n"  # 1028
 ```
 
 **report.md 是给人一眼看懂的**：目标/状态/计划/进展/时间线。**历史每个事件压成单行摘要**（完整内容在
@@ -1261,7 +1261,7 @@ task.json）。**时间线全量渲染**（不砍头部活动——否则"没头
 ## 12.3 `_render_timeline`（1033–1076）——时间线降噪
 
 ```python
-    def _render_timeline(self, events: list[dict]) -> list[str]:      # 1033
+    def _render_timeline(self, events: list[dict]) -> list[str]:  # 1030
         """把事件列表渲染成人类可读的时间线。
 
         两个降噪规则：
@@ -1269,35 +1269,35 @@ task.json）。**时间线全量渲染**（不砍头部活动——否则"没头
            "调了什么、成功没有"，而不是工具返回的内容原文；
         2. 其余每个事件压成一行（_one_line），避免多行内容冲垮列表。
         """
-        merged: list[str] = []                                       # 1041
+        merged: list[str] = []  # 1038
         i = 0                                                        # 1042
-        while i < len(events):                                       # 1043
-            event = events[i]                                        # 1044
-            time = event["time"]                                     # 1045
-            label = _KIND_LABELS.get(event["kind"], event["kind"])    # 1046
-            detail = _one_line(event["detail"])                      # 1047
-            if (event["kind"] == "tool_call"                          # 1049
-                    and i + 1 < len(events)                           # 1051
-                    and events[i + 1]["kind"] == "tool_result"):      # 1051
-                result_event = events[i + 1]                         # 1054
-                _, _, result = result_event["detail"].partition(" -> ")  # 1056
-                merged.append(                                       # 1057
-                    f"- `{time}` **{label}**：{detail}{self._result_tail(result)}"  # 1058
+        while i < len(events):  # 1040
+            event = events[i]  # 1041
+            time = event["time"]  # 1042
+            label = _KIND_LABELS.get(event["kind"], event["kind"])  # 1043
+            detail = _one_line(event["detail"])  # 1044
+            if (event["kind"] == "tool_call"                          # 1047
+                    and i + 1 < len(events)  # 1048
+                    and events[i + 1]["kind"] == "tool_result"):  # 1049
+                result_event = events[i + 1]  # 1051
+                _, _, result = result_event["detail"].partition(" -> ")  # 1053
+                merged.append(  # 348
+                    f"- `{time}` **{label}**：{detail}{self._result_tail(result)}"  # 1055
                 )                                                    # 1059
                 i += 2  # 结果事件已并入本行，跳过                       # 1060
                 continue                                              # 1061
-            if event["kind"] == "tool_result":                        # 1063
+            if event["kind"] == "tool_result":  # 1060
                 # 孤立的 tool_result：通常是因为"最近 N 条"窗口恰好切在
                 # 一对事件的中间，找不到配对的 tool_call。
-                name, _, result = event["detail"].partition(" -> ")   # 1067
-                merged.append(                                       # 1068
-                    f"- `{time}` **{label}**：{_one_line(name)}{self._result_tail(result)}"  # 1069
+                name, _, result = event["detail"].partition(" -> ")  # 1064
+                merged.append(  # 348
+                    f"- `{time}` **{label}**：{_one_line(name)}{self._result_tail(result)}"  # 1066
                 )                                                    # 1070
                 i += 1                                                # 1071
                 continue                                              # 1072
-            merged.append(f"- `{time}` **{label}**：{detail}")         # 1074
+            merged.append(f"- `{time}` **{label}**：{detail}")  # 1071
             i += 1                                                    # 1075
-        return merged                                                # 1076
+        return merged  # 1073
 ```
 
 **两个降噪规则**：
@@ -1310,17 +1310,17 @@ task.json）。**时间线全量渲染**（不砍头部活动——否则"没头
 
 ```python
     @staticmethod
-    def _result_tail(result: str) -> str:                             # 1079
+    def _result_tail(result: str) -> str:  # 1076
         """把工具结果文本转成给人看的一句话（错误原文/字数/短结果）。
 
         成败判定委托 `tools/status.py`（唯一权威）：此前是全文子串匹配，
         正文里出现"工具执行出错"等字样就报失败——读源码必中招。
         """
-        if result_status(result) != "ok":                             # 1085
-            return "，失败：" + _one_line(result, 80)                   # 1086
-        if len(result) > 60:                                         # 1087
-            return f"，返回 {len(result)} 字（详见 task.json）"          # 1088
-        return "，结果：" + _one_line(result, 60)                       # 1089
+        if result_status(result) != "ok":  # 1082
+            return "，失败：" + _one_line(result, 80)  # 1083
+        if len(result) > 60:  # 1084
+            return f"，返回 {len(result)} 字（详见 task.json）"  # 1085
+        return "，结果：" + _one_line(result, 60)  # 1086
 ```
 
 **成败判定委托 `tools/status.py`**（唯一权威，1082–1084）：此前是全文子串匹配（正文出现"工具执行出错"就报
@@ -1343,7 +1343,7 @@ task.json）。**时间线全量渲染**（不砍头部活动——否则"没头
 | `TaskState.close_items` | 301 | §7.2 | 结案（唯一匹配才移除） |
 | `TaskState.apply_patch` | 325 | §7.3 | 应用整理补丁 |
 | `TaskState.render` | 371 | §7.4 | 渲染成给模型看的文本 |
-| `_one_line` | 445 | §8.2 | 多行压一行 |
+| `_one_line` | 442 |
 | `Task.apply_state_patch` | 553 | §9.3 | 合并 state_patch 进持久字段 |
 | `Task.get_state` | 578 | §9.4 | 以 TaskState 读状态 |
 | `Task.plan_of` | 584 | §9.5 | 取某 agent 计划（引用） |

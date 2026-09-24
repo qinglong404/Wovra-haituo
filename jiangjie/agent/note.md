@@ -172,23 +172,23 @@ def _actions(round_: dict, start: int = 0, end: int | None = None) -> dict:  # 7
             if name:                                                # 90
                 tools[name] = tools.get(name, 0) + 1                # 91
             pending[str(call.get("id") or "")] = str(fn.get("arguments") or "")  # 92
-        if message.get("role") == "tool":                           # 93
-            args = pending.get(str(message.get("tool_call_id") or ""), "")  # 94
-            code = re.search(r"exit_code=(-?\d+)", str(message.get("content") or ""))  # 95
-            if code and code.group(1) != "0":                        # 96
-                cmd = re.search(r'"command"\s*:\s*"([^"]{0,50})', args)  # 97
-                nonzero.append(f"{cmd.group(1) if cmd else args[:30]}(exit={code.group(1)})")  # 98
-    for block in blocks_module.segment_round_by_file(round_):       # 99
-        if block.get("kind") != "file" or not block.get("file"):    # 100
+        if message.get("role") == "tool":  # 98
+            args = pending.get(str(message.get("tool_call_id") or ""), "")  # 99
+            code = re.search(r"exit_code=(-?\d+)", str(message.get("content") or ""))  # 100
+            if code and code.group(1) != "0":  # 101
+                cmd = re.search(r'"command"\s*:\s*"([^"]{0,50})', args)  # 102
+                nonzero.append(f"{cmd.group(1) if cmd else args[:30]}(exit={code.group(1)})")  # 103
+    for block in blocks_module.segment_round_by_file(round_):  # 104
+        if block.get("kind") != "file" or not block.get("file"):  # 105
             continue                                                # 101
-        if int(block.get("start") or 0) >= end or int(block.get("end") or 0) <= start:  # 102
+        if int(block.get("start") or 0) >= end or int(block.get("end") or 0) <= start:  # 107
             continue          # 块不与这一段相交                     # 103
-        ops = {str(o.get("op")) for o in (block.get("ops") or [])}  # 104
-        mark = "".join(sorted({                                      # 105
-            "write": "写", "edit": "改", "read": "读", "delete": "删",  # 106
-        }.get(op, "") for op in ops)) or "动"                        # 107
-        files[str(block["file"])] = mark                            # 108
-    return {"tools": tools, "files": files, "nonzero": nonzero}     # 109
+        ops = {str(o.get("op")) for o in (block.get("ops") or [])}  # 109
+        mark = "".join(sorted({  # 110
+            "write": "写", "edit": "改", "read": "读", "delete": "删",  # 111
+        }.get(op, "") for op in ops)) or "动"  # 112
+        files[str(block["file"])] = mark  # 113
+    return {"tools": tools, "files": files, "nonzero": nonzero}  # 114
 ```
 
 **动作清单三部分**：
@@ -210,38 +210,38 @@ def _actions(round_: dict, start: int = 0, end: int | None = None) -> dict:  # 7
 
 ```python
 def failure_hints(round_: dict, limit: int = _MAX_HINT,
-                  start: int = 0, end: int | None = None) -> list[tuple[str, str]]:  # 112–113
+                  start: int = 0, end: int | None = None) -> list[tuple[str, str]]:  # 118–119
     """失败候选（事件 ID, 文本）：把"回忆失败"降级成"核对候选"。切片同 `_actions`。"""
-    events = round_.get("events") or []                            # 115
-    end = len(events) if end is None else end                       # 116
-    out: list[tuple[str, str]] = []                                 # 117
-    calls: dict[str, str] = {}                                      # 118
-    for e in events[start:end]:                                     # 119
-        message = e.get("message") or {}                            # 120
-        for call in message.get("tool_calls") or []:                # 121
-            calls[str(call.get("id") or "")] = str((call.get("function") or {}).get("name") or "")  # 122
-        if message.get("role") != "tool":                           # 123
+    events = round_.get("events") or []  # 79
+    end = len(events) if end is None else end  # 80
+    out: list[tuple[str, str]] = []  # 122
+    calls: dict[str, str] = {}  # 123
+    for e in events[start:end]:  # 85
+        message = e.get("message") or {}  # 86
+        for call in message.get("tool_calls") or []:  # 87
+            calls[str(call.get("id") or "")] = str((call.get("function") or {}).get("name") or "")  # 127
+        if message.get("role") != "tool":  # 128
             continue                                                # 124
-        name = calls.get(str(message.get("tool_call_id") or ""), "")  # 125
-        text = str(message.get("content") or "")                    # 126
-        if name in _READ_LIKE:                                      # 127
-            if not re.search(r"路径越界|只允许访问|工具执行出错|被驳回|被拒绝", text):  # 128
+        name = calls.get(str(message.get("tool_call_id") or ""), "")  # 130
+        text = str(message.get("content") or "")  # 131
+        if name in _READ_LIKE:  # 132
+            if not re.search(r"路径越界|只允许访问|工具执行出错|被驳回|被拒绝", text):  # 133
                 continue                                            # 129
-        elif name.startswith(("run_command", "run_background")):    # 130
-            code = re.search(r"exit_code=(-?\d+)", text)            # 131
-            if not code or code.group(1) == "0":                    # 132
+        elif name.startswith(("run_command", "run_background")):  # 135
+            code = re.search(r"exit_code=(-?\d+)", text)  # 136
+            if not code or code.group(1) == "0":  # 137
                 continue                                            # 133
-        flat = text.replace("\n", " ")                              # 134
-        for label, pattern in _FAIL_SIGNS:                          # 135
-            hit = pattern.search(flat)                              # 136
+        flat = text.replace("\n", " ")  # 139
+        for label, pattern in _FAIL_SIGNS:  # 140
+            hit = pattern.search(flat)  # 141
             if not hit:                                             # 137
                 continue                                            # 138
-            snippet = flat[max(0, hit.start() - 20):hit.end() + 50].strip()  # 139
-            item = (str(e.get("id") or ""), f"{label}：{snippet}")   # 140
-            if item[1][:_HINT_CLIP] not in {x[1][:_HINT_CLIP] for x in out}:  # 141
-                out.append(item)                                    # 142
+            snippet = flat[max(0, hit.start() - 20):hit.end() + 50].strip()  # 144
+            item = (str(e.get("id") or ""), f"{label}：{snippet}")  # 145
+            if item[1][:_HINT_CLIP] not in {x[1][:_HINT_CLIP] for x in out}:  # 146
+                out.append(item)  # 147
             break                                                   # 143
-    return out[:limit]                                              # 144
+    return out[:limit]  # 149
 ```
 
 **把"回忆失败"降级成"核对候选"**（114 注释）：模型不用从上百 K 事件里回忆失败，只需核对代码给的候选。
@@ -257,14 +257,14 @@ def failure_hints(round_: dict, limit: int = _MAX_HINT,
 
 ```python
 def conclusion_draft(round_: dict, limit: int = _DRAFT_CHARS,
-                     start: int = 0, end: int | None = None) -> str:  # 147–148
+                     start: int = 0, end: int | None = None) -> str:  # 153–154
     """结论草稿：这一段里的最终回答首段（模型改写，不照抄）。"""
-    events = round_.get("events") or []                             # 150
-    end = len(events) if end is None else end                        # 151
-    for e in reversed(events[start:end]):                            # 152
-        if e.get("type") == "final_answer":                          # 153
-            text = str((e.get("message") or {}).get("content") or "").replace("\n", " ").strip()  # 154
-            return text[:limit] + ("…" if len(text) > limit else "")  # 155
+    events = round_.get("events") or []  # 79
+    end = len(events) if end is None else end  # 80
+    for e in reversed(events[start:end]):  # 157
+        if e.get("type") == "final_answer":  # 158
+            text = str((e.get("message") or {}).get("content") or "").replace("\n", " ").strip()  # 159
+            return text[:limit] + ("…" if len(text) > limit else "")  # 160
     return ""                                                       # 156
 ```
 
@@ -279,17 +279,17 @@ def executor_segments(round_: dict, lookup: dict | None = None) -> list[dict]:  
     一轮由多家执行时（`route_to` 换手），谁是哪一段由事件流本身给出——不必在轮上
     另存交接锚点（§views）。返回 `[{executor, start, end, index, total}]`。
     """
-    owners = views_module.event_owners(round_, lookup or {})         # 166
-    out: list[dict] = []                                            # 167
-    for i, owner in enumerate(owners):                               # 168
-        name = str(owner or "Main")                                  # 169
-        if out and out[-1]["executor"] == name:                      # 170
-            out[-1]["end"] = i + 1                                   # 171
+    owners = views_module.event_owners(round_, lookup or {})  # 171
+    out: list[dict] = []  # 172
+    for i, owner in enumerate(owners):  # 173
+        name = str(owner or "Main")  # 174
+        if out and out[-1]["executor"] == name:  # 175
+            out[-1]["end"] = i + 1  # 176
         else:                                                        # 172
-            out.append({"executor": name, "start": i, "end": i + 1})  # 173
-    total = len(out)                                                # 174
-    for i, seg in enumerate(out, 1):                                 # 175
-        seg["index"], seg["total"] = i, total                        # 176
+            out.append({"executor": name, "start": i, "end": i + 1})  # 178
+    total = len(out)  # 179
+    for i, seg in enumerate(out, 1):  # 180
+        seg["index"], seg["total"] = i, total  # 181
     return out                                                      # 177
 ```
 
@@ -300,20 +300,20 @@ def executor_segments(round_: dict, lookup: dict | None = None) -> list[dict]:  
 
 ```python
 def conclusion_tail(round_: dict, limit: int = _TAIL_CHARS,
-                    start: int = 0, end: int | None = None) -> str:  # 180–181
+                    start: int = 0, end: int | None = None) -> str:  # 153–154
     """这一段最终回答的**结尾**（最后 limit 字）——"我最后跟用户说了什么/问了他什么"。
 
     为什么单独给（2026-09-17 用户口径："注意处理好这种的前面连续性问题，防止脱节"）：
     结论草稿只取**开头**，而"等用户拍板"的话在**结尾**；取不到它，下一轮就接不上上一轮的话头
     （实测：结尾问"要不要让 B 合进去？"，下一轮却当成新活重新查）。
     """
-    events = round_.get("events") or []                             # 188
-    end = len(events) if end is None else end                        # 189
-    for e in reversed(events[start:end]):                            # 190
-        if e.get("type") != "final_answer":                          # 191
+    events = round_.get("events") or []  # 79
+    end = len(events) if end is None else end  # 80
+    for e in reversed(events[start:end]):  # 157
+        if e.get("type") != "final_answer":  # 196
             continue                                                 # 192
-        text = str((e.get("message") or {}).get("content") or "").replace("\n", " ").strip()  # 193
-        return text[-limit:]                                         # 194
+        text = str((e.get("message") or {}).get("content") or "").replace("\n", " ").strip()  # 159
+        return text[-limit:]  # 199
     return ""                                                       # 195
 ```
 
@@ -334,48 +334,48 @@ def anchor_lines(round_: dict, segment: dict | None = None) -> list[str]:  # 198
     `segment` 给定时只写**这一段**：动作清单、失败候选、结论草稿都只算这一段的事件
     （一轮多 agent 时，每段各自的交班记录）。
     """
-    seq = int(round_.get("seq") or 0)                               # 204
-    events = round_.get("events") or []                             # 205
-    start = int((segment or {}).get("start") or 0)                   # 206
-    end = (segment or {}).get("end")                                # 207
-    end = len(events) if end is None else int(end)                   # 208
-    executor = str((segment or {}).get("executor") or round_.get("active_view") or "Main")  # 209
-    head = f"R{seq}（执行者：{executor}）"                            # 210
-    if segment is not None and int(segment.get("total") or 1) > 1:   # 211
+    seq = int(round_.get("seq") or 0)  # 209
+    events = round_.get("events") or []  # 79
+    start = int((segment or {}).get("start") or 0)  # 211
+    end = (segment or {}).get("end")  # 212
+    end = len(events) if end is None else int(end)  # 213
+    executor = str((segment or {}).get("executor") or round_.get("active_view") or "Main")  # 214
+    head = f"R{seq}（执行者：{executor}）"  # 215
+    if segment is not None and int(segment.get("total") or 1) > 1:  # 216
         head += (f"　本回合第 {segment.get('index')}/{segment.get('total')} 段"
-                 f"（事件 {_event_span(events, start, end)}）——只写这一段")  # 212–213
-    lines = [head]                                                  # 214
-    for index, extra in _user_turn_items(round_):                    # 217
-        if index < 0 or (segment is not None and not (start <= index < end)):  # 218
+                 f"（事件 {_event_span(events, start, end)}）——只写这一段")  # 218–219
+    lines = [head]  # 219
+    for index, extra in _user_turn_items(round_):  # 222
+        if index < 0 or (segment is not None and not (start <= index < end)):  # 223
             continue                                                 # 219
-        lines.append(f"  轮内用户追加：{extra[:200]}")                 # 220
-    actions = _actions(round_, start, end)                           # 221
-    if not actions["tools"]:                                         # 222
-        lines.append("  无工具动作——一两句说完谈了什么、得出什么（不列清单、不抄草稿）")  # 223
+        lines.append(f"  轮内用户追加：{extra[:200]}")  # 225
+    actions = _actions(round_, start, end)  # 226
+    if not actions["tools"]:  # 227
+        lines.append("  无工具动作——一两句说完谈了什么、得出什么（不列清单、不抄草稿）")  # 228
     else:                                                            # 224
-        lines.append("  工具：" + "、".join(                           # 225
-            f"{name}×{count}" for name, count in sorted(actions["tools"].items())  # 226
+        lines.append("  工具：" + "、".join(  # 230
+            f"{name}×{count}" for name, count in sorted(actions["tools"].items())  # 231
         ))                                                           # 227
-        if actions["files"]:                                         # 228
-            lines.append("  文件：" + "；".join(                       # 229
-                f"{mark} {path}" for path, mark in list(actions["files"].items())[:12]  # 230
+        if actions["files"]:  # 233
+            lines.append("  文件：" + "；".join(  # 234
+                f"{mark} {path}" for path, mark in list(actions["files"].items())[:12]  # 235
             ))                                                       # 231
-        if actions["nonzero"]:                                       # 232
-            lines.append("  非零退出：" + "；".join(actions["nonzero"][:3]))  # 233
-        hints = failure_hints(round_, start=start, end=end)          # 234
+        if actions["nonzero"]:  # 237
+            lines.append("  非零退出：" + "；".join(actions["nonzero"][:3]))  # 238
+        hints = failure_hints(round_, start=start, end=end)  # 239
         if hints:                                                    # 235
-            lines.append("  失败候选（逐条核对，同类可合并）：")         # 236
-            lines += [f"    - 〔{eid}〕{text}" for eid, text in hints]  # 237
-    draft = conclusion_draft(                                        # 240
-        round_, limit=_DRAFT_CHARS if actions["tools"] else _DRAFT_CHARS_CHAT,  # 241
-        start=start, end=end,                                       # 242
+            lines.append("  失败候选（逐条核对，同类可合并）：")  # 241
+            lines += [f"    - 〔{eid}〕{text}" for eid, text in hints]  # 242
+    draft = conclusion_draft(  # 245
+        round_, limit=_DRAFT_CHARS if actions["tools"] else _DRAFT_CHARS_CHAT,  # 246
+        start=start, end=end,  # 247
     )                                                                # 243
     if draft:                                                        # 244
-        lines.append(f"  结论草稿（改写成一句话，别照抄）：{draft}")     # 245
-    tail = conclusion_tail(round_, start=start, end=end)             # 246
+        lines.append(f"  结论草稿（改写成一句话，别照抄）：{draft}")  # 250
+    tail = conclusion_tail(round_, start=start, end=end)  # 251
     if tail:                                                         # 247
-        lines.append(f"  结尾原话（若在等用户拍板，写进 awaiting_user）：{tail}")  # 248
-    return lines                                                     # 249
+        lines.append(f"  结尾原话（若在等用户拍板，写进 awaiting_user）：{tail}")  # 253
+    return lines  # 254
 ```
 
 **这是"给模型看的锚"**——喂进结算指令尾部，模型照着改写成交班记录。
@@ -396,22 +396,22 @@ def anchor_lines(round_: dict, segment: dict | None = None) -> list[str]:  # 198
 ```python
 def _event_span(events: list, start: int, end: int) -> str:         # 252
     """事件区间的 ID 写法（`R5-E12–R5-E20`）；空区间给"（无事件）"。 """
-    window = events[start:end]                                      # 254
-    if not window:                                                  # 255
-        return "无事件"                                              # 256
-    first = str(window[0].get("id") or "")                          # 257
-    last = str(window[-1].get("id") or "")                          # 258
-    return first if first == last else f"{first}–{last}"             # 259
+    window = events[start:end]  # 259
+    if not window:  # 260
+        return "无事件"  # 261
+    first = str(window[0].get("id") or "")  # 262
+    last = str(window[-1].get("id") or "")  # 263
+    return first if first == last else f"{first}–{last}"  # 264
 
 def seq_span(seqs: list[int]) -> str:                               # 262
     """轮号区间的人读写法：`R1–R8` / `R1、R3、R5`。"""
-    if not seqs:                                                     # 264
-        return "（空批）"                                            # 265
-    if len(seqs) == 1:                                               # 266
-        return f"R{seqs[0]}"                                         # 267
-    if seqs == list(range(seqs[0], seqs[-1] + 1)):                   # 268
-        return f"R{seqs[0]}–R{seqs[-1]}"                             # 269
-    return "、".join(f"R{s}" for s in seqs)                          # 270
+    if not seqs:  # 269
+        return "（空批）"  # 270
+    if len(seqs) == 1:  # 271
+        return f"R{seqs[0]}"  # 272
+    if seqs == list(range(seqs[0], seqs[-1] + 1)):  # 273
+        return f"R{seqs[0]}–R{seqs[-1]}"  # 274
+    return "、".join(f"R{s}" for s in seqs)  # 275
 ```
 
 **两个"人读写法"小工具**：事件区间（`R5-E12–R5-E20`）、轮号区间（连续给范围 `R1–R8`，不连续给列表）。
@@ -425,11 +425,11 @@ def batch_anchor_lines(batch: list[dict]) -> list[str]:             # 273
     分域后不再攒批——一轮一整理、一轮多 agent 就每段一条，锚由 `anchor_lines(r, seg)`
     单条给出（见 `maintenance._settle_note_call`）。
     """
-    lines = [f"这批 {len(batch)} 轮：{seq_span([int(r.get('seq') or 0) for r in batch])}"]  # 279
-    for r in batch:                                                  # 280
-        lines.append("")                                            # 281
-        lines += anchor_lines(r)                                     # 282
-    return lines                                                     # 283
+    lines = [f"这批 {len(batch)} 轮：{seq_span([int(r.get('seq') or 0) for r in batch])}"]  # 284
+    for r in batch:  # 285
+        lines.append("")  # 286
+        lines += anchor_lines(r)  # 287
+    return lines  # 254
 ```
 
 **分域前**的攒批锚：一批轮逐轮列出。**分域后不再攒批**（276–278）——一轮一整理、一轮多 agent 就每段一条。
@@ -440,7 +440,7 @@ def batch_anchor_lines(batch: list[dict]) -> list[str]:             # 273
 
 ```python
 def parse_notes(ordered: list, batch: list[dict],
-                segments: dict[int, dict] | None = None) -> tuple[list[dict], list[str]]:  # 286–287
+                segments: dict[int, dict] | None = None) -> tuple[list[dict], list[str]]:  # 292–293
     """从响应里取产物并按 seq 对上批次；返回 (产物, 诊断行)。硬门只判结构。
 
     "条数与轮号一一对应"由条目自己保证：没对上的轮**没有产物**，由调用方按
@@ -450,64 +450,64 @@ def parse_notes(ordered: list, batch: list[dict],
     （不让模型自报身份），产物里带上 `start`/`end` 便于分段归位。
     """
     raw = None                                                       # 296
-    for call in ordered or []:                                       # 297
-        if str(call.get("name") or "") != _SUBMIT_TOOL:               # 298
+    for call in ordered or []:  # 302
+        if str(call.get("name") or "") != _SUBMIT_TOOL:  # 303
             continue                                                 # 299
         try:                                                         # 300
-            raw = json.loads(call.get("arguments") or "")            # 301
-        except (TypeError, ValueError):                              # 302
-            return [], ["产物不是合法 JSON"]                          # 303
+            raw = json.loads(call.get("arguments") or "")  # 306
+        except (TypeError, ValueError):  # 307
+            return [], ["产物不是合法 JSON"]  # 308
         break                                                        # 304
-    if not isinstance(raw, dict):                                    # 305
-        return [], [f"没有调用 {_SUBMIT_TOOL}（没有产出）"]             # 306
-    items = raw.get("notes")                                         # 307
-    if not isinstance(items, list):                                  # 308
-        return [], ["notes 不是数组"]                                 # 309
-    ledger = raw.get("ledger_append") if isinstance(raw.get("ledger_append"), dict) else {}  # 310
-    by_seq = {int(r.get("seq") or 0): r for r in batch}               # 311
-    out: list[dict] = []                                             # 312
-    defects: list[str] = []                                          # 313
-    seen: set[int] = set()                                           # 314
-    for item in items:                                               # 315
-        if not isinstance(item, dict):                               # 316
-            defects.append("有一条产物不是对象")                        # 317
+    if not isinstance(raw, dict):  # 310
+        return [], [f"没有调用 {_SUBMIT_TOOL}（没有产出）"]  # 311
+    items = raw.get("notes")  # 312
+    if not isinstance(items, list):  # 313
+        return [], ["notes 不是数组"]  # 314
+    ledger = raw.get("ledger_append") if isinstance(raw.get("ledger_append"), dict) else {}  # 315
+    by_seq = {int(r.get("seq") or 0): r for r in batch}  # 316
+    out: list[dict] = []  # 172
+    defects: list[str] = []  # 318
+    seen: set[int] = set()  # 319
+    for item in items:  # 320
+        if not isinstance(item, dict):  # 321
+            defects.append("有一条产物不是对象")  # 322
             continue                                                 # 318
         try:                                                         # 319
-            seq = int(item.get("seq"))                               # 320
-        except (TypeError, ValueError):                              # 321
-            defects.append("有条产物的 seq 不是整数")                   # 322
+            seq = int(item.get("seq"))  # 325
+        except (TypeError, ValueError):  # 307
+            defects.append("有条产物的 seq 不是整数")  # 327
             continue                                                 # 323
-        round_ = by_seq.get(seq)                                     # 324
-        if round_ is None:                                           # 325
-            defects.append(f"产物里的 R{seq} 不在这批轮里")             # 326
+        round_ = by_seq.get(seq)  # 329
+        if round_ is None:  # 330
+            defects.append(f"产物里的 R{seq} 不在这批轮里")  # 331
             continue                                                 # 327
-        if seq in seen:                                              # 328
-            defects.append(f"R{seq} 有两条产物，取第一条")              # 329
+        if seq in seen:  # 333
+            defects.append(f"R{seq} 有两条产物，取第一条")  # 334
             continue                                                 # 330
-        sentence = str(item.get("sentence") or "").strip()           # 331
-        if not sentence:                                             # 332
-            defects.append(f"R{seq} 句子为空")                         # 333
+        sentence = str(item.get("sentence") or "").strip()  # 336
+        if not sentence:  # 337
+            defects.append(f"R{seq} 句子为空")  # 338
             continue                                                 # 334
-        seen.add(seq)                                                # 335
-        failures: list[dict] = []                                    # 336
-        for entry in item.get("failures") or []:                      # 337
-            if isinstance(entry, dict):                              # 338
-                text = str(entry.get("text") or "").strip()           # 339
-                evidence = str(entry.get("evidence") or "").strip()   # 340
+        seen.add(seq)  # 340
+        failures: list[dict] = []  # 341
+        for entry in item.get("failures") or []:  # 342
+            if isinstance(entry, dict):  # 343
+                text = str(entry.get("text") or "").strip()  # 344
+                evidence = str(entry.get("evidence") or "").strip()  # 345
             else:                                                     # 341
-                text, evidence = str(entry).strip(), ""               # 342
+                text, evidence = str(entry).strip(), ""  # 347
             if text:                                                  # 343
-                failures.append({"text": text, "evidence": evidence})  # 344
-        seg = (segments or {}).get(seq)                               # 345
-        product = {"seq": seq, "sentence": sentence, "failures": failures,  # 346
-                   "awaiting_user": str(item.get("awaiting_user") or "").strip(),  # 347
-                   "ledger_append": ledger,                          # 348
-                   "executor": str((seg or {}).get("executor")       # 349
-                                   or round_.get("active_view") or "Main")}  # 350
-        if seg is not None:                                          # 351
-            product["start"], product["end"] = int(seg["start"]), int(seg["end"])  # 352
-        out.append(product)                                          # 353
-    return out, defects                                              # 354
+                failures.append({"text": text, "evidence": evidence})  # 349
+        seg = (segments or {}).get(seq)  # 350
+        product = {"seq": seq, "sentence": sentence, "failures": failures,  # 351
+                   "awaiting_user": str(item.get("awaiting_user") or "").strip(),  # 352
+                   "ledger_append": ledger,  # 353
+                   "executor": str((seg or {}).get("executor")  # 354
+                                   or round_.get("active_view") or "Main")}  # 355
+        if seg is not None:  # 356
+            product["start"], product["end"] = int(seg["start"]), int(seg["end"])  # 357
+        out.append(product)  # 358
+    return out, defects  # 359
 ```
 
 **从响应取产物并按 seq 对上批次**，返回 `(产物, 诊断行)`。**硬门只判结构**（288 注释）：有产物 / seq 在批次里 / 句子非空——**内容正确性走软档**（`soft_defects`，§9）。
@@ -541,12 +541,12 @@ _LEDGER_FIELDS = ("constraints", "decisions", "known_issues", "open_questions") 
 ```python
 def core_text(text: str) -> str:                                    # 362
     """去掉来源戳后的正文（去重、匹配、子串结案都按它比）。"""
-    return _STAMP_RE.sub("", str(text)).strip()                      # 364
+    return _STAMP_RE.sub("", str(text)).strip()  # 369
 
 def stamp_round(text: str) -> int:                                  # 367
     """从来源戳里读回合号（没有戳 → 0）。"""
-    hit = _STAMP_RE.search(str(text))                                # 369
-    return int(hit.group(1)) if hit else 0                           # 370
+    hit = _STAMP_RE.search(str(text))  # 374
+    return int(hit.group(1)) if hit else 0  # 375
 ```
 
 **两个"来源戳"工具**：`core_text` 去掉戳（去重/匹配/结案都按正文比）；`stamp_round` 读戳里的轮号。
@@ -555,64 +555,64 @@ def stamp_round(text: str) -> int:                                  # 367
 
 ```python
 def build_ledger_patch(ledger_append: dict, seq: int, executor: str,
-                       existing: dict) -> tuple[dict, list[str]]:   # 373–374
+                       existing: dict) -> tuple[dict, list[str]]:  # 379–380
     """把本轮产物的账本增量变成 `apply_state_patch` 的补丁（带来源戳、按正文去重）。
 
     结案（`closed`）在这里先过一道**越界保护**：只能结掉**更早轮次**留下的条目
     （戳里的轮号 < 本轮）——否则本轮就会把自己或别人刚写的条目删掉。
     返回 (patch, 留痕说明)。
     """
-    patch: dict = {}                                                # 381
-    notes: list[str] = []                                            # 382
-    merged: dict = {}                                                # 383
-    for field in _LEDGER_FIELDS:                                     # 384
-        items = (ledger_append or {}).get(field)                     # 385
-        if not isinstance(items, list):                              # 386
+    patch: dict = {}  # 386
+    notes: list[str] = []  # 387
+    merged: dict = {}  # 388
+    for field in _LEDGER_FIELDS:  # 389
+        items = (ledger_append or {}).get(field)  # 390
+        if not isinstance(items, list):  # 313
             continue                                                 # 387
-        have = {core_text(x) for x in (existing.get(field) or [])}    # 388
-        added: list[str] = []                                        # 389
-        for item in items:                                           # 390
-            core = core_text(item)                                   # 391
-            if not core or core in have:                             # 392
+        have = {core_text(x) for x in (existing.get(field) or [])}  # 393
+        added: list[str] = []  # 394
+        for item in items:  # 320
+            core = core_text(item)  # 396
+            if not core or core in have:  # 397
                 continue                                             # 393
-            have.add(core)                                           # 394
-            added.append(f"{core}（R{seq}·{executor}）")              # 395
+            have.add(core)  # 399
+            added.append(f"{core}（R{seq}·{executor}）")  # 400
         if added:                                                    # 396
-            merged[field] = added                                    # 397
+            merged[field] = added  # 402
     if merged:                                                       # 398
-        patch.update(merged)                                         # 399
-        notes.append("新增 " + "、".join(f"{k} {len(v)} 条" for k, v in merged.items()))  # 400
-    wanted = (ledger_append or {}).get("closed")                     # 401
-    if isinstance(wanted, list) and wanted:                          # 402
-        keep: list[dict] = []                                        # 403
-        for entry in wanted:                                         # 404
-            if not isinstance(entry, dict):                          # 405
+        patch.update(merged)  # 404
+        notes.append("新增 " + "、".join(f"{k} {len(v)} 条" for k, v in merged.items()))  # 405
+    wanted = (ledger_append or {}).get("closed")  # 406
+    if isinstance(wanted, list) and wanted:  # 407
+        keep: list[dict] = []  # 408
+        for entry in wanted:  # 409
+            if not isinstance(entry, dict):  # 410
                 continue                                             # 406
-            field = str(entry.get("field") or "").strip()            # 407
-            match = str(entry.get("match") or "").strip()            # 408
-            if field not in _LEDGER_FIELDS or not match:              # 409
+            field = str(entry.get("field") or "").strip()  # 412
+            match = str(entry.get("match") or "").strip()  # 413
+            if field not in _LEDGER_FIELDS or not match:  # 414
                 continue                                             # 410
-            hits = [x for x in (existing.get(field) or []) if match in x]  # 411
-            if not hits:                                             # 412
-                if any(match in x for x in merged.get(field) or []):  # 413
+            hits = [x for x in (existing.get(field) or []) if match in x]  # 416
+            if not hits:  # 417
+                if any(match in x for x in merged.get(field) or []):  # 418
                     notes.append(f"结案被拒（{field}：{match[:20]}）——本轮刚新增的条目，"
                                  "不能同轮结案")                       # 414–415
                 else:                                                # 416
-                    notes.append(f"结案未命中（{field}：{match[:20]}）——账本里没有这一段，不动")  # 417
+                    notes.append(f"结案未命中（{field}：{match[:20]}）——账本里没有这一段，不动")  # 422
                 continue                                             # 418
-            if len(hits) > 1:                                        # 419
-                notes.append(f"结案歧义（{field}：{match[:20]}）——命中 {len(hits)} 条，不动")  # 420
+            if len(hits) > 1:  # 424
+                notes.append(f"结案歧义（{field}：{match[:20]}）——命中 {len(hits)} 条，不动")  # 425
                 continue                                             # 421
-            owner_round = stamp_round(hits[0])                       # 422
-            if owner_round and owner_round >= seq:                   # 423
+            owner_round = stamp_round(hits[0])  # 427
+            if owner_round and owner_round >= seq:  # 428
                 notes.append(f"结案被拒（{field}：{match[:20]}）——该条来自 R{owner_round}，"
-                             f"不比本轮早；只允许结更早轮次的条目")       # 424–425
+                             f"不比本轮早；只允许结更早轮次的条目")  # 430–431
                 continue                                             # 426
-            keep.append({"field": field, "match": match})            # 427
+            keep.append({"field": field, "match": match})  # 432
         if keep:                                                     # 428
-            patch["closed"] = keep                                   # 429
-            notes.append(f"结案 {len(keep)} 条")                      # 430
-    return patch, notes                                              # 431
+            patch["closed"] = keep  # 434
+            notes.append(f"结案 {len(keep)} 条")  # 435
+    return patch, notes  # 436
 ```
 
 **把本轮产物的账本增量变成 `apply_state_patch` 的补丁**：
@@ -639,12 +639,12 @@ def build_ledger_patch(ledger_append: dict, seq: int, executor: str,
 ```python
 def user_slot(round_: dict) -> str:                                 # 434
     """该轮槽位的"用户侧"内容：**全部**用户发言逐字（轮头 ＋ 轮内追加）。"""
-    turns = user_turns(round_)                                      # 436
-    if not turns:                                                    # 437
-        return "（本轮无用户发言）"                                    # 438
-    lines = [f"👤 {turns[0]}"]                                       # 439
-    lines += [f"👤（轮内追加）{t}" for t in turns[1:]]                 # 440
-    return "\n".join(lines)                                         # 441
+    turns = user_turns(round_)  # 441
+    if not turns:  # 442
+        return "（本轮无用户发言）"  # 443
+    lines = [f"👤 {turns[0]}"]  # 444
+    lines += [f"👤（轮内追加）{t}" for t in turns[1:]]  # 445
+    return "\n".join(lines)  # 446
 ```
 
 **槽位的"用户侧"内容**：全部用户发言逐字（轮头 + 轮内追加），每行加 `👤` 前缀。**`assembly.folded_messages` 的
@@ -658,14 +658,14 @@ def note_segments(round_: dict) -> list[dict]:                      # 444
 
     兼容两种形态：`note_segments`（分段落地，带 `start`/`end`）与早先的单条 `note`。
     """
-    segs = round_.get("note_segments")                              # 449
-    if isinstance(segs, list) and segs:                             # 450
-        return sorted(                                               # 451
-            [s for s in segs if isinstance(s, dict) and str(s.get("sentence") or "").strip()],  # 452
-            key=lambda x: int(x.get("start") or 0),                  # 453
+    segs = round_.get("note_segments")  # 454
+    if isinstance(segs, list) and segs:  # 455
+        return sorted(  # 456
+            [s for s in segs if isinstance(s, dict) and str(s.get("sentence") or "").strip()],  # 457
+            key=lambda x: int(x.get("start") or 0),  # 458
         )                                                           # 454
-    note = round_.get("note")                                       # 455
-    return [note] if isinstance(note, dict) and str(note.get("sentence") or "").strip() else []  # 456
+    note = round_.get("note")  # 460
+    return [note] if isinstance(note, dict) and str(note.get("sentence") or "").strip() else []  # 461
 ```
 
 **兼容两种形态**：`note_segments`（分段落地，带 `start`/`end`，按 start 排序）或早先的单条 `note`。
@@ -679,21 +679,21 @@ def render_note(round_: dict) -> str:                               # 459
 
     一轮多 agent 时**分段拼接**：每段一行，按事件顺序。
     """
-    lines: list[str] = []                                           # 464
-    for seg in note_segments(round_):                                # 465
-        head = f"[R{round_.get('seq')}]"                             # 466
-        executor = str(seg.get("executor") or "")                    # 467
-        if executor and executor != "Main":                          # 468
-            head += f"〔{executor}〕"                                 # 469
-        lines.append(f"{head} {seg.get('sentence') or ''}")          # 470
-        awaiting = str(seg.get("awaiting_user") or "").strip()       # 471
-        if awaiting:                                                 # 472
+    lines: list[str] = []  # 469
+    for seg in note_segments(round_):  # 470
+        head = f"[R{round_.get('seq')}]"  # 471
+        executor = str(seg.get("executor") or "")  # 472
+        if executor and executor != "Main":  # 473
+            head += f"〔{executor}〕"  # 474
+        lines.append(f"{head} {seg.get('sentence') or ''}")  # 475
+        awaiting = str(seg.get("awaiting_user") or "").strip()  # 476
+        if awaiting:  # 477
             # **等你答复**：这一轮结尾把选项摆给用户了——下一轮隔着一句"话"也要接得上（防脱节）  # 473
-            lines.append(f"  ⏳ 等你答复：{awaiting}")                 # 474
-        for item in seg.get("failures") or []:                       # 475
-            evidence = str(item.get("evidence") or "")               # 476
-            lines.append(f"  ⚠ {item.get('text')}" + (f"　〔{evidence}〕" if evidence else ""))  # 477
-    return "\n".join(lines)                                          # 478
+            lines.append(f"  ⏳ 等你答复：{awaiting}")  # 479
+        for item in seg.get("failures") or []:  # 480
+            evidence = str(item.get("evidence") or "")  # 481
+            lines.append(f"  ⚠ {item.get('text')}" + (f"　〔{evidence}〕" if evidence else ""))  # 482
+    return "\n".join(lines)  # 446
 ```
 
 **段落档**：`[R{n}]〔执行者〕一句话` + 失败行。**执行者非 Main 才显示**（468）。每段一行按事件顺序。
@@ -708,11 +708,11 @@ def folded_messages(round_: dict) -> list[dict]:                    # 481
     * **一级**（写成了段落）：用户原话逐字（含轮内追加）＋ 一段话 ＋ 失败行；
     * **二级**（`folded = "users"`，折叠产物）：**只留用户输入**——细节要时再展开。
     """
-    if str(round_.get("folded") or "") == "users":                   # 488
-        return [{"role": "user", "content": user_slot(round_)}]      # 489
+    if str(round_.get("folded") or "") == "users":  # 493
+        return [{"role": "user", "content": user_slot(round_)}]  # 494
     return [                                                        # 490
-        {"role": "user", "content": user_slot(round_)},              # 491
-        {"role": "assistant", "content": render_note(round_)},       # 492
+        {"role": "user", "content": user_slot(round_)},  # 496
+        {"role": "assistant", "content": render_note(round_)},  # 497
     ]                                                               # 493
 ```
 
@@ -728,11 +728,11 @@ def folded_messages(round_: dict) -> list[dict]:                    # 481
 ```python
 def est_user_only_tokens(round_: dict) -> int:                      # 496
     """二级形态（只留用户输入）的体量——折叠选轮时算差值用。"""
-    return tokens_module.estimate(user_slot(round_))                # 498
+    return tokens_module.estimate(user_slot(round_))  # 503
 
 def est_note_tokens(round_: dict) -> int:                           # 501
     """该轮折成段落后的体量估算（用户侧逐字原话 ＋ 段落）。"""
-    return tokens_module.estimate(user_slot(round_)) + tokens_module.estimate(render_note(round_))  # 503
+    return tokens_module.estimate(user_slot(round_)) + tokens_module.estimate(render_note(round_))  # 508
 ```
 
 **折叠选轮时算差值用**：`maintenance._fold_window_plan` 用它算"折这一轮能省多少 token"。
@@ -744,33 +744,33 @@ def est_note_tokens(round_: dict) -> int:                           # 501
 ```python
 def soft_defects(note: dict, round_: dict, segment: dict | None = None) -> list[str]:  # 506
     """软档：内容正确性（只留痕，不拦）。提到这一段没出现过的路径/工具、证据 ID 不存在。"""
-    out: list[str] = []                                             # 508
-    text = note["sentence"] + " " + " ".join(f["text"] for f in note["failures"])  # 509
-    events = round_.get("events") or []                             # 510
-    start = int(note.get("start", (segment or {}).get("start") or 0))  # 511
-    end = int(note.get("end", (segment or {}).get("end") or len(events)))  # 512
-    scope = events[start:end] if segment is not None or note.get("start") is not None else events  # 513
-    allowed_paths = {                                               # 514
+    out: list[str] = []  # 513
+    text = note["sentence"] + " " + " ".join(f["text"] for f in note["failures"])  # 514
+    events = round_.get("events") or []  # 79
+    start = int(note.get("start", (segment or {}).get("start") or 0))  # 516
+    end = int(note.get("end", (segment or {}).get("end") or len(events)))  # 517
+    scope = events[start:end] if segment is not None or note.get("start") is not None else events  # 518
+    allowed_paths = {  # 519
         m.group(0)                                                  # 515
-        for m in _PATH_RE.finditer(json.dumps(scope, ensure_ascii=False))  # 516
+        for m in _PATH_RE.finditer(json.dumps(scope, ensure_ascii=False))  # 521
     }                                                               # 517
-    def known_path(token: str) -> bool:                             # 519
-        if any(a == token or a.endswith("/" + token) for a in allowed_paths):  # 520
+    def known_path(token: str) -> bool:  # 524
+        if any(a == token or a.endswith("/" + token) for a in allowed_paths):  # 525
             return True                                             # 521
-        return all(any(a == part or a.endswith("/" + part) for a in allowed_paths)  # 522
-                   for part in token.split("/") if part)            # 523
-    for token in {m.group(0) for m in _PATH_RE.finditer(text)}:       # 525
-        if not known_path(token):                                    # 526
-            out.append(f"提到本轮没出现过的路径 `{token}`")           # 527
-    tools = set(_actions(round_, start, end)["tools"])               # 528
-    for name in ("run_command", "write_file", "edit_file", "list_background",  # 529
-                 "stop_background", "web_search", "search_files"):   # 530
-        if name in text and name not in tools:                       # 531
-            out.append(f"提到本轮没调用的工具 `{name}`")              # 532
-    ids = {str(e.get("id") or "") for e in scope}                    # 533
-    for item in note["failures"]:                                    # 534
-        if item["evidence"] and item["evidence"] not in ids:          # 535
-            out.append(f"证据 ID 不存在于本轮 `{item['evidence']}`")    # 536
+        return all(any(a == part or a.endswith("/" + part) for a in allowed_paths)  # 527
+                   for part in token.split("/") if part)  # 528
+    for token in {m.group(0) for m in _PATH_RE.finditer(text)}:  # 530
+        if not known_path(token):  # 531
+            out.append(f"提到本轮没出现过的路径 `{token}`")  # 532
+    tools = set(_actions(round_, start, end)["tools"])  # 533
+    for name in ("run_command", "write_file", "edit_file", "list_background",  # 534
+                 "stop_background", "web_search", "search_files"):  # 535
+        if name in text and name not in tools:  # 536
+            out.append(f"提到本轮没调用的工具 `{name}`")  # 537
+    ids = {str(e.get("id") or "") for e in scope}  # 538
+    for item in note["failures"]:  # 539
+        if item["evidence"] and item["evidence"] not in ids:  # 540
+            out.append(f"证据 ID 不存在于本轮 `{item['evidence']}`")  # 541
     return out                                                      # 537
 ```
 
@@ -790,25 +790,25 @@ def soft_defects(note: dict, round_: dict, segment: dict | None = None) -> list[
 | `_user_turn_items` | 48 | §2.1 | 用户发言 + 位置（去重/去信封） |
 | `user_turns` | 69 | §2.2 | 全部用户发言逐字 |
 | `_actions` | 74 | §3 | 动作清单（工具×次数/文件/非零退出） |
-| `failure_hints` | 112 | §4.1 | 失败候选（回忆→核对） |
-| `conclusion_draft` | 147 | §4.2 | 结论草稿（开头） |
-| `executor_segments` | 159 | §4.3 | 执行者分段（机械派生） |
-| `conclusion_tail` | 180 | §4.4 | 结尾原话（防脱节） |
-| `anchor_lines` | 198 | §5.1 | 给结算调用的锚 |
-| `_event_span` | 252 | §5.2 | 事件区间写法 |
-| `seq_span` | 262 | §5.2 | 轮号区间写法 |
-| `batch_anchor_lines` | 273 | §5.3 | 分域前攒批锚 |
-| `parse_notes` | 286 | §6 | 取产物按 seq 对上批次 |
-| `core_text` | 362 | §7.2 | 去来源戳 |
-| `stamp_round` | 367 | §7.2 | 读来源戳轮号 |
-| `build_ledger_patch` | 373 | §7.3 | 账本增量 → 补丁（带越界保护） |
-| `user_slot` | 434 | §8.1 | 槽位用户侧 |
-| `note_segments` | 444 | §8.2 | 已落地段落 |
-| `render_note` | 459 | §8.3 | 段落档渲染 |
-| `folded_messages` | 481 | §8.4 | 折过的轮两级形态 |
-| `est_user_only_tokens` | 496 | §8.5 | 二级形态体量 |
-| `est_note_tokens` | 501 | §8.5 | 段落形态体量 |
-| `soft_defects` | 506 | §9 | 内容软校验 |
+| `failure_hints` | 117 |
+| `conclusion_draft` | 152 |
+| `executor_segments` | 164 |
+| `conclusion_tail` | 185 |
+| `anchor_lines` | 203 |
+| `_event_span` | 257 |
+| `seq_span` | 267 |
+| `batch_anchor_lines` | 278 |
+| `parse_notes` | 291 |
+| `core_text` | 367 |
+| `stamp_round` | 372 |
+| `build_ledger_patch` | 378 |
+| `user_slot` | 439 |
+| `note_segments` | 449 |
+| `render_note` | 464 |
+| `folded_messages` | 486 |
+| `est_user_only_tokens` | 501 |
+| `est_note_tokens` | 506 |
+| `soft_defects` | 511 |
 
 ---
 

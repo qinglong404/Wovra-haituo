@@ -14,7 +14,7 @@
 | §3 正文提取 | 272–437 | 编码探测、密度打分 `_html_to_text`、表格扁平化、内容协商（markdown/llms.txt） |
 | §4 web_fetch | 440–590 | 抓取主流程 + TinyFish/Firecrawl 兜底 + `_render_fetch` 渲染 |
 | §5 相关性判定 | 592–760 | 停用词、广告识别、`_relevant`、DDG 本地通道解析 |
-| §6 检索 API | 763–1053 | 七家供应商注册表、轮换顺序、`_api_search`、`_screen_local`、`web_search` |
+| §6 检索 API | 763–1066 | 七家供应商注册表、轮换顺序、`_api_search`、`_screen_local`、`web_search` |
 | §7 云浏览器自动化 | 1069–1182 | `web_automate`（SSE 流式、协作式中断） |
 
 ## 0. 角色与调用关系
@@ -59,17 +59,17 @@
 | `_block_text_density` | 324 | `(block: str) -> float` | 正文密度（0–1）：可见文本里"非链接"占比 × 短块衰减 | 2026-09-15 改口径（P0 缺陷）：旧公式分母含标签与内联样式——厂商文档 Modbus 寄存器表每格带 `style="padding:4px"`，密度落到 0.07 被整张丢弃。新口径度量"像不像导航"（链接密集），分母 = 可见文本长度。短块衰减只压 1–2 字碎片（"•"），不再压短标题（`<h1>渲染标题</h1>` 正是要读的内容） |
 | `_html_to_text` | 346 | `(raw: bytes, ctype: str = "") -> str` | 正文提取：按正文密度打分（去导航/页脚），零依赖 | ① 内容协商拿到的干净文本优先，不走这里；② 按块级标签切段逐段打分（`_BLOCK_TAGS` 必须含 nav/header/footer/aside/li，301——纯链接块单独切出来才能按链接占比判掉），**打分必须在原始片段上做**（剥成文本后链接信息就没了，导航块会被误判成正文）；③ 表结构扁平化（`<table>` 内标签换空串）——寄存器表不会连成一片。打分全不过（极端页面）退回粗剥标签 |
 | `_preserve_tables` | 383 | `(text: str) -> list[str]` | 把 `<table>…</table>` 摘出来扁平化 | 表格是信息密度最高、最容易被"按块打分"整块丢掉的形态（Modbus 寄存器表全丢的教训）。单元格标签换空串 → 每格自然占一行；返回列表元素以 `\x00` 开头的是已扁平化的表格文本 |
-| `_fetch_with_accept` | 411 | `(url: str, timeout: int = 30) -> tuple[str, str] | None` | 内容协商：先探 `Accept: text/markdown`（crawl4ai 同款） | 站点支持时直接返回干净 Markdown 绕过 HTML 解析；返回 (内容, 描述) 或 None；SSRF 校验在调用前已做，重定向仍逐跳校验 |
-| `_llms_txt_url` | 428 | `(url: str) -> str | None` | 取站点的 `/llms.txt` 候选地址 | 只在根路径 URL 上探（llms.txt 是站点级约定挂在域名根），避免对每个深层页多发一次请求 |
+| `_fetch_with_accept` | 411 | `(url: str, timeout: int = 30) -> tuple[str, str] | None` | 内容协商：请求不带 Accept 头，仅当响应 Content-Type 为 text/markdown/text/x-markdown 时直接返回干净 Markdown | 站点支持时直接返回干净 Markdown 绕过 HTML 解析；返回 (内容, 描述) 或 None；SSRF 校验在调用前已做，重定向仍逐跳校验 |
+| `_llms_txt_url` | 430 |
 
 ## 4. web_fetch（440–590）
 
 | 函数 | 行号 | 签名 | 一句话 | 关键行为 |
 |---|---|---|---|---|
-| `web_fetch` | 440 | `(url: str, max_chars: int = 0) -> str` | 抓取 http(s) 网页，去 HTML 标签返回正文文本 | 流程：SSRF 校验 → 抓取缓存命中即渲染 → ① 根页先探 `/llms.txt` → ② 目标页内容协商 → ③ 普通 HTML 抓取（8MB 上限）。正文太薄（默认 <200 字符，`WOVRA_FIRECRAWL_MIN_CHARS`）时按顺序问两个外部服务要 Markdown——**TinyFish Fetch 优先**（免费、能渲染 JS），没配/失败才落 Firecrawl（按次计费），用户口径：搜索 API 找 URL、抓取服务取内容，接在**同一次**调用里。`max_chars>0` 才截断；默认全量，真超限时渲染期就给出截断提示 + 落盘 |
-| `_tinyfish_fetch` | 513 | `(url: str) -> str | None` | 用 TinyFish Fetch 抓单页 Markdown（免费，能渲染 JS） | 与 Firecrawl 同类角色，但文档口径 "Fetch never draws from your wallet"（任何余额下免费），限流 150 URL/分、`ttl=0` 不吃缓存。排在同位置**前面**——付费那条降成最后手段 |
-| `_firecrawl_markdown` | 537 | `(url: str) -> str | None` | 用 Firecrawl 把单页转成干净 Markdown | 没配密钥或失败都返回 None（静默降级）。`/v2/scrape` + `onlyMainContent: True` |
-| `_render_fetch` | 559 | `(url: str, meta: str, body: str, budget: int, from_cache: bool = False) -> str` | 把完整正文渲染成给模型看的文本 | 2026-09-15：旧实现两处无法判断信息是否完整——① 只报"抓取 N 字节"（原始 HTML 体量不是正文）；② max_chars 砍掉的部分静默消失。现在都明写：源体量 → 截断提示（含落盘路径与取回方式）→ 按需取回。超长仍走 `limits.clip`，但截断提示在渲染期就给出 |
+| `web_fetch` | 442 |
+| `_tinyfish_fetch` | 515 |
+| `_firecrawl_markdown` | 539 |
+| `_render_fetch` | 561 |
 
 ## 5. 相关性判定（592–760）
 
@@ -77,30 +77,30 @@
 
 | 函数 | 行号 | 签名 | 一句话 | 关键行为 |
 |---|---|---|---|---|
-| `_query_terms` | 620 | `(query: str) -> tuple[set[str], set[str]]` | 查询词 → (中文词集合, 非中文词集合) | CJK 按整个连续串收（粗但有效） |
-| `_is_ad` | 647 | `(link: str) -> bool` | 结果链接是否是广告/推广或引擎自家壳页 | 特征（2026-09-15 实测）：DDG 广告 `duckduckgo.com/y.js?ad_domain=…`、Bing `bing.com/aclick`；引擎自家域兜底（对方换 help 路径就绕过路径名单） |
-| `_relevant` | 656 | `(query: str, title: str, snippet: str, url: str = "") -> bool` | 结果与查询词是否有词面重叠 | 中文整串出现才算命中、ASCII 词带边界正则；2 词命中即算相关。查询没有可用词（极短）不筛 |
-| `_format_results` | 680 | `(query: str, engine: str, rows: list, filtered: int = 0, note: str = "") -> str` | 结果行 → 给模型看的文本 | 可选前置提示 note（本地兜底时显式写"没做相关性保证"） |
-| `_search_ddg` | 693 | `(query: str, max_results: int) -> list | str` | 本地兜底通道：**只**打 DDG lite 一个端点 | 2026-09-16 改单端点 + 短超时（`WOVRA_LOCAL_SEARCH_TIMEOUT` 默认 5s，最坏约 10 秒——urllib 的 timeout 实测按连接/读取各算一次）；原先 lite+html 双端点各 30s，DDG 抖动时一次失败要 **120s**。html 端点已被反爬拿下（HTTP 202 + 空壳页） |
-| `_parse_ddg` | 719 | `(html: str) -> list[tuple[str, str, str]]` | 解析 DDG 结果页（lite 与 html 两种结构都认） | 旧正则要求 `class` 在前、href 在后且双引号——lite 用单引号且顺序任意，一个都匹配不上。改成位置无关（href 与 class 顺序任意、引号单双都收） |
-| `_ddg_target` | 747 | `(href: str) -> str` | DDG 结果链接 → 真实目标 URL | 两种形态：`//duckduckgo.com/l/?uddg=<urlencoded>`（协议相对 + 跳转壳）与直接 `https://…`；补 `https:` 前缀再 `_unwrap_redirect` |
+| `_query_terms` | 622 |
+| `_is_ad` | 649 |
+| `_relevant` | 658 |
+| `_format_results` | 682 |
+| `_search_ddg` | 695 |
+| `_parse_ddg` | 721 |
+| `_ddg_target` | 749 |
 
-## 6. 检索 API（763–1053）
+## 6. 检索 API（763–1066）
 
 设计（763–780）：七家支持——tavily / serper / exa / bocha（中文检索）/ serpapi / firecrawl / tinyfish（免费，30 次/分）。都只要一个密钥、都是 JSON over HTTPS、stdlib urllib 就够，**零新依赖**。供应商给的排序就是结论，**不再做词面相关性过滤**——那是本地兜底才需要的补丁。默认**随机**挑一家先试，失败换下一家，全都不行才本地兜底（用户口径 2026-09-16："其它默认随机选一个，如果失败换下一个。最后由本地保底"）——随机的意义是把调用摊到各家额度上。`Wovra_SEARCH_PROVIDER` 可以把某家钉在第一位（挂了仍会往后轮）。
 
 | 函数 | 行号 | 签名 | 一句话 | 关键行为 |
 |---|---|---|---|---|
-| `_ensure_dotenv` | 799 | `() -> None` | 懒加载仓库根 .env（与 llm.py 同一个文件、同幂等语义） | 工具读调用期环境变量，而 .env 由 llm.py 在导入期加载；脚本直接调 web_search 时那条路径可能没跑过。路径按**向上找 pyproject.toml** 定位不写死层数（本文件比 llm.py 深一层，写死 `parents[2]` 会指到 `src/`——实测踩到） |
-| `search_provider` | 824 | `() -> str` | 本次实际要用的检索供应商（**只用于展示**） | 显式指定优先；否则已配密钥里的第一家（按注册表顺序确定，探针打印口径一致） |
-| `_search_order` | 838 | `() -> list[str]` | 本次要依次尝试的供应商：显式指定排第一，其余已配密钥**随机**排后 | |
-| `_search_key` | 853 | `(provider: str) -> str` | 取某供应商的密钥（永不写进审计行或结果文本） | `_SEARCH_KEY_VARS`（781–791）里每个供应商按优先级试多个环境变量（`Wovra_SEARCH_KEY` 通用 + 各家专属 + 大写惯例名） |
-| `_http_json` | 863 | `(url: str, *, payload: dict | None = None, headers: dict | None = None) -> dict` | 发一次 JSON 请求（无 payload 走 GET，有则 POST） | 2MB 响应上限；HTTP 错误交给调用方翻译 |
-| `_api_rows` | 879 | `(provider: str, data: dict) -> list[tuple[str, str, str]]` | 供应商响应 → (标题, 链接, 摘要) | 各家字段名不同只在这一处适配（tavily results、serper organic、serpapi organic_results、bocha data.webPages.value、firecrawl data.web、tinyfish results、exa results）；`_clean` 去标签截 300 字符 |
-| `_api_search` | 916 | `(provider: str, query: str, max_results: int) -> list | str` | 调供应商检索：成功返回结果行，失败返回可读文本 | 未知供应商/没配密钥都给出可行动的提示；HTTP 错误码翻译（401 密钥无效、403 无权、429 配额/限流）；SerpAPI 密钥放**查询参数**是供应商约定（唯一这样做的后端），渲染只取结果不回显请求 URL 故密钥不进模型文本；tinyfish 的 domain_type/recency_minutes 等专属过滤暂未接上工具签名（签名一变就是一次前缀冷启） |
-| `_screen_local` | 982 | `(query, rows, max_results) -> tuple[list, int, str]` | 本地抓取结果筛选：(结果行, 剔除条数, 提示) | **硬动作只留一件：剔广告与引擎壳页**；词面相关性降级为**标注**——不够相关的行照给，但配显式警告"本地抓取没做相关性保证，**不要据此判定「网上没有资料」**"，判断权交回模型 |
-| `web_search` | 1009 | `(query: str, max_results: int = 8) -> str` | 网页搜索，返回标题、链接与摘要 | 审计 + 参数夹取（1–20）。缓存键 = 版本 + 通道类型（api/local）+ query——随机轮换下具体哪家服务不进键（换了家也还是"API 检索结果"）。只缓存成功结果，失败不缓存（否则一次限流会被记一小时）。API 全部失败 → DDG 兜底；全都没内容 → `_no_result_text` |
-| `_no_result_text` | 1056 | `(has_api: bool, signals: list[str]) -> str` | 所有通道都没内容时的说明 | 没配 API 时顺带告诉用户怎么配（列环境变量名），并给 web_fetch 直抓已知网址的替代做法 |
+| `_ensure_dotenv` | 801 |
+| `search_provider` | 826 |
+| `_search_order` | 840 |
+| `_search_key` | 855 |
+| `_http_json` | 865 |
+| `_api_rows` | 881 |
+| `_api_search` | 918 |
+| `_screen_local` | 984 |
+| `web_search` | 1011 |
+| `_no_result_text` | 1058 |
 
 ## 7. 云浏览器自动化（1069–1182）
 
@@ -108,9 +108,9 @@
 
 | 函数 | 行号 | 签名 | 一句话 | 关键行为 |
 |---|---|---|---|---|
-| `_sse_events` | 1083 | `(resp)` | 从 SSE 响应逐行解出 `data:` 事件 | 非 JSON 行直接跳过（心跳不占内存） |
-| `_render_automation` | 1097 | `(url, goal, event, trail, elapsed) -> str` | 把 COMPLETE 事件渲染成给模型看的文本 | 状态 + 耗时 + 步数 + 目标 + 页面；COMPLETED 给结果文本，否则给失败原因 + `profile_hint`（需要用户操作什么、setup_url） |
-| `web_automate` | 1122 | `(url: str, goal: str, max_duration_seconds: int = 300) -> str` | 用云浏览器按自然语言目标完成网页操作（TinyFish，**按步计费**） | SSRF 校验同 web_fetch；需 TinyFish 密钥（没配提示 + 指路 web_fetch）。`max_duration_seconds` 夹到 [30, 1800]。SSE 流中每次读到事件先查 `abort.abort_requested()`——停止本轮直接断开流并回报已走步数；PROGRESS 事件攒轨迹并审计；COMPLETE 渲染返回。HTTP 错误码翻译（402 = 余额不足，$0.016/步）。流结束没等到 COMPLETE → 回报已走轨迹。涉密页面不要用（内容经过对方基础设施） |
+| `_sse_events` | 1085 |
+| `_render_automation` | 1099 |
+| `web_automate` | 1124 |
 
 ## 附录：函数索引
 
@@ -136,9 +136,9 @@
 | `_block_text_density` | 324 | `_http_json` | 863 |
 | `_html_to_text` | 346 | `_api_rows` | 879 |
 | `_preserve_tables` | 383 | `_api_search` | 916 |
-| `_screen_local` | 982 | `web_search` | 1009 |
-| `_no_result_text` | 1056 | `_sse_events` | 1083 |
-| `_render_automation` | 1097 | `web_automate` | 1122 |
+| `_screen_local` | 984 |
+| `_no_result_text` | 1058 |
+| `_render_automation` | 1099 |
 
 关键常量：`_CACHE_DIR`（33）、`_CACHE_VERSION`（56）、`_FAKE_IP_NETS`（147）、`_WEB_UA`（141）、`_BLOCK_TAGS`（301）、`_STOPWORDS`（599）、`_AD_MARKERS`（631）、`_AD_HOSTNAMES`（641）、`_SEARCH_KEY_VARS`（781）、`_AGENT_ENDPOINT`（1077）、`_AGENT_MAX_SECONDS`（1080）。
 

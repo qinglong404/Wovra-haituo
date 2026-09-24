@@ -8,10 +8,13 @@
 >
 > **这一文件的角色**：把整理/分域产物机械展开成「每个域一份上下文材料」（纯函数、零 LLM）。
 > **V4 下的状态**：`build_views`/`view_for_domain`/`human_report` 这一半（按域重组视图）
-> **只被 `wovra views` 命令与体检仪器用**（V4 运行时不再按域重组）；**仍在运行时起作用**的：
+> **不再被运行时装配消费**，消费方是 `wovra views`/`wovra report`/`wovra maint` 命令与
+> 体检仪器（cli/main.py L61/L79 → `ui.report_view`/`ui.maint_view` → `_domain_view_lines`）；
+> **仍在运行时起作用**的：
 > `event_owners`/`round_step_segments`（执行者分段）、`executor_index_lines`（执行者索引）、
 > `files_by_domain`（路由文件命中）、`agent_ledger`/`stage_spans`/`stage_index`（账本派生）、
-> `ownership`（文件归属）、`view_watermarks`（分域水位）。
+> `ownership`（文件归属）、`view_watermarks`（分域水位——views.py:1112 仍调 `build_views`
+> 派生：V4 装配不再按域重组，但派生还在跑）。
 >
 > 配套：`jiangjie/README.md`（总纲，本篇是 E4）、`jiangjie/registry.md`（已读，归属体系）、
 > `jiangjie/agent/maintenance.md`（已读，`_view_assembly_watermarks` 调这里）。
@@ -156,7 +159,7 @@ def block_index(rounds: Iterable[dict]) -> dict[str, dict]:        # 173
 ```python
 def _tree_block_owners(domains: Iterable[dict]) -> dict[str, str]:  # 195
     """树里**显式挂载的块** → 归属视图名（零 LLM）。…"""
-    for d in domains or []:                                        # 207
+    for d in domains or []:  # 142
         target = MAIN_AGENT_ID if d.get("main_agent") else str(d["name"])  # 210
         for key in ("block_ids", "chat_block_ids", "user_block_ids"):  # 211
             for b in d.get(key) or []: …                            # 212–215
@@ -165,7 +168,7 @@ def _tree_block_owners(domains: Iterable[dict]) -> dict[str, str]:  # 195
 def _descendants_of(domains: Iterable[dict]) -> dict[str, set[str]]:  # 219
     """节点名 → 它的**全部后代**节点名（零 LLM，环/重名安全）。…"""
     kids: dict[str, list[str]] = {}                                # 226
-    for d in domains or []:                                        # 227
+    for d in domains or []:  # 142
         parent = str(d.get("parent") or "").strip()                # 230
         kids.setdefault(parent, []).append(str(d["name"]))         # 231
     out: dict[str, set[str]] = {}                                  # 232
@@ -173,7 +176,7 @@ def _descendants_of(domains: Iterable[dict]) -> dict[str, set[str]]:  # 219
         for child in kids.get(name, []):                           # 235
             if child in seen: continue          # 环保护             # 236–237
             seen.add(child); acc.add(child); walk(child, acc, seen)  # 238–240
-    for d in domains or []: …                                      # 242–246
+    for d in domains or []: …  # 142–146
     return out                                                     # 247
 ```
 
@@ -196,7 +199,7 @@ def ownership(domains, index) -> dict[str, str]:                   # 250–252
         if name: out[bid] = name; continue                          # 298–300
         if kind == "file": out[bid] = round_view or MAIN_AGENT_ID; continue  # 301–304
         if kind == "fallback": out[bid] = round_view or MAIN_AGENT_ID; continue  # 305–307
-        out[bid] = MAIN_AGENT_ID                                   # 308
+        out[bid] = MAIN_AGENT_ID  # 293
     return out                                                     # 309
 ```
 
@@ -224,7 +227,7 @@ def ownership(domains, index) -> dict[str, str]:                   # 250–252
 def coverage_gap(domains, rounds=None, index=None, owners=None) -> dict:  # 312–317
     """分域的**覆盖缺口**事实（零 LLM）——喂回分域分析的硬数据。…"""
     uncovered: list[str] = []                                      # 335
-    for bid, item in index.items():                                # 336
+    for bid, item in index.items():  # 284
         if kind != "file": continue                                # 337–339
         if not path or _match_domain(path, entries): continue      # 341–342
         if owners.get(bid) != MAIN_AGENT_ID: continue  # 已被接管    # 343–344
@@ -232,7 +235,7 @@ def coverage_gap(domains, rounds=None, index=None, owners=None) -> dict:  # 312�
     by_round: dict[int, set[str]] = {}                             # 347
     for bid, owner in owners.items():                              # 348
         if owner == MAIN_AGENT_ID: continue                        # 349–350
-        by_round.setdefault(seq, set()).add(str(owner))            # 354–358
+        by_round.setdefault(seq, set()).add(str(owner))  # 358–362
     return {"uncovered": sorted(uncovered), "overlapped_rounds": …, "round_domain_counts": …}  # 360–364
 ```
 
@@ -276,7 +279,7 @@ def _round_lines(r: dict) -> list[str]:                            # 429
 
 def _file_lines_and_count(pairs, ledger) -> list[str]:             # 444
     """折叠档的块行：文件名清单 + 块 ID + 「N 块已折叠」。…"""
-    return lines                                                   # 479
+    return lines  # 441
 ```
 
 - `_terse_block`：块一行重建（描述优先，digest 兜底）；
@@ -290,14 +293,14 @@ def view_blocks_by_round(rounds, domains, view_name, index=None, owners=None) ->
     """某视图的「命中轮」归堆（供装配用）。…"""
     main = str(view_name) == MAIN_AGENT_ID                         # 512
     subs = set() if main else _descendants_of(domains).get(str(view_name), set())  # 515
-    for bid, owner in owners.items():                              # 517
+    for bid, owner in owners.items():  # 348
         if main:
             if owner != MAIN_AGENT_ID: continue                    # 521–523
         elif owner != view_name and owner not in subs: continue    # 524–525
         if kind == "user": continue      # 用户块走第二遍            # 528–529
         rec = out.setdefault(seq, {"round": item["round"], "own_ids": [], "user_ids": []})  # 534–536
         rec["own_ids"].append(str(bid))                            # 538
-    for bid, item in index.items():       # 第二遍：用户块随命中轮进  # 542
+    for bid, item in index.items():       # 第二遍：用户块随命中轮进  # 284
         if kind != "user": continue                                # 543–544
         rec = out.get(seq)                                         # 549
         if rec is not None: rec["user_ids"].append(str(bid))       # 550–551
@@ -357,7 +360,7 @@ def executor_index_lines(rounds=None, *, limit_rounds=40, limit_files=6, limit_s
         for block in blocks_module.segment_round_by_file(r):       # 655
             who = owners[start] if 0 <= start < len(owners) else fallback  # 659
             mark = "改" if ops & {"write", "edit", "delete"} else "读"  # 661
-    return lines                                                   # 674
+    return lines  # 441
 ```
 
 **执行者索引**（事实态，与职责表声明态互补）：谁实际碰过哪些文件、在哪些轮。**不采信模型的说法**——
@@ -376,7 +379,7 @@ def _ledger_roster(domains, registry) -> tuple[list[dict], dict[str, str]]:  # 6
     for e in registry or []:                                       # 689
         if str(e.get("id") or "") == MAIN_AGENT_ID:                # 690
             main_display = str(e.get("name") or main_display)      # 691
-    roster.append({"id": MAIN_AGENT_ID, "name": MAIN_AGENT_ID, "view": MAIN_AGENT_ID, "display": main_display})  # 692–695
+    roster.append({"id": MAIN_AGENT_ID, "name": MAIN_AGENT_ID, "view": MAIN_AGENT_ID, "display": main_display})  # 715–718
     ...
     return roster, lookup                                          # 719
 ```
@@ -393,7 +396,7 @@ def stage_plan(rounds=None) -> dict:                               # 729
 def stage_index(r, plan) -> int:                                   # 755–757
     """该轮属于哪个阶段：0 = **分域前**，i≥1 = 第 i 次分域生效之后。…"""
     if seq and seq in carriers: return carriers.index(seq)         # 774–775
-    g = _round_generation_of(r)                                    # 776
+    g = _round_generation_of(r)  # 749
     if g > 0: return sum(1 for b in boundaries if b < g)           # 778
     return len(boundaries) if boundaries else (1 if carriers else 0)  # 779
 
@@ -428,12 +431,12 @@ def round_account(rounds=None, domains=None, registry=None) -> dict:  # 833–83
 def file_map_lines(rounds=None, registry=None) -> tuple[list[str], str]:  # 879–881
     """**文件地图**：每个文件一句话 + 签名（零 LLM）。…"""
     desc: dict[str, str] = {}                                      # 894
-    for e in registry or []:                                       # 895
+    for e in registry or []:  # 689
         desc.update({str(k): str(v) for k, v in (e.get("file_notes") or {}).items()})  # 897
-    for r in rounds or []:                                         # 899
-        for b in blocks_module.segment_round_by_file(r):           # 903
+    for r in rounds or []:  # 181
+        for b in blocks_module.segment_round_by_file(r):  # 185
             if file not in desc: desc[file] = …                    # 906–908
-    sig = hashlib.sha1("\n".join(lines).encode()).hexdigest()[:12]  # 922
+    sig = hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()[:12]  # 922
     return lines, sig                                              # 923
 ```
 
@@ -449,12 +452,14 @@ def file_map_lines(rounds=None, registry=None) -> tuple[list[str], str]:  # 879�
 ```python
 def agent_ledger(rounds=None, domains=None, registry=None) -> dict[str, dict]:  # 926–930
     """每个 agent 名下的**分域后活轮**（按落点）+ 步（按执行者）——派生，不落盘。…"""
-    for r in rounds:                                               # 988
+    for r in rounds:  # 741
         segs = round_step_segments(r, lookup)                      # 993
         for name, count in segs:                                   # 996
             rec_for(name)["steps"] += count                        # 997
+        for name, _count in segs[:-1]:                             # 999
+            rec_for(name)["handoffs"] += 1                         # 1000
         if stage_index(r, plan) == 0: continue                     # 1004–1005
-        landing = str(r.get("active_view") or "").strip()          # 1006
+        landing = str(r.get("active_view") or "").strip()  # 808
         if not landing: unassigned.append(seq); continue           # 1007–1009
         rec_for(str(lookup.get(landing) or landing))["seqs"].append(seq)  # 1010
     for entry in roster:                                           # 1029
@@ -467,6 +472,7 @@ def agent_ledger(rounds=None, domains=None, registry=None) -> dict[str, dict]:  
 **每个 agent 名下的分域后活轮 + 步**（派生，不落盘）。口径：
 - **轮**：R 号会话级唯一；分域前整段记不归 agent；分域后按落点（`active_view`）归；
 - **步**：按执行者（一轮可多家）；该轮的步不因后来被压缩而改（谁花的手是事实）；
+- **转出次数 handoffs**：每次换手算一次，记给**转出方**（`segs[:-1]`，一轮可转多次）；
 - `ctx_cur`/`ctx_peak`/`window` 是**观测**不是投影，从注册表条目读。
 
 ## 10.2 `files_by_domain`（1051–1077）
@@ -503,20 +509,20 @@ def view_for_domain(name, domains, index, owners, state, *, id_of=None, ledger=N
     """派生一个域的视图（纯数据，不装配）。…"""
     card: list[str] = [f"[职责域] {name}（{path_id}）"]              # 1156
     if node: …                                                      # 1157–1169
-    subs = _descendants_of(domains).get(str(name), set())           # 1175
-    per_seq: dict[int, dict] = {}                                   # 1176
-    for bid, owner in owners.items():                              # 1177
-        rec = per_seq.setdefault(seq, {"round": item["round"], "hit": [], "users": []})  # 1185
+    subs = _descendants_of(domains).get(str(name), set())  # 1179
+    per_seq: dict[int, dict] = {}  # 1180
+    for bid, owner in owners.items():  # 348
+        rec = per_seq.setdefault(seq, {"round": item["round"], "hit": [], "users": []})  # 1189
         if kind == "user": rec["users"].append((str(bid), item))   # 1187–1188
-        elif owner == name or owner in subs: rec["hit"].append(...)  # 1189–1190
-    keep_min = view_keep_min(...)                                   # 1197
-    for seq in sorted(per_seq):                                    # 1198
+        elif owner == name or owner in subs: rec["hit"].append(...)  # 1193–1194
+    keep_min = view_keep_min(...)  # 1201
+    for seq in sorted(per_seq):  # 1202
         if not rec["hit"]: continue   # 非本视图的轮：整轮不出现      # 1200–1201
-        lines = _round_lines(rec["round"])                         # 1203
-        for bid, item in sorted(rec["users"], ...): …               # 1205–1206
-        if is_folded(rec["round"], keep_min): …折叠                 # 1207–1209
+        lines = _round_lines(rec["round"])  # 1207
+        for bid, item in sorted(rec["users"], ...): …  # 1209–1210
+        if is_folded(rec["round"], keep_min): …折叠  # 1211–1213
         else: for bid, item in sorted(rec["hit"], ...): …           # 1211–1212
-        history.extend(lines)                                       # 1221
+        history.extend(lines)  # 1225
     if state is None: sharded = {}                                 # 1226–1227
     elif node is None: sharded = slice_state(state, [p for p, _n in entries], exclude=True)  # 1229
     else: sharded = slice_state(state, node.get("file_domains") or [])  # 1231
@@ -537,9 +543,9 @@ def view_for_domain(name, domains, index, owners, state, *, id_of=None, ledger=N
 ```python
 def build_views(rounds, state, domains=None, registry=None, ledger=None) -> dict:  # 1261–1267
     """派生**全部**域视图 + 完整性对账（纯函数）。…"""
-    domains = list(domains) if domains is not None else latest_domains(rounds)  # 1275
-    index = block_index(rounds)                                    # 1276
-    owners = ownership(domains, index)                             # 1277
+    domains = list(domains) if domains is not None else latest_domains(rounds)  # 955
+    index = block_index(rounds)  # 1280
+    owners = ownership(domains, index)  # 1281
     views = {nm: view_for_domain(nm, domains, index, owners, state, id_of=id_of, ledger=ledger) for nm in names}  # 1295–1300
     return {"views", "index", "owners", "domains", "completeness", "ledger", "account"}  # 1301–1310
 ```
@@ -555,7 +561,7 @@ def verify_completeness(index, owners, views) -> dict:             # 1313–1315
 
 def human_report(built, registry=None) -> list[str]:               # 1336–1337
     """域视图的人视图摘要（零 LLM；`wovra report` / `wovra maint` 共用）。…"""
-    return lines                                                   # 1369
+    return lines  # 441
 ```
 
 - `verify_completeness`：每个块至少落进一个视图（"彻底消失"是红色）；
@@ -597,6 +603,6 @@ def human_report(built, registry=None) -> list[str]:               # 1336–1337
 | `files_by_domain` | 1051 | §10.2 | 域内真实文件 |
 | `view_watermarks` | 1080 | §10.3 | 视图材料水位 |
 | `view_for_domain` | 1131 | §11 | 按域视图派生 |
-| `build_views` | 1261 | §12.1 | 全部域视图 |
-| `verify_completeness` | 1313 | §12.2 | 完整性对账 |
-| `human_report` | 1336 | §12.2 | 人视图摘要 |
+| `build_views` | 1265 |
+| `verify_completeness` | 1317 |
+| `human_report` | 1340 |
