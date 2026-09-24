@@ -786,24 +786,31 @@ def test_view_assembly_watermarks_uses_shared_bytes_under_v4(monkeypatch, tmp_pa
     fork 基线（已 fork）。此前这里仍调 `_assemble_view_messages`（旧的按域重切），
     于是 `B′` 比 `B` 还大——实测会话 20260918-165925-fe2e72：`B=32,287` 而
     `B′=134,510`，经济判据恒报"拆了更亏"，嵌套分域永远不可能发生。
+
+    **口径要与 `B` 一致（含 tools）**（2026-09-24）：`B`（`last_context_estimate`）
+    在 2026-09-24 起把 tools 数组也算进去了，而 `B′` 一度只算消息——两者相差的
+    恰好是 tools 那一份，`saved = B − B′` 于是**恒等于 tools**、经济判据退化成
+    "N 到某个数就永远判值得分"。故这里直接比 `B`（同一个量），而不是手搓一个
+    只算消息的中间值。
     """
     agent, _task = _two_domain_task(monkeypatch, tmp_path)
     domains = registry_module.latest_domains(agent.rounds)
-    shared = agent._estimate_messages(agent._assemble_messages(deliver=False))
+    agent._assemble_messages(deliver=False)      # 先建立 B（= 消息 + tools）
+    b_before = agent.last_context_estimate
     marks = agent._view_assembly_watermarks(domains, watermark=1)
 
     assert set(marks) >= {"甲", "乙"}
     for name in ("甲", "乙"):
         assert marks[name]["degraded"] is False, name
-        # 未 fork 的域与共享装配逐字节相同（不是被重切出来的那份）
-        assert marks[name]["tokens"] == shared, name
+        # 未 fork 的域与**共享装配同口径**（不是被重切出来的那份，也不许少算 tools）
+        assert marks[name]["tokens"] == b_before, name
         assert marks[name]["material_tokens"] > 0      # 材料口径仍留存对照
-    # fork 过的域量自己的基线（自己干的轮全量 ＋ 别人的轮段落）
+    # fork 过的域量自己的基线（自己干的轮全量 ＋ 别人的轮段落），同样含 tools
     _task.registry.append({"id": "A", "name": "甲", "files": ["a.txt"],
                            "status": "active", "forked_at": 1})
     after = agent._view_assembly_watermarks(domains, watermark=1)
-    assert after["甲"]["tokens"] == agent._estimate_messages(
-        agent._fork_baseline("甲", agent.rounds))
+    assert after["甲"]["tokens"] == (agent._estimate_messages(
+        agent._fork_baseline("甲", agent.rounds)) + agent._tools_tokens())
 
 
 def test_coverage_gap_reachable_from_agent_rounds(monkeypatch, tmp_path):
@@ -1351,3 +1358,26 @@ def test_split_failure_retries_then_gives_up(monkeypatch, tmp_path):
     _one_round()
     agent._maybe_split_v4()
     assert calls["n"] == before, "成功过后同指纹不该再投"
+
+
+def test_economics_is_not_degenerate_because_of_missing_tools_tokens(monkeypatch, tmp_path):
+    """经济判据不许因为"B′ 少算 tools"而退化成常数阈值（2026-09-24）。
+
+    上一轮我把 `B`（`last_context_estimate`）改成**含 tools 数组**，而
+    `_view_assembly_watermarks` 算的 `B′` 仍只算消息——于是
+    `saved = max(0, B − B′)` **恒等于 tools 那一份**（实测 5,444），
+    "拆了每轮省多少"完全没被量到，判据退化成"`N_future` 到某个数就永远判值得分"。
+    两处口径必须一致：V4 下未 fork 的域与共享装配是**同一个数**，`saved` 应为 0。
+    """
+    agent, _task = _two_domain_task(monkeypatch, tmp_path)
+    domains = registry_module.latest_domains(agent.rounds)
+    agent._assemble_messages(deliver=False)
+    b_before = agent.last_context_estimate
+    marks = agent._view_assembly_watermarks(domains, watermark=1)
+
+    b_prime = marks["甲"]["tokens"]
+    assert b_before == b_prime, (
+        f"B({b_before}) 与 B′({b_prime}) 口径不一致——差额 {b_before - b_prime:,} "
+        f"会整份算成'拆了省下的量'"
+    )
+    assert agent._tools_tokens() > 0, "tools 估算为 0，这条测试的前提不成立"

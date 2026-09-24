@@ -278,3 +278,39 @@ def test_llm_uses_model_default_reasoning_level():
          "models": [{"name": "m2", "reasoning": "high"}]}]})
     llm2 = LLM()
     assert llm2.reasoning_body() == {"reasoning_effort": "max"}
+
+
+def test_concurrent_upserts_do_not_lose_updates(tmp_path, monkeypatch):
+    """并发 `upsert` **不许丢更新**（2026-09-24，外部评审查出）。
+
+    原先 `load()` → 改 → `save()` 之间没有互斥，且 `save` 用**固定 tmp 名**
+    （`providers.json.tmp`）——两个写者互相截断、或撞 `PermissionError`。实测
+    4 线程各 30 次：54 次报"成功"，**只 22 条落盘、丢 32 条**，另 66 次
+    PermissionError。修法：读-改-写持 `atomicio.path_lock`，落盘走唯一 tmp。
+    """
+    import threading
+
+    from wovra import providers
+
+    monkeypatch.setenv("WOVRA_PROVIDERS_FILE", str(tmp_path / "providers.json"))
+    providers.save({"providers": [], "current": ""})
+
+    errors: list[str] = []
+
+    def work(tag: str) -> None:
+        for i in range(30):
+            try:
+                providers.upsert({"name": f"{tag}-{i}", "base_url": "https://x/v1",
+                                  "api_key": "k"})
+            except Exception as error:  # noqa: BLE001——收集起来看有没有异常
+                errors.append(type(error).__name__)
+
+    threads = [threading.Thread(target=work, args=(t,)) for t in "ABCD"]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    landed = len(providers.load()["providers"])
+    assert not errors, f"并发写抛异常：{errors[:5]}（共 {len(errors)} 次）"
+    assert landed == 120, f"丢了更新：落盘 {landed} 条，应为 120 条"

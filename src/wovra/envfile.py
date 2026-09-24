@@ -16,6 +16,8 @@ import os
 import re
 from pathlib import Path
 
+from . import atomicio
+
 # `KEY=值`；容忍 `export ` 前缀与键前后空白
 _KEY_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 _APPEND_MARK = "# —— 以下由前端配置页写入 ——"
@@ -97,20 +99,8 @@ def set_values(updates: dict[str, str], path: Path | None = None) -> list[str]:
             out.append(_APPEND_MARK + eol)
         out.extend(f"{k}={_quote(updates[k])}{eol}" for k in missing)
     data = "".join(out).encode("utf-8")
-    p.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        mode = p.stat().st_mode & 0o777
-    except OSError:
-        mode = 0o600
-    tmp = p.with_name(p.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    try:
-        os.write(fd, data)
-    finally:
-        os.close(fd)
-    os.replace(tmp, p)
-    try:
-        os.chmod(p, mode)
-    except OSError:
-        pass
+    # **走共用的原子写**（2026-09-24，外部评审查出）：原先这里也是固定 tmp 名
+    # （`p.name + ".tmp"`）——与 `providers.save` 同一个坑：两个写者互相截断、
+    # 或撞 `PermissionError`。两处现在都归到 `atomicio.write_atomic`。
+    atomicio.write_atomic(p, data)
     return sorted(hit | set(missing))

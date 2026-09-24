@@ -3324,18 +3324,25 @@ class _MaintenanceMixin:
             item["material_tokens"] = base
             item["tokens"] = base
             item["degraded"] = True
+            # **B′ 必须与 B 同口径**（2026-09-24，外部评审查出——这是我上一轮
+            # 自己引入的退化）：`B`（`last_context_estimate`）现在含
+            # `_tools_tokens()`，而这里只算 `_estimate_messages`——于是
+            # `saved = max(0, B − B′)` **恒等于 tools 那一份**（实测 5,444），
+            # 经济判据退化成"`N_future` 到某个数就永远判值得分"，与它想量的
+            # "拆了之后每轮省多少内容"**毫无关系**。两处都补上 tools。
+            tools_tokens = self._tools_tokens()
             try:
                 msgs = self._fork_baseline(name, self.rounds)
             except Exception:  # noqa: BLE001——派生失败退回材料口径（带标注）
                 msgs = None
             if msgs:
-                item["tokens"] = int(self._estimate_messages(msgs))
+                item["tokens"] = int(self._estimate_messages(msgs)) + tools_tokens
                 item["degraded"] = False
             else:
                 # 未 fork 的 agent → 与共享装配逐字节相同（不是"派生失败"）
                 try:
                     item["tokens"] = int(self._estimate_messages(
-                        self._assemble_messages(deliver=False)))
+                        self._assemble_messages(deliver=False))) + tools_tokens
                     item["degraded"] = False
                 except Exception:  # noqa: BLE001
                     # 刻意静默（2026-09-24 核实）：这条是**材料口径的降级路径**，

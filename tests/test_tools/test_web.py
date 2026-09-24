@@ -769,19 +769,36 @@ def test_web_automate_aborts_when_stop_is_requested(monkeypatch):
 
 
 def test_web_automate_refuses_internal_url_and_missing_key(monkeypatch):
-    """两道前置检查：内网地址（防 SSRF）与没配密钥时都给可行动的说明。"""
+    """两道前置检查：内网地址（防 SSRF）与没配密钥时都给可行动的说明。
+
+    **不许真的做 DNS**（2026-09-24 修 flake）：这个测试原先直接调
+    `web_automate("https://example.com/", …)`，而 `_assert_public_url` 里是
+    `socket.getaddrinfo`——**一次真网络调用**。网络抖动/无 DNS 时它返回
+    "无法解析主机…"，测试就在第 780 行假红（这正是那条"单跑绿、整套偶尔红"的
+    顺序依赖 flake 的真因：它根本不是顺序问题，是**网络依赖**）。
+    这里把 SSRF 判定换成桩，**保留它要验的"先拦内网、后查密钥"这个次序**。
+    """
     from wovra import tools as tools_module
 
     web = tools_module.web
     _clean_search_env(monkeypatch)
-    out = tools_module.web_automate("http://169.254.169.254/latest/meta-data/", "读元数据")
+    internal = "http://169.254.169.254/latest/meta-data/"
+    # 桩掉 SSRF 判定（只认这一个内网地址），既不做 DNS、又保住次序语义
+    monkeypatch.setattr(
+        web, "_assert_public_url",
+        lambda url: "拒绝访问内网/保留地址" if url == internal else None,
+    )
+    out = tools_module.web_automate(internal, "读元数据")
     assert "拒绝访问内网" in out                      # 未配密钥也先拦内网（不泄配置）
     out = tools_module.web_automate("https://example.com/", "读标题")
     assert "Wovra_TinyFish" in out and ".env.example" in out and "web_fetch" in out
     assert tools_module.web_automate("https://example.com/", "   ") != ""  # 空目标不炸
     monkeypatch.setenv("Wovra_TinyFish", "tf-key")
-    monkeypatch.setattr(web, "_assert_public_url", lambda url: None)
     assert "缺少 goal" in tools_module.web_automate("https://example.com/", "  ")
+
+    # SSRF 判定本身仍要有真覆盖（用 IP 字面量：`getaddrinfo` 对它是本地解析、
+    # 不碰网络，所以这里能安全地调真实现）
+    assert "拒绝访问内网" in web._assert_public_url(internal)
 
 
 def test_web_fetch_cache_hit_skips_network(monkeypatch, tmp_path):

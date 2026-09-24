@@ -199,3 +199,40 @@ def test_envfile_rejects_nothing_silently(tmp_path):
     assert envfile.load_pairs(p) == {"Wovra_MODEL": "m"}
     if os.name != "nt":
         assert (p.stat().st_mode & 0o777) == 0o600
+
+
+def test_atomic_write_survives_concurrent_writers(tmp_path):
+    """`atomicio.write_atomic` 并发写同一路径**不许互相截断**（2026-09-24）。
+
+    这条测的是**唯一 tmp 名**那一层（`providers` 的锁只管进程内，跨进程靠这个）。
+    固定 tmp 名时两个写者会开同一个文件、互相截断，还可能撞 `PermissionError`
+    ——实测 `providers.upsert` 4 线程 30 次丢 32 条就是这么来的。
+    """
+    import threading
+
+    from wovra import atomicio
+
+    target = tmp_path / "x.json"
+    errors: list[str] = []
+
+    def work(tag: str) -> None:
+        for i in range(40):
+            try:
+                atomicio.write_atomic(target, f'{{"tag":"{tag}","i":{i}}}')
+            except Exception as error:  # noqa: BLE001
+                errors.append(type(error).__name__)
+
+    threads = [threading.Thread(target=work, args=(t,)) for t in "ABCD"]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors, f"并发写抛异常：{errors[:5]}（共 {len(errors)} 次）"
+    # 落盘内容必须是**某一次完整的写**（不是两次写交织出来的半截）
+    import json
+    data = json.loads(target.read_text(encoding="utf-8"))
+    assert data["tag"] in "ABCD" and isinstance(data["i"], int), data
+    # 不留 tmp 垃圾
+    leftovers = [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+    assert not leftovers, f"留下半截 tmp：{leftovers}"

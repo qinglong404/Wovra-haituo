@@ -19,6 +19,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import atomicio
+
 # 思考等级（前端下拉）→ 实际发给端点的 effort。默认按 OpenAI 口径；
 # 渠道商可用 `effort_map` 整表覆盖（"让模型渠道商自己判断"）。
 OPENAI_EFFORT_MAP = {
@@ -194,7 +196,13 @@ def load() -> dict:
 
 
 def save(data: dict) -> None:
-    """原子落盘（同目录临时文件 + `os.replace`，权限 600——里面有密钥）。"""
+    """原子落盘（唯一临时文件 + `os.replace`，权限 600——里面有密钥）。
+
+    **不再自己拼固定 tmp 名**（2026-09-24，外部评审查出）：原先用
+    `path.name + ".tmp"`，两个写者同时进来会互相截断、后写者还可能撞
+    `PermissionError`——实测 4 线程各 30 次 `upsert` 丢 32 条。统一走
+    `atomicio.write_atomic`（唯一 tmp + 退避重试 + 半截清理）。
+    """
     path = providers_path()
     items = [_norm(p) for p in (data.get("providers") or [])]
     items = [p for p in items if p.get("id")]
@@ -204,18 +212,7 @@ def save(data: dict) -> None:
         current = items[0]["id"] if items else ""
     body = json.dumps({"current": current, "providers": items},
                       ensure_ascii=False, indent=2) + "\n"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, body.encode("utf-8"))
-    finally:
-        os.close(fd)
-    os.replace(tmp, path)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    atomicio.write_atomic(path, body, mode=0o600)
 
 
 def env_derived() -> dict:
@@ -284,7 +281,19 @@ def current() -> dict | None:
 
 
 def upsert(entry: dict) -> dict:
-    """新增或按 id 更新一条；`api_key` 留空沿用旧值（前端不回明文）。"""
+    """新增或按 id 更新一条；`api_key` 留空沿用旧值（前端不回明文）。
+
+    **整段读-改-写要持锁**（2026-09-24，外部评审查出）：原先 `load()` → 改 → `save()`
+    之间没有任何互斥，两个并发调用各读到旧值、各写回自己那份，**后写的静默盖掉先写的**
+    （实测 4 线程各 30 次：54 次报成功、只 22 条落盘、丢 32 条）。锁按 providers 文件
+    路径取，与 `save` 的原子写配合：**锁管"读-改-写"这段的互斥，原子写管"落盘不半截"**。
+    """
+    with atomicio.path_lock(providers_path()):
+        return _upsert_locked(entry)
+
+
+def _upsert_locked(entry: dict) -> dict:
+    """`upsert` 的实体（调用方已持锁）。"""
     incoming = _norm(entry)
     data = load()
     items = data["providers"]
