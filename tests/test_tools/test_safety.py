@@ -1380,7 +1380,7 @@ def test_powershell_cannot_write_protected_task_store():
         assert readonly_command_denial(allowed) is None, f"{allowed} 是读，不该拒"
 
 
-def test_readonly_zone_blocks_windows_verbs_and_ps_aliases():
+def test_readonly_zone_blocks_windows_verbs_and_ps_aliases(tmp_path, monkeypatch):
     """`tasks/` 只读要同时挡住 **Windows 原生动词与 PowerShell 别名**（2026-09-24）。
 
     上一轮补的是 PowerShell **cmdlet 全名**，而 `cmd.exe` 的原生动词
@@ -1388,31 +1388,38 @@ def test_readonly_zone_blocks_windows_verbs_and_ps_aliases():
     （`sc`=Set-Content、`ni`=New-Item、`ri`=Remove-Item…）一个都没盖——实测七条
     全部放过，而同义的 POSIX `cp a.txt tasks/s1/x.txt` **是拦住的**，等于只防住了
     一半平台。非交互环境（serve / agent 常态）确认门自动放行，这些是真能落地的写。
+
+    **必须绑定到 tmp 工作区**：本测试要造一个 `a.txt` 当命令素材，而
+    `safety.workspace_root()` 未绑定时是进程默认（仓库根）——第一版就往仓库里
+    写了个 `a.txt` 还被我误提交了（已删）。
     """
     from wovra import tools as tools_module
 
     safety = tools_module.safety
-    root = tools_module.safety.workspace_root()
-    (root / "a.txt").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(safety, "PROJECT_ROOT", tmp_path)
+    safety.bind_workspace(str(tmp_path))
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    try:
+        must_deny = [
+            "echo x > tasks/s1/task.json",
+            "del tasks/s1/task.json",
+            "copy a.txt tasks/s1/x.txt",
+            "move a.txt tasks/s1/x.txt",
+            "xcopy /y a.txt tasks/s1/",
+            "attrib -r tasks/s1/task.json",
+            'powershell -c "sc tasks/s1/task.json y"',
+            'powershell -c "ni tasks/s1/new.txt"',
+            "cp a.txt tasks/s1/x.txt",
+            "rm tasks/s1/task.json",
+            "rd tasks/s1",
+        ]
+        for command in must_deny:
+            assert safety.readonly_command_denial(command), f"放过了：{command}"
 
-    must_deny = [
-        "echo x > tasks/s1/task.json",
-        "del tasks/s1/task.json",
-        "copy a.txt tasks/s1/x.txt",
-        "move a.txt tasks/s1/x.txt",
-        "xcopy /y a.txt tasks/s1/",
-        "attrib -r tasks/s1/task.json",
-        'powershell -c "sc tasks/s1/task.json y"',
-        'powershell -c "ni tasks/s1/new.txt"',
-        "cp a.txt tasks/s1/x.txt",
-        "rm tasks/s1/task.json",
-        "rd tasks/s1",
-    ]
-    for command in must_deny:
-        assert safety.readonly_command_denial(command), f"放过了：{command}"
-
-    # **读不受限**（禁写区只禁写）——别把闸门做成一堵墙
-    for command in ("cat tasks/s1/task.json", "type tasks/s1/task.json",
-                    "ls tasks/s1", "grep -rn x tasks/", "sc query wovra",
-                    "git status"):
-        assert not safety.readonly_command_denial(command), f"误拦了：{command}"
+        # **读不受限**（禁写区只禁写）——别把闸门做成一堵墙
+        for command in ("cat tasks/s1/task.json", "type tasks/s1/task.json",
+                        "ls tasks/s1", "grep -rn x tasks/", "sc query wovra",
+                        "git status"):
+            assert not safety.readonly_command_denial(command), f"误拦了：{command}"
+    finally:
+        safety.unbind_workspace()
