@@ -102,8 +102,6 @@ class _AssemblyMixin:
         past = [r for r in self.rounds if r is not self.current_round]
 
         # **取消重组**：所有 agent 看同一份共享历史（段落档 ＋ 近期原文），不按域重切
-        # （"树与上下文不一致"整类问题从源头消失）。对照组（`WOVRA_V4=0` / 按域视图装配）
-        # 2026-09-22 用户拍板删除。
         view_name = self._active_view()
 
         # 账本渲染（**两条路都要**：todo/拍板/已知问题就是"计划与结论的持久账本"）
@@ -466,8 +464,7 @@ class _AssemblyMixin:
 
     def _active_view(self) -> str:
         """本轮生效的视图名（无标记时返回主 agent）。
-
-        缺省 = 主 agent；对照组（`WOVRA_ACTIVE_VIEW`）已删，只剩标记这条路。
+        缺省 = 主 agent
         """
         if self.current_round is None:
             return views_module.MAIN_AGENT_ID
