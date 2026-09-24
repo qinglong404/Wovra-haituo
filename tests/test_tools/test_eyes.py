@@ -217,6 +217,129 @@ def test_screenshot_surfaces_browser_failure(eye_root, monkeypatch):
     assert "截图失败" in screenshot("a.html") and "不静止" in screenshot("a.html")
 
 
+def test_run_browser_timeout_kills_the_whole_tree(eye_root, monkeypatch):
+    """截图超时必须走**整树强杀**，而不是只杀直接子进程（2026-09-24，外部评审查出）。
+
+    原实现用 `subprocess.run(timeout=…)`：超时只 `TerminateProcess` 直接子进程
+    （chrome.exe 根），它的 renderer/GPU 子进程会活下来占内存/端口；而下面"换
+    `--headless` 再试一次"的循环还会**再起一棵树**、共用同一个 `--user-data-dir`。
+
+    这条钉两件事：① 超时后调的是 `_kill_process_tree`（带真 pid）；② 根进程真的死了。
+    **孙进程**的死活由 `test_kill_process_tree_reaps_a_real_grandchild` 单独验——
+    放在这里会让本用例被 Windows 的 `taskkill` 收尾拖到几十秒，得不偿失。
+    """
+    import sys as _sys
+    import time as _time
+
+    from wovra.cli.session import _process_alive
+
+    # 假"浏览器"：短睡（永不产出截图 → 触发超时）。
+    # **别睡长**：这条只断言"根进程死 + 整树强杀被调"，睡久了测试就白等
+    # （先前睡 20s 时这条跑 21s，全是等待；孙进程的回收由下面另一条专测）。
+    fake_browser = eye_root / "fakebrowser.py"
+    fake_browser.write_text(
+        "import time\n"
+        "time.sleep(3)\n",
+        encoding="utf-8",
+    )
+
+    kilt: list = []
+    real_popen = eyes.subprocess.Popen
+    spawned: list = []
+
+    def _fake_popen(args, **kwargs):
+        proc = real_popen([_sys.executable, str(fake_browser)], **kwargs)
+        spawned.append(proc)
+        return proc
+
+    # `_run_browser` 里是**函数内** `from .shell import _kill_process_tree`，
+    # 所以补丁要打在**源模块**上才拦得住（打在 `eyes` 上没用——那时属性还不存在）。
+    from wovra.tools import shell as shell_module
+    real_kill = shell_module._kill_process_tree
+
+    def _spy_kill(pid):
+        kilt.append(pid)
+        return real_kill(pid)
+
+    monkeypatch.setattr(shell_module, "_kill_process_tree", _spy_kill)
+    monkeypatch.setattr(eyes.subprocess, "Popen", _fake_popen)
+
+    out = eye_root / "shot.png"
+    try:
+        ok, why = eyes._run_browser("ignored", "http://127.0.0.1:1/", out,
+                                   100, 100, 0, timeout=1)
+        assert not ok and "超时" in why, (ok, why)
+        assert kilt, "超时后没做整树强杀——只杀根会留下 renderer/GPU 孤儿"
+        assert all(isinstance(p, int) and p > 0 for p in kilt), kilt
+        for _ in range(30):
+            if not any(_process_alive(p.pid) for p in spawned):
+                break
+            _time.sleep(0.1)
+        alive = [p.pid for p in spawned if _process_alive(p.pid)]
+        assert not alive, f"超时后根进程还活着：{alive}"
+    finally:
+        from wovra.tools.shell import _kill_process_tree as _real_kill
+        for p in spawned:
+            try:
+                if p.poll() is None:
+                    _real_kill(p.pid)
+            except Exception:  # noqa: BLE001——清理失败不该盖住原断言
+                pass
+    return
+
+
+def test_kill_process_tree_reaps_a_real_grandchild(eye_root):
+    """整树强杀**真的连孙进程一起收**（2026-09-24）。
+
+    这条不经过 `_run_browser`，直接验被复用的那个工具函数：起"父 → 子（孙）"两层，
+    杀父，断言**孙也死**。它是上面那条测试的补充——分开写是因为这里不需要等超时，
+    跑得快；合在一起会被 Windows 的 `taskkill` 收尾拖慢几十秒。
+    """
+    import sys as _sys
+    import time as _time
+
+    from wovra.cli.session import _process_alive
+    from wovra.tools.shell import _kill_process_tree
+
+    pid_file = eye_root / "gc.pid"
+    parent = eye_root / "parent.py"
+    parent.write_text(
+        "import subprocess, sys, time\n"
+        "gc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        f"open(r'{pid_file}', 'w').write(str(gc.pid))\n"
+        "time.sleep(30)\n",
+        encoding="utf-8",
+    )
+    import subprocess as sp
+    proc = sp.Popen([_sys.executable, str(parent)],
+                    stdout=sp.PIPE, stderr=sp.PIPE, text=True)
+    try:
+        for _ in range(50):                 # 等孙进程 pid 写出来（实测 0.05s）
+            if pid_file.exists():
+                break
+            _time.sleep(0.1)
+        assert pid_file.exists(), "测试前提不成立：孙进程没起来"
+        gc_pid = int(pid_file.read_text(encoding="utf-8"))
+        assert _process_alive(gc_pid), "测试前提不成立：孙进程不在"
+
+        _kill_process_tree(proc.pid)
+        for _ in range(50):
+            if not _process_alive(gc_pid):
+                break
+            _time.sleep(0.1)
+        assert not _process_alive(gc_pid), (
+            f"孙进程（pid {gc_pid}）还活着——整树强杀没生效，孤儿会累积"
+        )
+    finally:
+        try:
+            if proc.poll() is None:
+                _kill_process_tree(proc.pid)
+            if pid_file.exists():
+                _kill_process_tree(int(pid_file.read_text(encoding="utf-8")))
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _fake_shot(size=(100, 100), actual=None):
     """造一个假的 _run_browser：按请求的 W×H 写一张 PNG（可指定实际尺寸）。"""
     def _run(browser, url, out, width, height, wait_ms, timeout):

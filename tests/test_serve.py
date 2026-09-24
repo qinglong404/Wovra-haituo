@@ -2,6 +2,7 @@
 
 import base64
 import json
+import re
 import sys
 import threading
 import urllib.request
@@ -1475,17 +1476,78 @@ def test_http_cancel_and_resume(server, monkeypatch):
         serve._JOBS.pop("jc", None)
 
 
-def test_http_shutdown(server):
-    """⏻ 关停端点：空闲时先应答后退路；监听关闭后连接被拒。"""
+def test_http_shutdown(server, monkeypatch):
+    """⏻ 关停端点：空闲时先应答后退路；监听关闭后连接被拒；
+    **并停掉本会话启动的后台进程**（2026-09-24，外部评审查出）。
+
+    原先 serve 两条退出路径（Ctrl+C 与 `/api/shutdown`）都**不停后台进程**，而
+    `run_background` 起的服务器/监听/长安装不是 daemon 线程、不随进程消失——
+    serve 退出后它们继续占端口吃内存。CLI 两条路径一直在停（`cli/main.py`、
+    `cli/interactive.py`），只有 serve 漏了。
+    """
     import time as _time
+    from wovra import tools as tools_module
+
+    stops: list = []
+    monkeypatch.setattr(tools_module, "stop_session_backgrounds",
+                        lambda: stops.append(1) or 0)
+
     code, body = _get(server + "/api/shutdown", method="POST")
     assert code == 200 and body["ok"] is True
     _time.sleep(0.8)   # 等 0.3s 延迟的关停计时器生效
+    assert stops, "关停时没停后台进程——它们会变成孤儿继续跑"
     try:
         urllib.request.urlopen(server + "/api/sessions", timeout=2)
         raise AssertionError("服务应已停止")
     except (urllib.error.URLError, TimeoutError, OSError):
         pass   # 连接拒绝/超时 = 监听已关闭（进程在真实部署随主线程退出）
+
+
+def test_serve_exit_stops_session_backgrounds(monkeypatch):
+    """`_stop_backgrounds_on_exit` 走真实现：起一个真后台进程，确认退出时被杀。
+
+    只桩 `stop_session_backgrounds` 测不出"它到底干了什么"——这条起**真进程**、
+    验"进程真的没了"。两条退出路径（Ctrl+C / `/api/shutdown`）共用这一处实现，
+    故这里测的就是那两条路径的行为。
+    """
+    import os as _os
+    import time as _time
+
+    from wovra import tools as tools_module
+    from wovra.cli.session import _process_alive
+
+    tools_module.set_current_session("session-serve-exit")
+    tools_module.background._BACKGROUND_TASKS.clear()
+    sleeper = "ping -n 30 127.0.0.1" if _os.name == "nt" else "sleep 30"
+    started = tools_module.run_background(sleeper)
+    match = re.search(r"bg-\d+", started)
+    assert match, started
+    tid = match.group(0)
+    _time.sleep(0.3)                       # 等子进程起来
+    pid = tools_module.background._BACKGROUND_TASKS[tid]["proc"].pid
+    assert _process_alive(pid), "后台进程没起来，测试前提不成立"
+
+    try:
+        serve._stop_backgrounds_on_exit()
+        _time.sleep(0.6)
+        assert not _process_alive(pid), f"退出时没杀掉后台进程（pid {pid} 还活着）"
+        assert tid not in tools_module.background._BACKGROUND_TASKS, \
+            "退出时该把任务从注册表移除"
+        assert tools_module.check_background(tid).startswith("未找到")
+    finally:
+        tools_module.background._BACKGROUND_TASKS.clear()
+        tools_module.set_current_session("")
+
+
+def test_stop_backgrounds_on_exit_never_raises(monkeypatch):
+    """退出清理失败不许上抛：那会把"已停止"变成崩溃。"""
+    from wovra import tools as tools_module
+
+    def _boom():
+        raise RuntimeError("清理炸了")
+
+    monkeypatch.setattr(tools_module, "stop_session_backgrounds", _boom)
+    serve._stop_backgrounds_on_exit()      # 不抛即通过
 
 
 def test_round_seq_reported_before_first_chunk():

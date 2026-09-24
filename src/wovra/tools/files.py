@@ -382,7 +382,17 @@ def search_files(pattern: str, directory: str = ".", glob: str = "*",
             + (f"完整清单已落盘 {saved}，用 read_file 取回" if saved else "落盘失败")
             + "；也可缩小搜索范围或调大 WOVRA_OUTPUT_LIMIT）"
         )
-        return limits.clip("\n".join(matches[:cap]) + note, "search", limit=10 ** 9)
+        # **别再传 `limit=10**9`**（2026-09-24，外部评审查出）：那等于**把字符上限
+        # 整个撤掉**——`clip` 的判据是 `len(text) <= limit`，传 10 亿则恒真、原样返回。
+        # 实测：25 万字符的清单修前**一字不截**（250,000 字符进上下文），修后按
+        # `WOVRA_OUTPUT_LIMIT` 收敛到 2,206 字符（预览 + 体量 + 取回指引）。
+        # 完整清单早已 spill 落盘（上面那行）、提示里也写了取回方式，故交给 `clip`
+        # 按统一上限裁决即可。
+        #
+        # 注：默认上限 20 万字符**偏大**（200 条命中 × 每行上百字符 ≈ 4.3 万，仍在
+        # 线下、不会触发截断）。那是**阈值**问题、不是这段的缺陷，没顺手改（调小它会
+        # 影响所有工具、属于独立决策）。
+        return limits.clip("\n".join(matches[:cap]) + note, "search")
     return limits.clip("\n".join(matches), "search")
 
 
@@ -570,7 +580,9 @@ def glob_files(pattern: str, directory: str = ".", include_hidden: bool = False)
         )
     else:
         more = ""
-    return limits.clip("\n".join(lines) + more, "glob", limit=10 ** 9)
+    # 同上：不传 `limit=10**9`（那等于撤掉字符上限，超大体量会原样进上下文）。
+    # 完整清单已落盘，交给 `clip` 按统一上限裁决。
+    return limits.clip("\n".join(lines) + more, "glob")
 
 # ---- 文件观察注册表（过期保护） ---------------------------------------------
 # 本进程读/写过的文件 → (mtime_ns, size)。edit_file/write_file 前核对：

@@ -414,26 +414,44 @@ def _browser_base_args(browser: str, wait_ms: int = 0) -> list[str]:
 
 def _run_browser(browser: str, url: str, out: Path, width: int, height: int,
                  wait_ms: int, timeout: int) -> tuple[bool, str]:
-    """跑一次无头截图；返回 (是否成功, 诊断文本)。"""
+    """跑一次无头截图；返回 (是否成功, 诊断文本)。
+
+    **超时必须整树强杀**（2026-09-24，外部评审查出）：原实现用
+    `subprocess.run(timeout=…)`，超时只 `TerminateProcess` 直接子进程（chrome.exe 根），
+    它的 renderer/GPU 子进程（stdio 已 detach 到独立管道）会**活下来占内存/端口**。
+    而且下面那个"换 `--headless` 再试一次"的循环会**再起一棵树**、共用同一个
+    `--user-data-dir` ——失败一次就多一批孤儿，第二次还可能撞 profile 锁。
+    改成 `Popen` + 超时后 `_kill_process_tree`（与 shell/background 同一套实现）。
+    """
     args = _browser_base_args(browser, wait_ms) + [
         f"--window-size={width},{height}",
         "--force-device-scale-factor=1",
         f"--screenshot={out}",
         url,
     ]
+    from .shell import _kill_process_tree
     for attempt in ("--headless=new", "--headless"):
         args[1] = attempt
         try:
-            proc = subprocess.run(args, capture_output=True, text=True,
-                                  timeout=timeout, encoding="utf-8",
-                                  errors="replace")
-        except subprocess.TimeoutExpired:
-            return False, f"截图超时（>{timeout}s）：页面可能一直不静止，可减少 wait_ms"
+            proc = subprocess.Popen(args, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True,
+                                    encoding="utf-8", errors="replace")
         except OSError as error:
             return False, f"启动浏览器失败: {error}"
+        try:
+            _stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # 整树杀：只杀根会把 renderer/GPU 留成孤儿
+            _kill_process_tree(proc.pid)
+            # **不在这里 `communicate()` 收尾**（踩过：这一句会让整条路卡满 5 秒甚至
+            # 更久）。杀完之后再去读管道是没必要的——而且**可能阻塞**：只要有一个
+            # 后代（或它 detach 出去的管道写端）还活着，管道就不会 EOF，`communicate`
+            # 只能干等到自己的 timeout。`Popen` 的 fd 由析构回收，进程已被 taskkill
+            # 强杀，僵尸由系统收——这里直接返回结论即可。
+            return False, f"截图超时（>{timeout}s）：页面可能一直不静止，可减少 wait_ms"
         if out.is_file() and out.stat().st_size > 0:
             return True, ""
-        err = " ".join((proc.stderr or "").split())[:300]
+        err = " ".join((stderr or "").split())[:300]
         if attempt == "--headless":
             return False, f"截图未产出文件（exit={proc.returncode}）: {err}"
     return False, "截图未产出文件"

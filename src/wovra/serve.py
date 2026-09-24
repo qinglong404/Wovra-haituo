@@ -368,6 +368,27 @@ _SAFETY_OVERRIDE: dict[str, str] = {}
 _job_lock = threading.Lock()
 
 
+def _stop_backgrounds_on_exit() -> None:
+    """退出前停掉本轮会话启动的后台进程（2026-09-24 加，外部评审查出）。
+
+    CLI 两条退出路径都在调 `stop_session_backgrounds`（`cli/main.py`、`cli/interactive.py`），
+    **serve 一条都没有**——于是网页里 `run_background` 起的服务器/监听/长安装，
+    在 serve 退出后全成孤儿进程继续占端口、吃内存（`keep_alive=False` 也照样活，
+    因为"会话退出时一并关闭"这条就是靠这个函数实现的）。
+
+    抽成一处给两个退出路径共用（Ctrl+C 与 `/api/shutdown`）——两处各写一遍必然漂移，
+    而漂移的代价是"某一条路退出时又漏杀"。失败不上抛：退出路径上抛异常会把
+    "已停止"变成崩溃。
+    """
+    try:
+        from .tools import stop_session_backgrounds
+        stopped = stop_session_backgrounds()
+        if stopped:
+            print(f"已停止 {stopped} 个后台任务。")
+    except Exception:  # noqa: BLE001——退出清理失败不该让进程崩在收尾上
+        pass
+
+
 def _session_held_by_other_process(task_dir: Path) -> str:
     """会话被别的进程持锁时返回一句人话，否则返回空串（2026-09-24 加）。
 
@@ -2268,7 +2289,11 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "有正在运行的轮，先等它结束"}, 409)
             # 先应答、后关停：响应送达前端再停主循环并关闭监听 socket；
             # 作业线程皆 daemon，主线程（serve_forever）返回后进程自然退出
-            threading.Timer(0.3, lambda: (self.server.shutdown(),
+            # **后台子进程要显式停**（2026-09-24）：它们不是 daemon 线程、不随进程
+            # 消失——serve 退出后它们继续跑（占端口/吃内存）。CLI 两条路径都在停，
+            # serve 原先没有。
+            threading.Timer(0.3, lambda: (_stop_backgrounds_on_exit(),
+                                          self.server.shutdown(),
                                           self.server.server_close())).start()
             return self._json({"ok": True})
         m = re.fullmatch(r"/api/sessions/([^/]+)/attach", path)
@@ -2607,5 +2632,8 @@ def cmd_serve(args: argparse.Namespace) -> None:
         server.serve_forever()
     except KeyboardInterrupt:
         stop.set()
+        # **后台子进程也要停**（2026-09-24）：与 `/api/shutdown` 共用同一处实现，
+        # 见 `_stop_backgrounds_on_exit` 的说明。
+        _stop_backgrounds_on_exit()
         server.server_close()
         print("已停止。")
