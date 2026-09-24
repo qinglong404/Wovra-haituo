@@ -1245,3 +1245,17 @@ def test_responsibilities_schema_comes_last():
                         ensure_ascii=False)
     assert "responsibilities" in schema
     assert schema.index('"responsibilities"') < schema.index('"domains"')  # 末节在前：截断先丢它
+
+
+def test_note_complete_treats_eventless_round_as_done(monkeypatch, tmp_path):
+    """纯 user 轮（无事件/无执行者分段）→ _note_complete 判 True，不卡折档（L6）。
+
+    修复前 `bool(want) and want <= landed` 对空 want 恒 false → 该轮永不置 done。
+    """
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
+    task = Task.create(goal="g")
+    task.notes_started = True          # 打开"一轮一压缩"节奏（_note_per_round 判定）
+    agent = Agent(llm=_StubLLM(), tools=[], task=task)
+    empty_round = {"seq": 1, "end_state": "completed", "note_state": "",
+                   "events": []}
+    assert agent._note_complete(empty_round) is True

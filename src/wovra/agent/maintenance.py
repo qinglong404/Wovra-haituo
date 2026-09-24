@@ -121,6 +121,8 @@ def _salvage_state_json(text: str) -> dict | None:
     ⚠ **用途已变**（2026-09-15 用户拍板"错误分域不如不分域"）：抢救结果**不再**
     拿去落地——残树落下去就是错的域树与错的 agent。现在它只用来**诊断与报告**
     （`_extract_domains` 数一下"抢救出几个节点"就丢弃产物、本次不分域）。
+    **仅诊断、不落地**：本函数从不写回 task/registry，调用方也不许把返回值
+    拿去落地。函数名保留 `_salvage_*`（旧名，改名风险大，仅以本注释强化口径）。
     """
     import json as _json
 
@@ -467,7 +469,9 @@ class _MaintenanceMixin:
             return bool(note_module.note_segments(round_))
         landed = {int(s.get("start") or 0) for s in note_module.note_segments(round_)}
         want = {int(seg["start"]) for seg in note_module.executor_segments(round_)}
-        return bool(want) and want <= landed
+        # 纯 user 轮（无事件/无执行者分段）want 为空：没有要整理的段落 = 已 done，
+        # 不能判 false（否则永不折档卡死）。
+        return (not want) or (want <= landed)
 
     def _settle_round_notes(self, batch: list[dict] | None = None) -> None:
         """水位闸门里的结算：**分域前＝攒批**（一批轮一次调用）；分域后＝**补漏**。

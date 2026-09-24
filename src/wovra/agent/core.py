@@ -713,7 +713,14 @@ class _CoreMixin:
             target = tools_module.safety._safe_path_lexical(raw)
             return target.relative_to(tools_module.safety.workspace_root()).as_posix()
         except Exception:  # noqa: BLE001——越界/畸形路径交给工具层原有检查
-            return raw.replace("\\", "/").strip("/")
+            # 兜底归一化（`_safe_path_lexical` 抛异常时的安全值）：绝对路径或含
+            # `..` 段（或 `~/`）的原始串不能放行进 `_claim_new_file` 的归属清单
+            # （会污染 `entry["files"]`），直接返回空串让上层按"无效路径"拒绝。
+            norm = raw.replace("\\", "/")
+            if norm.startswith("/") or norm.startswith("~") or \
+                    any(seg == ".." for seg in norm.split("/")):
+                return ""
+            return norm.strip("/")
 
     def _file_permission(self, op: str, path: str) -> Optional[str]:
         """**工具层硬权限**（用户口径：干不干看有没有改写删权，不看"该不该"）。
@@ -2015,6 +2022,10 @@ class _CoreMixin:
             if not worker.is_alive():
                 break
             if self._cancel_requested():
+                # 中断前给后台线程一个收尾窗口（join）：`fn()` 若正持锁/写资源，
+                # 让它有时间落到可恢复状态，避免半途丢结果（worker 是 daemon，
+                # join 设短超时兜底，不阻塞取消）。
+                worker.join(timeout=max(poll, 1.0))
                 raise KeyboardInterrupt
         if "e" in box:
             raise box["e"]

@@ -57,9 +57,9 @@ class _LedgerMixin:
             return head + "无进行中的阶段。" + (f"\n已验收 {len(hist)} 个阶段。" if hist else "")
         lines = [
             head,
-            f"当前阶段 {milestone.get('id') or ''}：{milestone['goal']}"
+            f"当前阶段 {milestone.get('id') or ''}：{milestone.get('goal') or ''}"
             f"（自 R{milestone.get('started_seq')}）",
-            "验收标准：\n" + "\n".join(f"  - {a}" for a in milestone["acceptance"]),
+            "验收标准：\n" + "\n".join(f"  - {a}" for a in (milestone.get("acceptance") or [])),
         ]
         if steps:
             lines.append("工作项：\n" + "\n".join(

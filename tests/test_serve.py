@@ -2098,3 +2098,15 @@ def test_v4_view_messages_gives_fork_baseline_not_domain_view(monkeypatch):
 
     msgs, note = serve_module._v4_view_bytes(_Agent(), _Task(), "Main")
     assert msgs[0]["content"] == "共享历史" and "共享历史" in note
+
+
+def test_http_rejects_oversized_body(server, monkeypatch):
+    """POST body 超过 _MAX_BODY_BYTES → 400（DoS 加固，L15）。
+
+    修前 body 无上限，超大 body 会整读拖垮/写满盘；修后按 Content-Length 拦。
+    """
+    serve._MAX_BODY_BYTES = 100                       # 缩到极小便于构造超限 body
+    code, body = _get(server + "/api/sessions/s1/turn", method="POST",
+                      body={"content": "x" * 200})
+    assert code == 400
+    assert "请求体过大" in (body.get("error") or "")

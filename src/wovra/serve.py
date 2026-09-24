@@ -1812,6 +1812,7 @@ def _warm(cache: SummaryCache, stop: threading.Event) -> None:
 # stderr，实测刷了几十段，看着像服务崩了（用户 2026-09-13 贴了一大片来问）。
 # 凡是"对端没了"就闭嘴，真错误照旧打。
 _CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+_MAX_BODY_BYTES = 10 * 1024 * 1024   # POST/DELETE 请求体上限（DoS 加固）
 
 
 class _Server(ThreadingHTTPServer):
@@ -2104,6 +2105,9 @@ class _Handler(BaseHTTPRequestHandler):
     # ---- C4：受控写通道（唯一的写形态 = 新建会话 / 追加一轮对话） ----
     def do_POST(self):  # noqa: N802
         length = int(self.headers.get("Content-Length") or 0)
+        if length > _MAX_BODY_BYTES:
+            return self._json(
+                {"error": f"请求体过大（{length} 字节 > 上限 {_MAX_BODY_BYTES}）"}, 400)
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
         except json.JSONDecodeError:
@@ -2253,6 +2257,9 @@ class _Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/api/sessions":
             n = int(self.headers.get("Content-Length") or 0)
+            if n > _MAX_BODY_BYTES:
+                return self._json(
+                    {"error": f"请求体过大（{n} 字节 > 上限 {_MAX_BODY_BYTES}）"}, 400)
             try:
                 body = json.loads(self.rfile.read(n) or b"{}") if n else {}
             except json.JSONDecodeError:

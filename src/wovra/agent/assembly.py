@@ -70,9 +70,7 @@ class _AssemblyMixin:
 
         整理/分域是**全局**作业——它要处理的正是"所有未整理轮的全部材料"。
         曾经用 `_assemble_messages()` 当维护输入，那等于把输入缩成"某一个视图
-        那一桶"：实测
-        `_assemble_messages()` 就等于把维护输入换成了"主 agent 那一桶"：实测
-        同一会话 9 条消息 vs 全量 188 条，模型看不到料 → 整理连续失败 → 7 轮
+        那一桶"：实测同一会话 9 条消息 vs 全量 188 条，模型看不到料 → 整理连续失败 → 7 轮
         原文永远挂着、随后以全分辨率灌进各视图（worklog §44，根因起点）。
 
         代价知情：维护调用不再骑本轮工作调用的前缀缓存（视图分化开启时二者
@@ -154,7 +152,6 @@ class _AssemblyMixin:
             msgs.append({"role": "system", "content": self.system_prompt})
 
         view_msgs: list[dict] = []
-        organized_rounds: list[dict] = []
         # 折叠判定（2026-09-10 用户拍板）：视图只保留最近 3 批整理
         # （org_generation 最大的 3 代）；更早的轮按文件当前状态折叠——
         # ledger 现场重算（含当前轮），零 LLM、状态不过期
@@ -195,7 +192,6 @@ class _AssemblyMixin:
                 # ——于是 note 迟到或折叠线不动都不会在轮次中部改历史字节。
                 # **维护/预览不受影响**（`full_material=True`）：整理与分域要的是全量材料
                 # （原文），裁过的输入会让它们看不到料（§44 的老病）——那里一律走原文。
-                organized_rounds.append(r)
                 # 一级＝用户原话 ＋ 一段话；二级（`folded == "users"`）＝只留用户输入
                 view_msgs.extend(note_module.folded_messages(r))
                 prev_was_compact = True
@@ -209,7 +205,6 @@ class _AssemblyMixin:
                 # 没写成段落（note 未落）的轮：原文全量——**分辨率损失只允许来自整理
                 # （段话），不来自装配**。（旧链路那支"已整理＝紧凑视图/降档"随对照组
                 # 删除，2026-09-22：那套读的是 org 产物的 block_summaries/refined_index。）
-                # 未整理：原文全量——分辨率损失只允许来自整理，不来自装配
                 #
                 # 协议补缝（2026-09-12 实测 400）：里程碑检查点把轮闭在
                 # "tool_call 已发出、结果落进下一轮"的中间态。前一轮若已
@@ -310,8 +305,7 @@ class _AssemblyMixin:
     def _tail_messages(self, view_name: str, cur_msgs: list[dict],
                        handoff, *, block: list[str] | None = None,
                        state_render: str = "",
-                       deliver: bool = True,
-                       organized_rounds: list[dict] | None = None) -> list[dict]:
+                       deliver: bool = True) -> list[dict]:
         """**两条装配路共用的尾部**（2026-09-22）：文件变更通知 → 当前轮 → 接手说明 →
         运行时信封（todo/账本 ＋ 身份卡/职责表/执行者索引 ＋ 路由依据 ＋ 传话）→ 附件 → 图片。
 
@@ -331,7 +325,6 @@ class _AssemblyMixin:
             ))
         if block is None:
             block = self._tail_envelope(view_name, state_render=state_render,
-                                        organized_rounds=organized_rounds or [],
                                         deliver=deliver)
         if block:
             # 信封绝对尾部（2026-09-08 用户拍板，D 组实证）：todo/TaskState/
@@ -358,7 +351,6 @@ class _AssemblyMixin:
         return out
 
     def _tail_envelope(self, view_name: str, *, state_render: str = "",
-                       organized_rounds: list[dict] | None = None,
                        deliver: bool = True) -> list[str]:
         """运行时信封的内容（顺序即注入顺序）：传话 → 路由依据 → 执行者索引 → 职责表 →
         身份卡 → todo 尾巴 → 账本 → 历史涉及文件（旧链路）。"""

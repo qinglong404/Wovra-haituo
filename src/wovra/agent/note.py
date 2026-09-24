@@ -89,7 +89,12 @@ def _actions(round_: dict, start: int = 0, end: int | None = None) -> dict:
             name = str(fn.get("name") or "")
             if name:
                 tools[name] = tools.get(name, 0) + 1
-            pending[str(call.get("id") or "")] = str(fn.get("arguments") or "")
+            # 只对命令类工具存 arguments（用于非零退出时取命令名）；其余工具
+            # 的 arguments 可能很大（write_file 大参数），巨轮里白占内存。
+            pending[str(call.get("id") or "")] = (
+                str(fn.get("arguments") or "")
+                if name.startswith(("run_command", "run_background"))
+                else "")
         if message.get("role") == "tool":
             args = pending.get(str(message.get("tool_call_id") or ""), "")
             code = re.search(r"exit_code=(-?\d+)", str(message.get("content") or ""))

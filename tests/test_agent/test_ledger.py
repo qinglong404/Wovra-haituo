@@ -325,3 +325,18 @@ def test_notify_and_consult_direct_to_user():
     assert task.registry[1]["inbox"] == []              # 收件箱随激活送达
     assert collected[0] == "\n[前端agent] "             # 打标签直达用户窗口
     assert any("#0a84ff" in c for c in collected)
+
+
+def test_show_plan_tolerates_missing_milestone_keys(monkeypatch, tmp_path):
+    """他人计划的 milestone 缺 goal/acceptance 时不 KeyError（L7）。
+
+    只读他人计划时 milestone 可能缺键（手改/旧数据）：`.get` 兜底，渲染不崩。
+    """
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tmp_path)
+    task = Task.create(goal="g")
+    agent = Agent(llm=_StubLLM(), tools=[], task=task)
+    todo = {"milestone": {"id": "M1", "started_seq": 3}, "steps": []}
+    text = agent._show_plan(todo, "别人", mine=False)
+    assert "「别人」的计划" in text
+    # 缺 goal/acceptance 时落到空串/空列表，不抛 KeyError
+    assert "验收标准：" in text
