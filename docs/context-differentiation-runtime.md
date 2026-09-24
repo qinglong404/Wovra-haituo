@@ -1,6 +1,8 @@
 # Wovra 上下文分化运行时（组织层重启方案 · 意图存档）
 > [!IMPORTANT]
-> **文档状态：现状** — 上下文分化运行时；视图物化部分已被 V4 取代
+> **文档状态：淘汰（意图存档）** — V4 已取消按域重组与视图物化，本文是 V3 演进史
+> （与 `organization-runtime-v1.md` 同类，保留作取证）；仅"路由/职责表"部分思路仍成立。
+> **读前先看** `context-management-v4-intent.md`（V4 现行）与 `architecture-status.md` §1。
 
 
 > 状态：**意图存档（活文档）**——纪律沿用 `next-stage-intent.md`：最终做法
