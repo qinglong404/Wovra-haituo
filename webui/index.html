@@ -694,6 +694,17 @@ details.hist .ev{padding:10px 14px 12px;font-size:12px;color:var(--tx2);line-hei
 "use strict";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// **JS 字符串上下文专用**（2026-09-24 修 XSS）：`esc` 产出的是 **HTML 实体**，
+// 放进 `onclick="f('…')"` 这种**双引号属性里的单引号 JS 字符串**时会失效——
+// HTML 解析器**先把实体解码回 `'`**，那个引号就闭合了 JS 字符串，后面的内容
+// 当成代码执行（实测 `a');alert(1)//` 即可逃逸）。
+//
+// 所以这里**不能用实体**，要用**反斜杠转义**：HTML 解析器不碰 `\`，也不碰
+// 双引号属性里的裸 `'`，解码后 JS 看到的是 `\'`＝转义过的引号，字符串不闭合。
+// `&` 仍走实体（保证内容保真，且解码回来还是 `&`）。
+// 凡是"把值插进 onclick 里的 JS 字符串"，一律用它，别用 esc。
+const jsq=s=>String(s??'').replace(/\\/g,'\\\\').replace(/'/g,"\\'")
+                       .replace(/\r?\n/g,'\\n').replace(/&/g,'&amp;');
 function md(text){
   if(window.marked&&window.DOMPurify){
     try{return DOMPurify.sanitize(marked.parse(String(text||'')))}catch(e){}
@@ -3566,7 +3577,7 @@ function blockChip(b){
   const kinds=[...new Set(ops)].map(o=>OP_TAG[o]||[o,'t-read']);
   const tags=kinds.map(([n,c])=>`<span class="tag ${c}">${n}</span>`).join('');
   const nOps=ops.length>1?`<span class="ops">×${ops.length}</span>`:'';
-  return `<span class="blk" onclick="jumpToConv(${b.id.match(/^R(\d+)/)[1]},'${esc(b.id)}')" title="在对话流中查看 ${esc(b.id)}">
+  return `<span class="blk" onclick="jumpToConv(${b.id.match(/^R(\d+)/)[1]},'${jsq(b.id)}')" title="在对话流中查看 ${esc(b.id)}">
     <span class="f">${esc(b.file||b.id)}</span>${nOps}${tags}</span>`;
 }
 function renderTimeline(c){
@@ -3904,7 +3915,7 @@ function splitTreeHtml(){
       hist.length?('\n历史文件（被取代/只读/已删）：\n'+hist.join('\n')):'']
       .filter(Boolean).join('\n');
     return `<div class="dbox" style="left:${n._x}px;top:${n._y}px;width:${BW}px;height:${BH}px;border-left-color:${ow.color}"
-        title="${esc(tip)}"${q?` onclick="document.getElementById('tree-q').value='${esc(q)}';window._treeQ='${esc(q)}';renderTab()"`:''}>
+        title="${esc(tip)}"${q?` onclick="document.getElementById('tree-q').value='${jsq(q)}';window._treeQ='${jsq(q)}';renderTab()"`:''}>
       <div class="dbt" style="color:${ow.color}">${nameHtml(n.name,ow.color)}</div>
       <div class="dbs">
         <span class="chip" style="font-size:10px">${esc(String(n.id))}</span>
@@ -4107,7 +4118,7 @@ function renderProject(c){
       return a.ctx_cur?` · ${fmtN(a.ctx_cur)}/${fmtN(a.window||0)}`:' · 无数据'})()}</span></div>
       <div class="desc desc-clamp">${esc(a.description||'')}</div>
       ${(a.description||'').length>90?`<span class="chip" style="cursor:pointer;margin-top:4px" onclick="toggleDesc(this)">展开职责</span>`:''}
-      ${(a.files||[]).map(f=>`<span class="fd" style="cursor:pointer" onclick="document.getElementById('tree-q').value='${esc(f)}';window._treeQ='${esc(f)}';renderTab()" title="它维护的文件（LIVE）——在左树中过滤">${esc(f)}</span>`).join('')}
+      ${(a.files||[]).map(f=>`<span class="fd" style="cursor:pointer" onclick="document.getElementById('tree-q').value='${jsq(f)}';window._treeQ='${jsq(f)}';renderTab()" title="它维护的文件（LIVE）——在左树中过滤">${esc(f)}</span>`).join('')}
       ${(a.history_files||[]).length?`<details class="hist" style="margin-top:4px;width:100%"><summary style="font-size:10.5px;color:var(--tx3)">历史文件 ${a.history_files.length}（被取代/只读/已删——挂在它下面当记录，不单独分域）</summary>
         <div style="margin-top:3px">${(a.history_files||[]).map(f=>`<span class="fd" style="opacity:.55">↳ ${esc(f)}</span>`).join('')}</div></details>`:''}
       ${!(a.files||[]).length&&!(a.history_files||[]).length?(a.file_domains||[]).map(f=>`<span class="fd" style="opacity:.7" title="旧口径的路径前缀（历史数据）">${esc(f)}</span>`).join(''):''}</div>`;
@@ -4210,7 +4221,7 @@ function renderRegistry(c){
       ${(a.files||[]).map(f=>`<span class="fd" title="它维护的文件（LIVE）">${esc(f)}</span>`).join('')}
       ${(a.history_files||[]).map(f=>`<span class="fd" style="opacity:.55" title="历史文件（被取代/只读/已删）——挂在它下面当记录，不单独分域">${esc(f)}</span>`).join('')}
       ${!(a.files||[]).length&&!(a.history_files||[]).length?(a.file_domains||[]).map(f=>`<span class="fd" style="opacity:.7" title="旧口径的路径前缀（历史数据）">${esc(f)}</span>`).join(''):''}
-      <div style="margin-top:9px"><span class="chip acc" style="cursor:pointer" onclick="openViewDrawer('${esc(a.name||a.id)}','${esc(a.id)}')">查看上下文</span></div></div>`).join('')+'</div>';
+      <div style="margin-top:9px"><span class="chip acc" style="cursor:pointer" onclick="openViewDrawer('${jsq(a.name||a.id)}','${jsq(a.id)}')">查看上下文</span></div></div>`).join('')+'</div>';
 }
 function ctxMsgHtml(messages){
   return (messages||[]).map((m,i)=>{
@@ -4245,7 +4256,7 @@ async function openPendingView(name){
         return `<div class="ctx-note"><b>${esc(x.id)}</b> ${esc(x.name||'')}`
           +`　<span style="color:var(--tx3)">${state}</span>`
           +`<br><span class="mono">≈${fmtN(x.tokens||0)} tok（最近一次装配）</span>`
-          +`　<span class="chip acc" style="cursor:pointer" onclick="openViewDrawer('${esc(x.name||x.id)}','${esc(x.id)}')">看它看到的那一份</span></div>`;
+          +`　<span class="chip acc" style="cursor:pointer" onclick="openViewDrawer('${jsq(x.name||x.id)}','${jsq(x.id)}')">看它看到的那一份</span></div>`;
       }).join('');
       $('#d-sub').innerHTML=`<span class="chip acc">fork 后：各自一份</span>`;
       $('#d-body').innerHTML=`<div class="ctx-note">${esc(d.note||'')}</div>`+rowsF;
@@ -4275,7 +4286,7 @@ async function openPendingView(name){
     const shortLab=x=>x.is_main?'主 agent':(esc(x.id||''));   // chip 只放短标签，全名走 title
     const chips=list.map(x=>`<span class="chip ${(!altOn&&x===pick)?'acc':''}" style="cursor:pointer"
       title="${esc(x.name||'')}"
-      onclick="openPendingView('${esc(x.name||x.id||'')}')">上下文 · ${shortLab(x)}</span>`).join('');
+      onclick="openPendingView('${jsq(x.name||x.id||'')}')">上下文 · ${shortLab(x)}</span>`).join('');
     const altChip=mainEntry&&mainEntry.alt_messages?`<span class="chip ${altOn?'acc':''}" style="cursor:pointer"
       title="分域前的完整上下文（整理后全量装配）"
       onclick="openPendingView('__alt__')">分域前（整理后全量）</span>`:'';
@@ -4307,8 +4318,8 @@ async function openViewDrawer(view,id){
   const mode=window._ctxMode||(view?'view':'view');
   // V4 没有按域重组：这一格给的就是"它真正看到的那一份"（共享历史 / fork 基线）
   const v4On=!!(VIEWSIZES&&(VIEWSIZES.shared||VIEWSIZES.forked));
-  $('#d-sub').innerHTML=`<span class="chip ${mode==='view'?'acc':''}" style="cursor:pointer" onclick="window._ctxMode='view';openViewDrawer('${esc(view||'')}','${esc(id||'')}')">${v4On?'当前上下文':'整理/装配后'}</span>
-    <span class="chip ${mode==='raw'?'acc':''}" style="cursor:pointer" onclick="window._ctxMode='raw';openViewDrawer('${esc(view||'')}','${esc(id||'')}')">全量原文</span>`;
+  $('#d-sub').innerHTML=`<span class="chip ${mode==='view'?'acc':''}" style="cursor:pointer" onclick="window._ctxMode='view';openViewDrawer('${jsq(view||'')}','${jsq(id||'')}')">${v4On?'当前上下文':'整理/装配后'}</span>
+    <span class="chip ${mode==='raw'?'acc':''}" style="cursor:pointer" onclick="window._ctxMode='raw';openViewDrawer('${jsq(view||'')}','${jsq(id||'')}')">全量原文</span>`;
   $('#d-body').innerHTML='<div class="empty">装配中…</div>';
   try{
     const url=`/api/sessions/${CUR}/context?mode=${mode}`+

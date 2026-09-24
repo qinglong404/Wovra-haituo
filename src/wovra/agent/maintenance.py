@@ -2176,8 +2176,21 @@ class _MaintenanceMixin:
         此前未知块 ID 是**静默**的：那块没被认领 → 兜底归主 agent，模型把
         `R13-B1` 抄成 `R31-B1` 这类错误就藏过去了（块数对不上只能靠人看）。
         现在判错 → 带诊断重发一次 → 仍错整批回入水位。
+
+        **没有分块地图时不做这项校验**（2026-09-24，外部评审查出）：V4 的输入
+        **没有块**（调用点传的 `all_ids` 恒为空集，那行注释也写着"块引用校验自然
+        空过"）——可下面的 `_check` 判的是 `raw not in all_ids`，于是**任何非空
+        块 ID 都被判成缺陷**。而 `_ORG_DOMAINS_SCHEMA` 里**仍然广告着**
+        `block_ids`/`chat_block_ids`/`user_block_ids` 并让模型"逐字取自[分块地图]"
+        ——模型照 schema 一填，就触发缺陷 → 重发 → 仍坏 → `SplitCoverageError`
+        **整批中止**，本轮拿不到任何域树。等于"照说明书做反而失败"。
+
+        判据改成"**有地图才校验**"：`all_ids` 为空说明根本没有可比对的集合，
+        此时校验是空转的（没有"不存在的块"这回事），跳过即可。
         """
         defects: list[str] = []
+        if not all_ids:
+            return defects          # 无地图 → 无从比对（V4 恒走这条）
 
         def _check(ids, where: str) -> None:
             for b in ids or []:

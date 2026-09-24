@@ -2518,3 +2518,76 @@ def test_cancel_wakes_a_waiting_ask(server):
         )
     finally:
         serve._JOBS.pop("jcancel", None)
+
+
+def test_oversized_body_is_rejected_without_reading_it(server):
+    """超大请求体要 413 且**不去读**（2026-09-24，外部评审查出）。
+
+    原先 `rfile.read(length)` 无界——实测声明 8MB 就全量收下（无 413），
+    一个声明 `Content-Length: 4GB` 的滴流客户端 = 一个钉死的线程 + 不断涨的缓冲。
+    """
+    import http.client
+    from urllib.parse import urlparse
+
+    host = urlparse(server).hostname
+    port = urlparse(server).port
+    conn = http.client.HTTPConnection(host, port, timeout=10)
+    try:
+        # 只声明、不发体：读起来会一直等——所以服务端必须"看头就拒"
+        conn.putrequest("POST", "/api/sessions")
+        conn.putheader("Content-Length", str(200 * 1024 * 1024))
+        conn.endheaders()
+        resp = conn.getresponse()
+        assert resp.status == 413, f"没拒超大 body：{resp.status}"
+        assert "过大" in resp.read().decode("utf-8")
+    finally:
+        conn.close()
+
+
+def test_malformed_content_length_gets_400_not_a_dropped_connection(server):
+    """头写坏要给 400，不是把连接丢掉（2026-09-24，外部评审查出）。
+
+    原先 `int(...)` 抛 ValueError 穿透 handler → **连接被直接丢掉、一个字节都不回**
+    （客户端只看到"连接被重置"，服务端 stderr 里才有 traceback）。
+    """
+    import socket
+    from urllib.parse import urlparse
+
+    host = urlparse(server).hostname
+    port = urlparse(server).port
+    sock = socket.create_connection((host, port), timeout=10)
+    try:
+        sock.sendall(b"POST /api/sessions HTTP/1.0\r\nHost: x\r\n"
+                     b"Content-Length: abc\r\n\r\n")
+        data = sock.recv(200).decode("utf-8", "replace")
+        assert "400" in data.split("\r\n")[0], f"没回 400：{data[:80]!r}"
+    finally:
+        sock.close()
+
+
+def test_frontend_never_uses_html_escapes_inside_inline_js_strings():
+    r"""`onclick` 里的 JS 字符串**不许**用 `esc`（2026-09-24 修 XSS）。
+
+    `esc` 产出的是 **HTML 实体**；放进 `onclick="f('…')"` 这种双引号属性里的
+    单引号 JS 字符串时**会失效**——HTML 解析器先把实体解码回 `'`，那个引号就闭合了
+    JS 字符串，后面的内容当代码执行（实测 `a');alert(1)//` 即可逃逸；数据源是
+    **模型生成的文件名/域名字**，属真实可达的注入面）。
+
+    正确做法是 `jsq`（反斜杠转义，HTML 解析器不碰 `\`）。这条静态钉住不变式：
+    凡 `onclick=` 那一行里出现 `'${esc(`，就是又写错了。
+    """
+    from pathlib import Path
+
+    html = Path(__file__).resolve().parents[1] / "webui" / "index.html"
+    text = html.read_text(encoding="utf-8")
+    offenders = [
+        (n, line.strip()[:100])
+        for n, line in enumerate(text.splitlines(), start=1)
+        if "onclick=" in line and "'${esc(" in line
+    ]
+    assert not offenders, (
+        "这些行的 onclick 里用了 esc（HTML 实体在 JS 字符串里会被解码回引号，"
+        f"可逃逸）——改用 jsq：{offenders}"
+    )
+    # 修过的那几处确实用上了 jsq（防止有人"顺手改回去"）
+    assert "'${jsq(" in text, "没有任何一处用 jsq——XSS 修复被回退了？"

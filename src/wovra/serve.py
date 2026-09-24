@@ -1971,6 +1971,19 @@ class _Handler(BaseHTTPRequestHandler):
     cache: SummaryCache = None  # type: ignore[assignment]
     tasks_root: Path = None  # type: ignore[assignment]
 
+    # **空闲连接超时**（2026-09-24，外部评审查出）：原先没设，于是"只连不发"的
+    # 客户端会**永久占住一个线程**——实测 12 个这样的连接把线程数从 5 顶到 19，
+    # 十几秒后仍不回收（`ThreadingHTTPServer` 每连接一线程）。
+    # 超时按 **socket 操作**计：SSE 那种"跑着但暂时没内容可写"的空档不会触发
+    # （没有读写调用），只有真正卡在读写上才会。
+    timeout = 60
+
+    # 请求体上限：超了直接 413、**不去读**（2026-09-24，外部评审查出）。
+    # 原先 `rfile.read(length)` 无界——实测声明 8MB 就全量收下（无 413），
+    # 一个声明 `Content-Length: 4GB` 的滴流客户端 = 一个钉死的线程 + 不断涨的缓冲。
+    # 64MB 够用：附件走 base64 内联，实测正常会话的附件都在几 MB 级。
+    _MAX_BODY = 64 * 1024 * 1024
+
     def log_message(self, fmt, *args):  # 静默访问日志（默认 stdout 刷屏）
         pass
 
@@ -2244,7 +2257,19 @@ class _Handler(BaseHTTPRequestHandler):
 
     # ---- C4：受控写通道（唯一的写形态 = 新建会话 / 追加一轮对话） ----
     def do_POST(self):  # noqa: N802
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            # 头写坏（实测 `Content-Length: abc`）原先会让 `int()` 抛 ValueError
+            # 穿透 handler → **连接被直接丢掉、一个字节都不回**（客户端只看到
+            # "连接被重置"，服务端 stderr 里才有 traceback）。给个 400 更诚实。
+            return self._json({"error": "Content-Length 不是数字"}, 400)
+        if length > self._MAX_BODY:
+            # 413 且**不读 body**（读了就等于替攻击者分配那块内存）
+            return self._json(
+                {"error": f"请求体过大（{length:,} 字节，上限 {self._MAX_BODY:,}）"},
+                413,
+            )
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
         except json.JSONDecodeError:

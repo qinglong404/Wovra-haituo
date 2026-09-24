@@ -1478,3 +1478,31 @@ def test_visual_acceptance_criterion_is_executable(monkeypatch):
     text = _system_prompt("managed", "pre")
     assert "像素亮度" not in text, "那条模型做不到的判据还在"
     assert "page_text" in text and "不是纯黑/纯白" in text, text[-400:]
+
+
+def test_block_ref_validation_is_skipped_when_there_is_no_block_map():
+    """没有分块地图时**不做块引用校验**（2026-09-24，外部评审查出）。
+
+    V4 的输入没有块（调用点传的 `all_ids` 恒为空集），而校验判的是
+    `raw not in all_ids` → **任何非空块 ID 都被判成缺陷**。可
+    `_ORG_DOMAINS_SCHEMA` 里**仍然广告着** `block_ids`/`chat_block_ids`/
+    `user_block_ids` 并让模型"逐字取自[分块地图]"——模型照 schema 一填，就触发
+    缺陷 → 重发 → 仍坏 → `SplitCoverageError` **整批中止**，本轮拿不到任何域树。
+    等于"照说明书做反而失败"。
+
+    判据改成"**有地图才校验**"：没有可比对的集合时，校验是空转的。
+    """
+    from wovra.agent import Agent
+
+    # V4：无地图 → 填了块 ID 也不再判错
+    assert Agent._validate_block_refs(
+        [{"name": "A", "path": "src/", "block_ids": ["R25-B1"],
+          "chat_block_ids": ["R1-B2"], "user_block_ids": ["R3-B1"]}],
+        {"block_ids": ["R9-B9"]}, set()) == []
+
+    # 有地图时**照旧严格**（别把校验废掉）
+    assert Agent._validate_block_refs(
+        [{"name": "A", "block_ids": ["R25-B1"]}], None, {"R25-B1"}) == []
+    defects = Agent._validate_block_refs(
+        [{"name": "A", "block_ids": ["R99-B9"]}], None, {"R25-B1"})
+    assert defects and "不存在的块 ID" in defects[0], defects
