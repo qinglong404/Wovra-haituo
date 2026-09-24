@@ -115,15 +115,26 @@ def unbind_workspace() -> None:
 
 
 def workspace_bound_target(fn):
-    """线程入口包装：把**父线程**的有效工作区带进新建的线程。
+    """线程入口包装：把**父线程**的有效工作区与审计记录器带进新建的线程。
 
     thread-local 不随线程继承，而后台整理/分域线程要走工作区读文件
     （`_guess_file_note` 等）——不带过去就会退回进程默认、读错目录。
+
+    **审计记录器也要带**（2026-09-24，外部评审查出）：recorder 同样是 thread-local，
+    新建线程拿到的是 `None`，于是后台维护/结算线程里的 `_audit(...)`
+    **静默消失**——实测：主线程 `set_audit_recorder` 之后起一个线程，那个线程
+    `current_audit_recorder()` 返回 `None`、它记的审计一条都不落（基线对照：主线程
+    同一条能落）。后果是**授权链断裂**：`_audit` 记的是"为什么允许"（授权、确认放行、
+    拒绝），它恰好在最不可见的后台线程上断掉。与只读工具批次那处（线程池）同型，
+    修法也一样——提交/启动前从**父线程**取出，进了新线程就取不到了。
     """
     root = workspace_root()
+    recorder = current_audit_recorder()
 
     def _run(*args, **kwargs):
         bind_workspace(root)
+        if recorder is not None:
+            set_audit_recorder(recorder)
         return fn(*args, **kwargs)
 
     return _run
@@ -902,10 +913,39 @@ def current_audit_recorder():
     return getattr(_audit_recorder_local, "fn", None)
 
 
+_AUDIT_DROPPED = 0
+_AUDIT_LOCK = threading.Lock()
+
+
 def _audit(text: str) -> None:
+    """记一条审计。
+
+    **没有 recorder 时要出声**（2026-09-24，外部评审查出）：原先 `fn is None` 就静默
+    返回，于是"审计丢了"这件事**没有任何痕迹**——事后谁也说不清是"没发生"还是"没记上"。
+    现在计一个数（模块级、加锁；这种调用可能来自任意线程），`audit_dropped_count()`
+    供诊断面读出来。**不是**每个进程都该有 recorder（离线脚本就没有），所以不报错、
+    只计数；关键是让"丢了 N 条"变成一个可读的事实。
+    """
     fn = getattr(_audit_recorder_local, "fn", None)
     if fn is not None:
         fn(text)
+        return
+    global _AUDIT_DROPPED
+    with _AUDIT_LOCK:
+        _AUDIT_DROPPED += 1
+
+
+def audit_dropped_count() -> int:
+    """本进程因"本线程没有审计记录器"而丢掉的审计条数（诊断用，见 `_audit`）。"""
+    with _AUDIT_LOCK:
+        return _AUDIT_DROPPED
+
+
+def reset_audit_dropped() -> None:
+    """清零计数（测试用；生产里没人调）。"""
+    global _AUDIT_DROPPED
+    with _AUDIT_LOCK:
+        _AUDIT_DROPPED = 0
 
 # ---- 路径守卫：两道判定（各工具按语义取用） ---------------------------------
 # ① 词法层 `_safe_path_lexical`——只看**路径字符串本身**，完全不问文件系统
