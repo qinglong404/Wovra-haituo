@@ -204,3 +204,42 @@ def test_invoke_tool_wires_hooks_end_to_end(monkeypatch, tmp_path):
     assert "被用户钩子拦截" in blocked and "命中禁词" in blocked
     ok = agent._invoke_tool("write_file", json.dumps({"path": "y.txt", "content": "正常"}))
     assert "已创建 y.txt" in ok
+
+
+def test_ask_user_choices_over_eight_clamps_to_h(monkeypatch):
+    """choices>8 时字母映射不越界：只渲染/接受前 8 项（A..H），
+    敲第 9 项之后的字母（I 等）不崩、按自由文本采纳。"""
+    import sys
+    from types import SimpleNamespace
+
+    from wovra import tools as tools_module
+
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    seen = {}
+
+    def fake_input(prompt=""):
+        seen["prompt"] = prompt
+        return "H"                      # 第 8 项（H）仍可正常选中
+
+    monkeypatch.setattr("builtins.input", fake_input)
+    out = tools_module.ask_user("选一个", "c1|c2|c3|c4|c5|c6|c7|c8|c9|c10")
+    assert out == "用户的回答: c8"
+    # 只有前 8 项渲染成字母，第 9、10 项不出现在提示里
+    assert "A. c1" in seen["prompt"] and "H. c8" in seen["prompt"]
+    assert "c9" not in seen["prompt"] and "c10" not in seen["prompt"]
+
+    # 敲超出 A..H 的字母（如 I）→ 不越界，当自由文本处理
+    monkeypatch.setattr("builtins.input", lambda prompt="": "I")
+    out = tools_module.ask_user("选一个", "c1|c2|c3|c4|c5|c6|c7|c8|c9|c10")
+    assert out == "用户的回答: I"
+
+
+def test_split_choices_fullwidth_semicolon_and_junk_segments():
+    """_split_choices 兼容全角分号/竖线混合、去空段、去 B. 编号。"""
+    from wovra.tools.interaction import _split_choices
+
+    assert _split_choices("选甲；选乙；选丙") == ["选甲", "选乙", "选丙"]
+    assert _split_choices("a|；b；\n\n c｜d\n") == ["a", "b", "c", "d"]
+    assert _split_choices("C、选项三；D：选项四") == ["选项三", "选项四"]
+    assert _split_choices("   ") == []        # 全空白 → 空
+    assert _split_choices(None) == []          # None → 空

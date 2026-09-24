@@ -5,8 +5,12 @@ from wovra.agent import Agent
 from ._helpers import _StubLLM
 
 
-def test_agent_window_is_context_limit():
+def test_agent_window_is_context_limit(monkeypatch):
     """_agent_window = 模型上下文上限（默认 1M），不再误取整理水位。"""
+    # 隔离宿主环境注入：默认断言依赖缺省值，外部设了 WOVRA_ORG_WATERMARK /
+    # WOVRA_CONTEXT_LIMIT 会让默认断言失败。
+    monkeypatch.delenv("WOVRA_ORG_WATERMARK", raising=False)
+    monkeypatch.delenv("WOVRA_CONTEXT_LIMIT", raising=False)
     agent = Agent(llm=_StubLLM(), tools=[])
     assert agent.context_limit == 1_000_000
     assert agent._agent_window() == 1_000_000

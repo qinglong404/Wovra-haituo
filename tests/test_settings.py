@@ -199,3 +199,71 @@ def test_envfile_rejects_nothing_silently(tmp_path):
     assert envfile.load_pairs(p) == {"Wovra_MODEL": "m"}
     if os.name != "nt":
         assert (p.stat().st_mode & 0o777) == 0o600
+
+
+# ---- _current / _validate / SPECS 结构 ---------------------------------------
+
+
+def test_current_priority_env_over_file_over_default(monkeypatch):
+    from wovra.settings import Spec, _current
+
+    spec = Spec("WOVRA_FOLD_TARGET", "折叠目标", "maint", "float", "0.8")
+    # 环境优先
+    monkeypatch.setenv("WOVRA_FOLD_TARGET", "0.5")
+    assert _current(spec, {"WOVRA_FOLD_TARGET": "0.6"}) == ("0.5", "env")
+    # 环境为空 → 回落文件
+    monkeypatch.setenv("WOVRA_FOLD_TARGET", "")
+    assert _current(spec, {"WOVRA_FOLD_TARGET": "0.6"}) == ("0.6", "file")
+    # 文件为空 → 回落环境里那个空值前的默认
+    assert _current(spec, {"WOVRA_FOLD_TARGET": ""}) == ("", "env")
+    # 环境与文件都不设 → 用默认
+    monkeypatch.delenv("WOVRA_FOLD_TARGET", raising=False)
+    assert _current(spec, {}) == (spec.default, "default")
+
+
+def test_validate_int_order_and_range():
+    from wovra.settings import Spec, _validate
+
+    spec = Spec("WOVRA_MAX_TURNS", "步数", "ctx", "int", "200", lo=1, hi=10000)
+    assert _validate(spec, "77") == ("77", None)
+    assert _validate(spec, "  88 ") == ("88", None)      # 去空白后归一
+    assert _validate(spec, "") == ("", None)              # 空串 = 清空/默认
+    norm, err = _validate(spec, "0")                      # 低于 lo
+    assert norm is None and err == "不小于 1"
+    norm, err = _validate(spec, "99999")                  # 高于 hi
+    assert norm is None and err == "不大于 10000"
+    assert _validate(spec, "abc") == (None, "要整数")
+
+
+def test_validate_bool_parses_truthy_falsy():
+    from wovra.settings import Spec, _validate
+
+    spec = Spec("WOVRA_ROUND_NOTE", "每轮一段话", "maint", "bool", "1")
+    for falsy in ("0", "false", "no", "off", "FALSE"):
+        assert _validate(spec, falsy)[0] == "0"
+    for truthy in ("1", "true", "yes", "on"):
+        assert _validate(spec, truthy)[0] == "1"
+    assert _validate(spec, "banana")[0] == "1"     # 非关断词一律视为开
+    assert _validate(spec, "") == ("", None)        # 空串 = 清空/默认
+
+
+def test_validate_float_parses_and_ranges():
+    from wovra.settings import Spec, _validate
+
+    spec = Spec("WOVRA_CACHE_RATE", "缓存折扣", "model", "float", "50", lo=1, hi=1000)
+    assert _validate(spec, "12.5") == ("12.5", None)
+    assert _validate(spec, "0.5") == (None, "不小于 1")
+    assert _validate(spec, "2000") == (None, "不大于 1000")
+    assert _validate(spec, "xyz") == (None, "要数字")
+
+
+def test_specs_keys_unique_and_groups_valid():
+    """SPECS 键不重复、分组全在 GROUPS 里、索引覆盖全部键。"""
+    from wovra.settings import GROUPS, SPECS, SPEC_BY_KEY
+
+    keys = [s.key for s in SPECS]
+    assert len(keys) == len(set(keys))                       # 无重复键
+    group_ids = {g for g, _ in GROUPS}
+    for spec in SPECS:
+        assert spec.group in group_ids, spec.key
+    assert len(SPEC_BY_KEY) == len(SPECS)                    # 索引覆盖全部键

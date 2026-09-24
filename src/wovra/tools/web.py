@@ -409,10 +409,12 @@ def _preserve_tables(text: str) -> list[str]:
 
 
 def _fetch_with_accept(url: str, timeout: int = 30) -> tuple[str, str] | None:
-    """内容协商：先探 `Accept: text/markdown`（crawl4ai 同款，E 档调研）。
+    """内容协商：探测响应是否带 `text/markdown`（crawl4ai 同款思路，E 档调研）。
 
-    站点支持时直接返回干净 Markdown，绕过 HTML 解析。返回 (内容, 描述)
-    或 None（不支持/失败）。SSRF 校验在调用前已做，重定向仍逐跳校验。
+    请求本身不带 Accept 头（_open_url 只设 User-Agent），仅按响应的
+    Content-Type 判定。站点直接返回 Markdown 时返回干净文本，绕过
+    HTML 解析。返回 (内容, 描述) 或 None（不支持/失败）。SSRF 校验在
+    调用前已做，重定向仍逐跳校验。
     """
     try:
         with _open_url(url, timeout=timeout)[0] as resp:

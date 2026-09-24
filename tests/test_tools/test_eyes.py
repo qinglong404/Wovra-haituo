@@ -193,6 +193,36 @@ def test_content_to_text_hides_base64(eye_root):
     assert "base64," not in text                        # 一个字符都不泄漏
 
 
+def test_part_text_image_returns_empty():
+    """图片 part 的文本口径为空——绝不按 base64 当文本算 token。"""
+    assert eyes.part_text({"type": "image_url",
+                           "image_url": {"url": "data:image/png;base64,AAAA"}}) == ""
+    # 空 dict / 无 text 键也返回空
+    assert eyes.part_text({}) == ""
+    assert eyes.part_text({"type": "image_url"}) == ""
+
+
+def test_part_text_text_and_plain():
+    assert eyes.part_text({"type": "text", "text": "正文"}) == "正文"
+    assert eyes.part_text("纯字符串 part") == "纯字符串 part"
+    assert eyes.part_text(None) == ""
+
+
+def test_content_to_text_string_and_list_mixed():
+    # 普通字符串原样返回
+    assert eyes.content_to_text("hello") == "hello"
+    assert eyes.content_to_text("") == ""
+    assert eyes.content_to_text(None) == ""
+    # 列表：文本 part 拼成多行、非图片 dict 按 text 取、图片留一行说明
+    text = eyes.content_to_text([
+        {"type": "text", "text": "行一"},
+        "裸字符串段",
+        {"type": "image_url", "image_url": {"url": "https://x/i.png"}},
+    ])
+    assert "行一" in text and "裸字符串段" in text
+    assert "[图片 https://x/i.png]" in text
+
+
 # ---- 截图：CSS 与入参（不开浏览器的部分） -------------------------------------
 
 def test_screenshot_rejects_bad_target(eye_root):

@@ -14,9 +14,111 @@ except ImportError:  # pragma: no cover——直接 pip 装的环境用的是原
 from wovra.llm import (
     LLM,
     LLMConfigError,
+    _is_bad_param,
     _normalize_proxy_schemes,
     _strip_ipv6_from_no_proxy,
+    cached_tokens_of,
+    reasoning_of,
 )
+
+
+# ---- 参数错误判定 ------------------------------------------------------------
+
+
+def test_is_bad_param_detects_unknown_param_with_status():
+    """端点不认字段的典型报错（unknown + 422/400）判为参数问题。"""
+    assert _is_bad_param(ValueError(
+        "422 Unknown parameter: extra_body is not supported"))
+    assert _is_bad_param(RuntimeError(
+        "400 unexpected field: reasoning_effort not recognized"))
+
+
+def test_is_bad_param_rejects_non_param_errors():
+    """网络/权限/超时等错误文本不该误判成参数问题。"""
+    assert not _is_bad_param(ValueError("connect timeout after 30000ms"))
+    assert not _is_bad_param(RuntimeError("rate limit exceeded, retry later"))
+    assert not _is_bad_param(RuntimeError("server error 500"))
+
+
+def test_is_bad_param_handles_empty_and_broken_text():
+    """空文本、拿不到文本（str() 抛异常）都不抛异常，按非参数问题处理。"""
+    assert not _is_bad_param(ValueError(""))
+
+    class _Broken(Exception):
+        def __str__(self):
+            raise RuntimeError("cannot stringify")
+
+    assert not _is_bad_param(_Broken())
+
+
+# ---- 思考内容提取 ------------------------------------------------------------
+
+
+def _part(**kwargs):
+    return SimpleNamespace(**kwargs)
+
+
+def test_reasoning_of_reads_reasoning_content_attr():
+    p = _part(reasoning_content="深度思考", model_extra=None)
+    assert reasoning_of(p) == "深度思考"
+
+
+def test_reasoning_of_reads_reasoning_content_from_model_extra():
+    p = _part(model_extra={"reasoning_content": "在 extra 里"})
+    assert reasoning_of(p) == "在 extra 里"
+
+
+def test_reasoning_of_reads_reasoning_attr_and_extra():
+    assert reasoning_of(_part(reasoning="网关思考")) == "网关思考"
+    p = _part(model_extra={"reasoning": "OpenRouter 系"})
+    assert reasoning_of(p) == "OpenRouter 系"
+
+
+def test_reasoning_of_returns_empty_when_absent():
+    assert reasoning_of(_part()) == ""
+    assert reasoning_of(_part(model_extra=None)) == ""
+    # 字段在却非字符串 → 不崩溃，按空处理
+    assert reasoning_of(_part(reasoning=123, model_extra={"reasoning": 456})) == ""
+
+
+# ---- usage 归一 --------------------------------------------------------------
+
+
+def test_cached_tokens_of_openai_style():
+    usage = SimpleNamespace(
+        prompt_tokens=100,
+        prompt_tokens_details=SimpleNamespace(cached_tokens=30),
+    )
+    assert cached_tokens_of(usage) == (30, 70)
+
+
+def test_cached_tokens_of_deepseek_top_level():
+    usage = SimpleNamespace(
+        prompt_tokens=100,
+        prompt_tokens_details=None,
+        prompt_cache_hit_tokens=40,
+        prompt_cache_miss_tokens=60,
+    )
+    assert cached_tokens_of(usage) == (40, 60)
+
+
+def test_cached_tokens_of_deepseek_in_model_extra():
+    usage = SimpleNamespace(
+        prompt_tokens=100,
+        prompt_tokens_details=None,
+        model_extra={"prompt_cache_hit_tokens": 25,
+                     "prompt_cache_miss_tokens": 75},
+    )
+    assert cached_tokens_of(usage) == (25, 75)
+
+
+def test_cached_tokens_of_miss_falls_back_to_prompt_minus_hit():
+    """miss 缺省（或为 0）时用 prompt - hit 兜底。"""
+    usage = SimpleNamespace(
+        prompt_tokens=200,
+        prompt_tokens_details=SimpleNamespace(cached_tokens=50),
+    )
+    assert cached_tokens_of(usage) == (50, 150)
 
 
 def test_socks_scheme_is_normalized(monkeypatch):
