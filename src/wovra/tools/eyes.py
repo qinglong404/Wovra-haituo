@@ -442,16 +442,16 @@ def _run_browser(browser: str, url: str, out: Path, width: int, height: int,
 def screenshot(target: str, width: int = 1280, height: int = 800,
                wait_ms: int = 0, out: str = "") -> str:
     """给本地网页文件或 URL 截图，落盘为 PNG，并给出像素统计。
+    ⚠ **延迟投递**：图随本次结果排进队列，**下一次回复**里你才看到它——
+    本次不得声称"已查看"或描述画面（那是幻觉式确认）。
+    target 传工作区内相对路径或 http(s) URL；width/height 控窗口（长页面调大 height）；
+    JS 渲染的页面传 wait_ms（毫秒）等它画完。**图越小越省钱**：每边别超图片上限
+    （默认 3000px），只截需要的区域，超限的图**不会投递**。
 
-    target 传工作区内的相对路径（如 webui/index.html）或 http(s) URL
-    （含本地预览服务如 http://127.0.0.1:8000/）。窗口尺寸用 width/height
-    控制——要看长页面就调大 height。页面有 JS 渲染时传 wait_ms（毫秒）
-    等它画完。
+    这些必须写在**首段**：工具 schema 由 `agent.support._schema_of` 只取首段当
+    description，写在后面的段模型看不到（同 `write_file` 的说明）。
 
-    **图越小越省钱，优先只截需要的区域**（2026-09-15 用户口径）：图片的 token
-    成本随像素增长，全页长图又贵又糊。要看模型能真正"看见"的图，每边别超过
-    图片上限（默认 3000px/边，`WOVRA_IMAGE_MAX_SIDE` 可调）——超了 view_image
-    时模型看不到；局部
+    局部
     信息（某个按钮/某段文字/某个控件）用小窗口按需截，长内容分几次截。
 
     返回：截图路径 + 尺寸 + **像素统计**（平均亮度、明暗分布、主色）+ 一行
@@ -553,20 +553,17 @@ def screenshot(target: str, width: int = 1280, height: int = 800,
 
 def view_image(path: str, note: str = "") -> str:
     """把一张**已经落盘**的图片送进你的视野（多模态）。
+    ⚠ **延迟投递**：图在**下一次请求**才出现在上下文里——本次调用你**还没看到它**，
+    不得据此声称"已查看"或描述画面内容（那是幻觉式确认）。截图不必两步走。
+    每边超过图片上限（默认 3000px / 服务端 8192px）时**不会投递**（返回值会说明）。
 
-    ⚠ 截图不必两步走：`screenshot` 落地时就把图排进了投递队列，本工具用于
-    看**别的来源**已落盘的图（用户给的、别的工具产出的）。
+    path 传工作区内相对路径；note 可写你想从图里确认什么（会显示在图片旁）。
+    这些警告必须写在**首段**：工具 schema 由 `agent.support._schema_of` 只取 docstring
+    首段当 description（见 `write_file` 的同款说明），写在后面的段模型**看不到**——
+    而"延迟投递"正是 TOOLING_REVIEW.md §3.2 记的"把已调用当成已看到"的源头。
 
-    path 传工作区内相对路径。⚠ **本工具是延迟投递**：图片在**下一次请求**
-    才出现在上下文尾部——本次调用你**还没看到它**，不得据此声称"已查看"或
-    描述画面内容（TOOLING_REVIEW.md §3.2 记的正是"把已调用当成已看到"
-    导致的幻觉式确认）。
-
-    图每边超过图片上限（默认 3000px，省 token）或服务端硬上限
-    （8192px，发不出去）时**不会投递**，返回值会说明原因——那时请只截需要的
-    **区域**（更小的 width/height）再试。
-
-    note 可写你想从图里确认什么（会一并显示在图片旁）。
+    ⚠ 本工具用于看**别的来源**已落盘的图（用户给的、别的工具产出的）；
+    `screenshot` 落地时就把图排进了投递队列，不必再用本工具补一步。
     """
     try:
         target: Path = safety._safe_write_path(path)

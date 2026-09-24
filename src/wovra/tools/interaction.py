@@ -62,8 +62,12 @@ def _read_answer(prompt_text: str) -> str:
 
 
 def ask_user(question: str, choices: str = "", multi: bool = False) -> str:
-    """就需求或编码细节向用户提问，等待用户在终端输入答案；给选项时 `choices`
-    用 | 分隔（如 "是|否|继续"），不要用换行或列表。
+    """就需求或编码细节向用户提问，等待用户回答；给选项时 `choices` 用 | 分隔
+    （如 "是|否|继续"），不要用换行或列表。要用户**多选**时传 multi=True
+    （用户用逗号分隔选多个，如 A,C）。
+
+    `multi` 必须写在首段：schema 只取 docstring 首段（见 `write_file` 的说明），
+    写在后面模型看不到——它正是模型要不要收集多个答案的开关。
     """
     options = _split_choices(choices)
     letters = "ABCDEFGH"

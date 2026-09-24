@@ -594,10 +594,54 @@ def test_tool_descriptions_first_paragraphs_are_frozen():
     # 真正影响模型行为的引导语）
     assert "20,000 行" in _schema_of(tools_module.read_file)["function"]["description"]
     assert "60 秒" in _schema_of(tools_module.run_command)["function"]["description"]
-    # glob_files 只有首段进 schema——include_hidden 等细节在第二段，
-    # 模型是通过**参数表**（上一个测试锁住的）得知该开关，不是靠描述
+    # **这里原先写错了一句**（2026-09-24 修）：注释断言"glob_files 的
+    # `include_hidden` 细节在第二段，模型是通过**参数表**得知该开关"——可
+    # `_schema_of` 只给每个参数 `{"type": …}`、**没有任何 per-parameter 描述**
+    # （`agent/support.py`），所谓"参数表兜着"根本不存在。于是 `include_hidden`
+    # 对模型是个**裸 boolean**，而那条错误注释让历轮评审判定"已兜住"、放过了它。
+    # 现在句实：关键开关必须进首段（下面那条测试全量扫）。
     assert _schema_of(tools_module.glob_files)["function"]["description"].startswith(
         "按文件名通配模式查找文件"
+    )
+    assert "include_hidden" in _schema_of(tools_module.glob_files)["function"]["description"]
+
+
+def test_every_tool_first_paragraph_mentions_its_own_optional_switches():
+    """每个工具的**可选开关**都必须出现在首段（= 模型唯一能看到的地方）。
+
+    为什么需要这条（2026-09-24）：`_schema_of` 生成 schema 时
+    * description 只取 docstring **首段**（`split("\\n\\n")[0]`）；
+    * 每个参数只有 `{"type": …}`，**没有参数级描述**。
+
+    所以"某个参数怎么用"的知识**只有两个送达口**：首段文字、或手工 schema。
+    写在第二段及以后 = 模型看不到。已经踩过三次同类坑：`write_file.force`、
+    `view_image`/`screenshot` 的**延迟投递**警告（幻觉式确认的源头）、
+    `glob_files.include_hidden`、`edit_file.replace_all`。
+
+    判据取"**可选**布尔开关"：它们是模型必须主动传、却最容易被埋进后续段的东西。
+    （必填参数与普通可选参数不强制出现在首段——它们的名字通常自明，且强制会把
+    这条测试变成噪音。）
+    """
+    from wovra import tools as tools_module
+    from wovra.agent import _schema_of
+
+    missing: list[str] = []
+    for name in _TOOL_SURFACE_BASELINE:
+        fn = getattr(tools_module, name)
+        schema = _schema_of(fn)["function"]
+        props = schema["parameters"]["properties"]
+        first = schema["description"]
+        for param, spec in props.items():
+            if spec.get("type") != "boolean":
+                continue
+            if param in schema["parameters"]["required"]:
+                continue          # 必填布尔少见，且必然会被模型注意到
+            if param not in first:
+                missing.append(f"{name}.{param}")
+
+    assert not missing, (
+        "这些可选布尔开关没写进 docstring **首段**，模型看不到它们、也就永远不会传："
+        f"{missing}。把用法并进首段（`_schema_of` 只取首段当 description）。"
     )
 
 

@@ -74,6 +74,41 @@ _THROTTLE_MARKERS = (
     "requests burst", "429", "tpm limit", "rpm limit",
 )
 
+# **瞬时故障**（2026-09-24，外部评审查出）：原先重试只认上面那 8 个限流关键词，
+# 而最常见的瞬时故障**全都不匹配**——实测：`502 Bad Gateway`、`503`、`504`、
+# `Request timeout`、`Read timed out`、`Connection reset by peer`、
+# `Connection aborted`、`overloaded_error`、`upstream connect error`、
+# `The server had an error while processing your request` 一律判"不可重试"、
+# **直接上抛**。后果是"跑了几小时的轮凭一次网关抖动白干"——而这恰恰是最不该发生的：
+# 这类错误重试一次几乎总能过。
+#
+# 与限流分开列，是为了让注释说清各自的**来源与依据**（限流那组是实测过的端点文案；
+# 这组是 HTTP/连接层的通用形态）。判定处两者合起来用（`_is_retryable_error`）。
+_TRANSIENT_MARKERS = (
+    "502", "503", "504",                       # 网关/上游不可用
+    "timeout", "timed out", "read timed out",  # 各类超时
+    "connection reset", "connection aborted", "connection closed",
+    "connection refused", "broken pipe",       # 连接层
+    "overloaded", "upstream connect", "upstream request",
+    "internal server error", "server had an error",
+    "temporarily unavailable", "service unavailable",
+    "econnreset", "econnrefused", "etimedout",
+)
+
+# **明确不该重试**的（参数/鉴权类）：重试是纯浪费，且会让用户多等几十秒才看到
+# 真原因。列出来是因为 `_TRANSIENT_MARKERS` 里有 `timeout` 这种宽词——模型不存在
+# 这类误命中，但 4xx 文案里偶尔会带 "timeout"（如"your request timeout setting
+# is invalid"），那种是参数错、重试无意义。
+_PERMANENT_MARKERS = (
+    "invalid_request_error", "invalid api key", "unauthorized",
+    "authentication", "permission", "does not exist", "unsupported",
+    "context length", "too long",  # 超长重试必再撞
+    # `invalid` 单独列（实测踩到）：`your request timeout setting is invalid`
+    # 这类**参数错**里带 `timeout`，会被上面的瞬时表误命中。参数错的文案几乎
+    # 都带 `invalid`/`must be`/`not supported`，故把这些收进来——它们重试必再撞。
+    "invalid", "must be", "not supported", "bad request",
+)
+
 
 def _is_throttle_error(error: BaseException) -> bool:
     """端点限流/突发保护类错误（**可安全退避重试**：连接期失败无副作用）。
@@ -84,6 +119,25 @@ def _is_throttle_error(error: BaseException) -> bool:
     """
     text = str(error).lower()
     return any(m in text for m in _THROTTLE_MARKERS)
+
+
+def _is_retryable_error(error: BaseException) -> bool:
+    """这个异常重试一次有没有意义？（2026-09-24 加）
+
+    拼两件事：限流（`_is_throttle_error`）与瞬时故障（`_TRANSIENT_MARKERS`）。
+    **永久错误先判、直接否掉**（`_PERMANENT_MARKERS`）：参数错/鉴权错/上下文超长
+    重试必再撞，等着退避三次只是白白多花几十秒。
+
+    `KeyboardInterrupt` 永不重试（用户按了停止就该停）。
+    """
+    if isinstance(error, KeyboardInterrupt):
+        return False
+    text = str(error).lower()
+    if any(m in text for m in _PERMANENT_MARKERS):
+        return False
+    if _is_throttle_error(error):
+        return True
+    return any(m in text for m in _TRANSIENT_MARKERS)
 
 
 def _signature_hint(fn, parsed: dict, error: TypeError) -> str:
@@ -2392,10 +2446,13 @@ class _CoreMixin:
                     )
                 break
             except Exception as _error:
-                if _throttle_try >= 3 or not _is_throttle_error(_error):
+                if _throttle_try >= 3 or not _is_retryable_error(_error):
                     raise
+                # 别一律说"限流"（2026-09-24）：现在重试也覆盖 502/超时/连接重置，
+                # 把它们说成限流会让用户/日志误判成配额问题。按判据分开措辞。
+                _why = "端点限流" if _is_throttle_error(_error) else "瞬时故障"
                 self._emit_status(
-                    f"端点限流（{str(_error)[:60]}）——{int(delay)}s 后自动重试"
+                    f"{_why}（{str(_error)[:60]}）——{int(delay)}s 后自动重试"
                 )
                 time.sleep(delay)
                 waited += delay

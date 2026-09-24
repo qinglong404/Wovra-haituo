@@ -532,17 +532,14 @@ def _no_match_hint(root: Path, pattern: str, include_hidden: bool) -> str:
 
 def glob_files(pattern: str, directory: str = ".", include_hidden: bool = False) -> str:
     """按文件名通配模式查找文件（如 *.py、docs/**/*.md），返回相对路径。
+    含 `/` 的模式以子目录为界（`src/*.py` 只匹配 `src` 直下），无 `/` 的全树递归。
+    找隐藏文件（.env、.github）要传 include_hidden=True，**且**模式本身要能匹配
+    （`*.py` 不匹配 `.a.py`、`*` 不匹配 `.env`——用 `.*`）。自动跳过 .git/.venv 等
+    噪声目录，默认最多 1,000 条（超出时完整清单落盘、可用 read_file 取回）。
 
-    模式递归匹配所有子目录（*.py 等价于 **/*.py）；与 search_files
-    （搜内容）互补：找"有哪些文件"用本工具，找"哪些文件里有什么
-    内容"用 search_files。自动跳过 .git/.venv 等噪声目录，默认最多
-    返回 1,000 条（WOVRA_OUTPUT_LIMIT 可调大）；超出时完整清单落盘并报出
-    总数，可用 read_file 取回（不丢结果）。
-
-    include_hidden：是否把隐藏文件/目录（.env、.github 等）算进结果。
-    注意标准的通配语义：`*.py` 不匹配 .a.py，`*` 也不匹配 .env——
-    要找隐藏文件除了开这个开关，模式本身也要能匹配（如 `.*`）。
-    排障时找不到配置就打开它。
+    `include_hidden` 的语义必须写在首段：schema 只取 docstring 首段（见 `write_file`
+    的同款说明），写在后面的段模型看不到——别的工具首段提示"找不到就开这个开关"
+    时，模型得能知道开关叫什么、还要求模式配合。
     """
     root = safety._safe_directory(directory)
     if root.is_file():
@@ -1054,13 +1051,13 @@ def _change_diff(before: str, after: str, max_lines: int = 20) -> str:
 
 def edit_file(path: str, old_text: str, new_text: str,
               replace_all: bool = False) -> str:
-    """把文件中出现的 old_text 替换为 new_text（默认要求恰好出现一次）。
+    """把文件中出现的 old_text 替换为 new_text（默认要求恰好出现一次；确认要**全部**替换
+    时传 replace_all=True）。锚点未命中时给出「你提供的 vs 文件实际」的最小差异——照着
+    差异改一次 old_text 即可命中，不必整文件重读。文件被外部改过会拒绝。
 
-    强制唯一定位是防止"替换了不想替换的地方"的关键约束；确认意图
-    就是全部替换时传 replace_all=True。锚点未命中时给出「你提供的
-    vs 文件实际」的最小差异——照着差异改一次 old_text 即可命中，
-    不必整文件重读。
-    若文件在你上次读取后被外部修改过，会拒绝执行并要求重新确认。
+    默认的"恰好一次"是防止"替换了不想替换的地方"的关键约束，故 `replace_all` 的存在
+    必须写在首段：schema 只取 docstring 首段（见 `write_file` 的同款说明），写在后面
+    模型看不到——而出现 2 次以上时，它正是模型唯一能用的出口。
     """
     target = safety._safe_write_path(path)
     denied = permissions.check("edit", path)

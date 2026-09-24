@@ -59,11 +59,12 @@ def _log_dir() -> Path:
 
 def run_background(command: str, keep_alive: bool = False) -> str:
     """后台启动一条 shell 命令（服务器、监听、长安装等），立即返回任务 ID。
+    输出写日志文件；用 check_background 查看增量输出，stop_background 停止（整树强杀）；
+    黑名单与 run_command 相同。任务**归属启动它的会话**、会话退出时默认一并关闭——
+    要跨会话存活的常驻进程（如长期开发服务器）必须传 keep_alive=True。
 
-    输出写入日志文件；用 check_background 查看增量输出，
-    stop_background 停止（整树强杀）。黑名单与 run_command 相同。
-    任务归属启动它的会话：会话退出时默认一并关闭——需要跨会话存活的
-    常驻进程（如长期开发服务器）设 keep_alive=True。
+    `keep_alive` 必须写在首段：schema 只取 docstring 首段（见 `write_file` 的说明），
+    写在后面模型看不到——而"这个进程能不能活过本会话"是它得主动决定的。
     """
     safety._audit(f"[run_background] {command}")
     for pattern in safety._DENIED_PATTERNS:

@@ -156,6 +156,113 @@ def test_midstream_api_error_retry_recovers():
     assert agent.rounds[-1]["end_state"] == "completed"
 
 
+@pytest.mark.parametrize("text", [
+    "502 Bad Gateway",
+    "503 Service Unavailable",
+    "504 Gateway Timeout",
+    "Request timeout",
+    "Read timed out",
+    "HTTPConnectionPool: Read timed out. (read timeout=180)",
+    "Connection reset by peer",
+    "Connection aborted",
+    "overloaded_error",
+    "upstream connect error",
+    "The server had an error while processing your request",
+    # 限流那组照旧要能重试（原有 8 个关键词）
+    "System protection triggered by request burst",
+    "rate limit exceeded",
+    "429 Too Many Requests",
+])
+def test_transient_errors_are_retryable(text):
+    """**瞬时故障必须可重试**（2026-09-24 修，外部评审查出）。
+
+    原先重试只认 8 个**限流**关键词，而最常见的瞬时故障全都不匹配——实测
+    `502`/`503`/`504`/超时/连接重置一律判"不可重试"、**直接上抛**。后果是
+    "跑了几小时的轮凭一次网关抖动白干"，而这恰恰最不该发生：重试一次几乎总能过。
+    """
+    from wovra.agent.core import _is_retryable_error
+
+    assert _is_retryable_error(Exception(text)), f"{text} 应该可重试"
+
+
+@pytest.mark.parametrize("text", [
+    "400 invalid_request_error: bad param",
+    "401 Unauthorized",
+    "invalid api key",
+    "model does not exist",
+    "unsupported model",
+    "context length exceeded",
+    "max_tokens must be positive",
+    "your request timeout setting is invalid",   # 带 timeout 但是**参数错**
+])
+def test_permanent_errors_are_not_retried(text):
+    """参数/鉴权类错误**不该重试**（重试必再撞，只让用户多等几十秒）。
+
+    特别注意最后一条：它文案里有 `timeout`，会被瞬时表误命中——故永久表里必须
+    有 `invalid` 这类**参数错**的通用措辞先把它挡掉。
+    """
+    from wovra.agent.core import _is_retryable_error
+
+    assert not _is_retryable_error(Exception(text)), f"{text} 不该重试"
+
+
+def test_keyboard_interrupt_is_never_retried():
+    """用户按了停止就该停——重试等于无视他的操作。"""
+    from wovra.agent.core import _is_retryable_error
+
+    assert not _is_retryable_error(KeyboardInterrupt())
+
+
+class _STREAM_BOOM(Exception):
+    """本地异常类型：`_stream_call` 的重试判据只看 `str(error)`，故类型无关。"""
+
+
+def test_gateway_error_retries_at_connect_time(monkeypatch):
+    """端到端：**建连期**抛 502 → 退避重试、拿到正文、轮正常闭合。
+
+    这条走**真路径**（`_stream_call` 的退避重试循环），不是只测判据函数——判据
+    对了但没接上去等于没修。
+
+    注意它测的是**建连期**（`_stream_request` 抛）：那种失败无副作用，可以安全
+    重发。流**中途**的错误走另一条路（转 `LLMStreamError` 进空响应护栏，见
+    `test_midstream_api_error_retries_then_keeps_round_open`）——两条路别混。
+    """
+    monkeypatch.setattr("time.sleep", lambda *_: None)   # 别真等 15/30/60 秒
+
+    calls: list = []
+
+    def _client_boom(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            raise _STREAM_BOOM("502 Bad Gateway")     # 第一次建连就失败
+        return iter([_chunk(_delta(content="重试后成功"))])
+
+    agent = _agent_with([], [[_chunk(_delta(content="不该到"))]])
+    monkeypatch.setattr(agent, "_stream_request", _client_boom)
+    assert agent.run("问") == "重试后成功"
+    assert agent.rounds[-1]["end_state"] == "completed"
+    assert len(calls) >= 2, f"应该重试过：{calls}"
+
+
+def test_permanent_error_does_not_waste_a_retry(monkeypatch):
+    """端到端：参数错**一次都不重试**（立即上抛，不让用户白等退避）。"""
+    sleeps: list = []
+    monkeypatch.setattr("time.sleep", lambda n: sleeps.append(n))
+
+    calls: list = []
+
+    def _client_400(*a, **k):
+        calls.append(1)
+        raise _STREAM_BOOM("400 invalid_request_error: bad param")
+
+    agent = _agent_with([], [[_chunk(_delta(content="不该到"))]])
+    monkeypatch.setattr(agent, "_stream_request", _client_400)
+    with pytest.raises(_STREAM_BOOM, match="invalid_request_error"):
+        agent.run("问")
+    assert sleeps == [], f"参数错不该退避等待：{sleeps}"
+    assert len(calls) == 1, f"参数错不该重试：{calls}"
+
+
 def test_readonly_batch_runs_in_order(monkeypatch, tmp_path):
     """纯只读批次并发执行，结果仍按调用顺序记录（顺序是正确性契约）。"""
     from wovra import tools as tools_module
