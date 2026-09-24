@@ -252,3 +252,54 @@ def test_zero_means_off_knobs_can_still_be_set_to_zero(monkeypatch):
     assert S.max_route_hops() == 0
     monkeypatch.setenv("WOVRA_ORG_GRACE_ROUNDS", "0")
     assert S.org_grace_rounds() == 0
+
+
+def test_maintenance_buckets_carry_cached_tokens():
+    """维护账本必须记 `cached`（2026-09-24，外部评审查出）。
+
+    原先桶只有 prompt/completion/total，累加分支又提前 return——维护调用在账面
+    上**永远"全部未命中"**。而维护恰恰是缓存命中最多的那一路（骑在工作对话的
+    前缀上）：实测 split 一次 5000 prompt / 4500 命中，记账按等效输入算成 5000，
+    真实是 `500 + 4500/50 = 590`——**夸大 8.5 倍**，`/stats` 的命中率也被拉成 0%。
+    """
+    from wovra.agent import Agent
+
+    agent = Agent(llm=_StubLLM(), tools=[], task=None)
+    for key in ("organization", "split", "note"):
+        assert "cached" in agent._maint_usage[key], \
+            f"{key} 桶没有 cached 键——维护成本会被算成全额未命中"
+
+    # 累加：命中数要真的进去
+    class _U:
+        prompt_tokens = 5000
+        completion_tokens = 100
+        total_tokens = 5100
+        completion_tokens_details = None
+        prompt_tokens_details = type("D", (), {"cached_tokens": 4500})()
+
+    # 直接调累加分支（它按 purpose 分流到维护账本）
+    agent._accumulate_usage(_U(), "split")
+    bucket = agent._maint_usage["split"]
+    assert bucket["prompt"] == 5000 and bucket["cached"] == 4500, bucket
+
+
+def test_maintenance_row_reports_the_real_equivalent_input():
+    """维护落账行的**等效输入**要反映真实命中（2026-09-24）。
+
+    这条从消费者一侧钉住：行里必须带命中数，否则 `parse_usage_row` 算出
+    `cached=0` → 等效输入 = 全额 prompt（夸大 8.5 倍）。
+    """
+    from wovra import serve
+    from wovra.cli.session import maintenance_usage_detail
+
+    detail = maintenance_usage_detail({
+        "split": {"prompt": 5000, "cached": 4500, "completion": 100, "total": 5100},
+    })
+    assert "cached=4,500" in detail, detail
+    assert "缓存命中 4,500 tok" in detail, detail
+    parsed = serve.parse_usage_row(f"[managed] round=7 {detail}")
+    assert parsed is not None, detail
+    assert parsed["cached"] == 4500 and parsed["miss"] == 500, parsed
+    # 等效输入 = miss + cached/rate；rate 默认 50
+    equivalent = parsed["miss"] + parsed["cached"] / 50
+    assert abs(equivalent - 590) < 1, equivalent

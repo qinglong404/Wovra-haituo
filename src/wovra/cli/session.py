@@ -185,12 +185,25 @@ def maintenance_usage_detail(leftover: dict) -> str:
         return ""
     total = {k: sum(b.get(k, 0) for b in used.values())
              for k in ("prompt", "cached", "miss", "completion")}
+    # **命中要写出来**（2026-09-24，外部评审查出）：原先只写 prompt/completion，
+    # 于是 `serve.parse_usage_row` 算出的 `cached=0` → 等效输入 = 全额 prompt。
+    # 而维护是缓存命中最多的那一路（骑在工作对话的前缀上），实测 split 一次
+    # 5000 prompt / 4500 命中会被算成 5000 而真实是 590——**夸大 8.5 倍**。
+    # 命中数由账本给（`_maint_usage` 现在带 `cached`）；未命中 = prompt − cached。
+    miss = max(0, total["prompt"] - total["cached"])
     detail = " ".join(
         f"{name}={b.get('prompt', 0):,}+{b.get('completion', 0):,}"
         for name, b in used.items() if any(b.values())
     )
-    return (f"prompt={total['prompt']:,} completion={total['completion']:,} "
-            f"total={total['prompt'] + total['completion']:,}（维护明细 {detail}）")
+    # 命中段按 `serve._USAGE_HIT`/`_USAGE_MISS` 认的**中文格式**写，否则解析不出来
+    cache_txt = (
+        f" 缓存命中 {total['cached']:,} tok 未命中 {miss:,} tok"
+        if total["prompt"] else ""
+    )
+    return (f"prompt={total['prompt']:,} cached={total['cached']:,} "
+            f"miss={miss:,} completion={total['completion']:,} "
+            f"total={total['prompt'] + total['completion']:,}"
+            f"{cache_txt}（维护明细 {detail}）")
 
 
 def revive_failed_round(agent) -> bool:

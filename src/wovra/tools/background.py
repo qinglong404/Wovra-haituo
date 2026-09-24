@@ -5,6 +5,7 @@
 """
 
 import itertools
+import threading
 import os
 import re
 import subprocess
@@ -38,13 +39,27 @@ def list_background() -> str:
 # 人要查、要手动清随时能上手（那才是安全的出口）。
 _BACKGROUND_TASKS: dict[str, dict] = {}
 _BACKGROUND_SEQ = itertools.count(1)
-_CURRENT_SESSION: str | None = None
+# **当前会话必须是 thread-local**（2026-09-24，两路审查各自查出同一处）：
+# 原先它是**进程级单值**，而 serve 每轮在一个线程里跑、`/cmd bg stop` 又在 HTTP
+# 请求线程里跑——于是两个会话的轮**互相改对方的归属值**。实测：A 线程
+# `set_current_session("A")` 之后，B 线程设成 "B"，A 线程随后启动后台进程时读到
+# 的却是 **`session-B`** → 进程记在 B 名下。后果是 A 退出时**漏杀自己的进程**
+# （成孤儿、占端口），B 退出时还可能把 A 的进程一起杀掉。
+#
+# 与 `safety._WORKSPACE` / `permissions._guard` 同款处置：凡是"当前线程在替哪个
+# 会话干活"这类状态，都必须是 thread-local。`_BACKGROUND_TASKS` 表本身**保持
+# 进程级**（别的线程要能管理本线程起的任务，那是它的用途）。
+_SESSION_LOCAL = threading.local()
 
 
 def set_current_session(task_id: str | None) -> None:
-    """标记当前会话：后台任务按会话归属，防止跨会话误管。"""
-    global _CURRENT_SESSION
-    _CURRENT_SESSION = task_id
+    """标记**当前线程**在替哪个会话干活（后台任务按会话归属，防跨会话误管）。"""
+    _SESSION_LOCAL.task_id = task_id
+
+
+def current_session() -> str | None:
+    """当前线程的会话 id（没设过就是 None）。"""
+    return getattr(_SESSION_LOCAL, "task_id", None)
 
 
 def _log_dir() -> Path:
@@ -143,7 +158,7 @@ def _launch_background(command: str, keep_alive: bool) -> tuple[str, subprocess.
         )
     _BACKGROUND_TASKS[task_id] = {
         "proc": proc, "log": log_path, "pos": 0,
-        "command": command, "session": _CURRENT_SESSION, "keep_alive": keep_alive,
+        "command": command, "session": current_session(), "keep_alive": keep_alive,
     }
     return task_id, proc
 
@@ -213,7 +228,7 @@ _ERRORISH_RE = re.compile(
 def _ownership_error(task_id: str, entry: dict) -> str | None:
     """跨会话管理防护：任务只归启动它的会话管。"""
     owner = entry.get("session")
-    if owner and owner != _CURRENT_SESSION:
+    if owner and owner != current_session():
         return f"后台任务 {task_id} 由会话 {owner} 启动，请在那个会话中管理。"
     return None
 
@@ -225,7 +240,7 @@ def stop_session_backgrounds() -> int:
     .wovra-background/ 下，可手动查看与清理。"""
     stopped = 0
     for tid, entry in list(_BACKGROUND_TASKS.items()):
-        if entry.get("session") != _CURRENT_SESSION or entry.get("keep_alive"):
+        if entry.get("session") != current_session() or entry.get("keep_alive"):
             continue
         proc = entry["proc"]
         if proc.poll() is None:

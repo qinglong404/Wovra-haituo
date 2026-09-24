@@ -139,3 +139,28 @@ def test_all_overflow_notes_name_the_knob(monkeypatch):
         note = limits.clip(big, "read-x", **kwargs)
         assert "WOVRA_OUTPUT_LIMIT" in note, f"{kwargs} 没提旋钮名：{note[-200:]}"
         assert "原文共" in note, "体量还是要说的"
+
+
+def test_spill_names_are_unique_even_in_the_same_second(tmp_path, monkeypatch):
+    """同一秒、同一工具名的两次落盘**不许互相覆盖**（2026-09-24，两路审查各自查出）。
+
+    原先名是 `{秒级时间戳}-{工具名}.txt`——实测两次
+    `spill("内容A…","run_command")` / `spill("内容B…","run_command")` 返回**完全相同**
+    的路径、盘上只剩后者。后果不是"少一份文件"，而是**模型照提示 read_file 时读到
+    别人的内容**：并发只读批里一次抓两个超限的 URL（`web_fetch` 在只读集里）就撞上。
+
+    修法照搬 `attachments._save` 那套已验证的写法：`O_CREAT|O_EXCL` 原子占位，
+    撞名换下一个候选。
+    """
+    from wovra import tools as tools_module
+
+    monkeypatch.setattr(tools_module.safety, "PROJECT_ROOT", tmp_path)
+    from wovra.tools import limits
+
+    paths = [limits.spill(f"内容{i}" * 50, "run_command") for i in range(4)]
+    assert all(paths), paths
+    assert len(set(paths)) == 4, f"路径有重复（会互相覆盖）：{paths}"
+    # 四份内容**都要还在**，且各自对自己的路径
+    for i, rel in enumerate(paths):
+        text = (tmp_path / rel).read_text(encoding="utf-8")
+        assert text.startswith(f"内容{i}"), f"{rel} 里的内容被覆盖了：{text[:20]}"

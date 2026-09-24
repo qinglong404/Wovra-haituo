@@ -695,7 +695,28 @@ def glob_files(pattern: str, directory: str = ".", include_hidden: bool = False)
 # （`observed.py` 的 `index.json`）存的是**内容 hash**，两者数据模型不同、重建不出来。
 # 语义上也不需要重建：过期保护说的是"你读**过**它、之后它被改了"——重启后压根没读过，
 # 无所谓"过期"；真读过之后 `_observe_file` 自然把它记回来。
-_file_registry: dict[tuple[str, Path], tuple[int, int]] = {}
+_file_registry: dict[tuple[str, str, Path], tuple[int, int]] = {}
+
+
+def _registry_key(path: Path) -> tuple[str, str, Path]:
+    """观察快照的键：**(工作区, 当前 agent, 路径)**。
+
+    **两个前两维都不能少**（2026-09-24，外部评审查出）：
+    * 原键是 `(agent, path)`——**不含工作区**。而 serve 是多会话同进程：A 会话的
+      `Main` 读了文件后，B 会话的 `Main` 写同一路径（同一 workspace 时）会刷新
+      A 的基线，于是 A 之后的 `edit_file` 拿到 **`_stale_error` 返回 None**——
+      "文件被改过"的保护**静默失效**。实测已复现。
+    * `agent` 那一维保留：同一会话里不同域各自维护自己的新鲜度基线（A 域读过的
+      文件被 B 域改了，A 域该被提醒）——那是刻意的语义，不是冗余。
+
+    抽成一个函数而不是在各处手拼：原先**六处**各写一遍 `(current_agent(), path)`，
+    加维时必然漏改（这次就是要加一维）。
+    """
+    try:
+        workspace = str(safety.workspace_root())
+    except Exception:  # noqa: BLE001——取不到工作区时退化为空串（不因此炸掉工具）
+        workspace = ""
+    return (workspace, safety.current_agent(), path)
 
 
 def _observe_file(path: Path, content: str | None = None) -> None:
@@ -704,7 +725,7 @@ def _observe_file(path: Path, content: str | None = None) -> None:
     内容快照让"文件被改过"的**差异**可算（只说"被改过"的话，模型只能整读
     一遍才知道变了什么）。与 agent 层的观察是同一份存储（内容寻址，重复无害）。
     """
-    key = (safety.current_agent(), path)
+    key = _registry_key(path)
     try:
         st = path.stat()
         _file_registry[key] = (st.st_mtime_ns, st.st_size)
@@ -742,7 +763,7 @@ def _stale_detail(path: Path, now: str | None = None) -> str:
 
 def _stale_error(path: Path, now: str | None = None) -> str | None:
     """文件在观察后被外部修改 → 返回拒绝原因；否则 None（**按当前 agent 的记录判**）。"""
-    observed_state = _file_registry.get((safety.current_agent(), path))
+    observed_state = _file_registry.get(_registry_key(path))
     if observed_state is None:
         return None
     try:
@@ -923,7 +944,7 @@ def delete_file(path: str) -> str:
         dangling = not target.exists()
         _archive_version(target) if not dangling else None
         target.unlink()  # unlink 作用于链接名本身，不触碰目标
-        _file_registry.pop((safety.current_agent(), target), None)
+        _file_registry.pop(_registry_key(target), None)
         safety._audit(f"[delete_file] {path} → {link_to}（仅删链接）")
         # 文案避开"不存在"——lifecycle/blocks 用子串判定操作失败
         # （读/删"没真发生"才是失败）。删悬空链接是**成功**的删除，
@@ -942,7 +963,7 @@ def delete_file(path: str) -> str:
         return "用户拒绝了删除操作。请换一种做法或向用户说明原因。"
     archived = _archive_version(target)
     target.unlink()
-    _file_registry.pop((safety.current_agent(), target), None)
+    _file_registry.pop(_registry_key(target), None)
     safety._audit(f"[delete_file] {path}" + ("" if archived else "（未归档）"))
     if archived:
         return f"已删除 {path}（删除前内容已归档，restore_file 可回滚）"
@@ -993,13 +1014,13 @@ def move_file(path: str, new_path: str) -> str:
         # 悬空链接：可以移动（移动的是链接名），但要说清
         dst.parent.mkdir(parents=True, exist_ok=True)
         src.rename(dst)
-        _file_registry.pop((safety.current_agent(), src), None)
+        _file_registry.pop(_registry_key(src), None)
         safety._audit(f"[move_file] {path} → {new_path}（悬空链接）")
         # 同样避开"不存在"：移动悬空链接是成功的（见 delete_file 注释）
         return f"已移动悬空符号链接 {path} → {new_path}（该链接原本已失效）"
     dst.parent.mkdir(parents=True, exist_ok=True)
     src.rename(dst)
-    _file_registry.pop((safety.current_agent(), src), None)
+    _file_registry.pop(_registry_key(src), None)
     _observe_file(dst)
     safety._audit(f"[move_file] {path} → {new_path}")
     return f"已移动 {path} → {new_path}"

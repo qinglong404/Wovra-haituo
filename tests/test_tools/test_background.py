@@ -161,3 +161,37 @@ def test_background_child_stdin_is_devnull(monkeypatch):
     ) == "1"
     stop_background(_re_search_id(out))
     tools_module.background._BACKGROUND_TASKS.clear()
+
+
+def test_current_session_is_thread_local(monkeypatch):
+    """"当前会话"必须按线程隔离（2026-09-24，两路审查各自查出同一处）。
+
+    原先它是**进程级单值**，而 serve 每轮在一个线程里跑、`/cmd bg stop` 又在 HTTP
+    请求线程里跑——于是两个会话的轮**互相改对方的归属值**。实测：A 线程
+    `set_current_session("A")` 之后 B 线程（另一轮）设成 "B"，A 线程随后启动后台
+    进程时读到的却是 `session-B` → 进程记在 B 名下。后果：**A 退出时漏杀自己的
+    进程**（成孤儿占端口），B 退出时还可能把 A 的一起杀掉。
+    """
+    import threading
+    import time as _time
+
+    from wovra.tools import background
+
+    seen: dict = {}
+
+    def _a():
+        background.set_current_session("session-A")
+        _time.sleep(0.15)                     # 让 B 先设值（暴露串味）
+        seen["a"] = background.current_session()
+
+    def _b():
+        _time.sleep(0.05)
+        background.set_current_session("session-B")
+
+    t1 = threading.Thread(target=_a)
+    t2 = threading.Thread(target=_b)
+    t1.start(); t2.start(); t1.join(); t2.join()
+
+    assert seen["a"] == "session-A", (
+        f"A 线程读到了别人的会话 {seen['a']!r}——thread-local 没生效"
+    )

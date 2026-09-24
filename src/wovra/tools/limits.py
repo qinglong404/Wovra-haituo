@@ -90,11 +90,40 @@ def spill(text: str, name: str) -> str | None:
     """把完整内容落盘，返回相对工作区的路径；失败返回 None（不影响主流程）。
 
     落盘目录 output/spill/ 已在 .gitignore 内（output/ 整目录忽略）。
+
+    **文件名必须唯一**（2026-09-24，两路审查各自查出同一处）：原先名是
+    `{秒级时间戳}-{工具名}.txt`——**同秒、同工具名的两次落盘会拿到同一个路径，
+    后写的静默覆盖先写的**。实测两次 `spill("内容A…","run_command")` 与
+    `spill("内容B…","run_command")` 返回**完全相同**的路径、盘上只剩后者。
+    后果不是"少了一份文件"，而是**模型照提示去 read_file 时读到别人的内容**：
+    并发只读批里一次抓两个超限的 URL（`web_fetch` 在只读集里）就正好撞上。
+
+    修法照搬 `attachments._save` 那套已经验证过的写法：`O_CREAT|O_EXCL` **原子
+    占位**，撞名就换下一个候选（`-1`、`-2`…），不靠"先查存在再写"那种有竞态的
+    两步。`O_BINARY` 也照带——这里虽有 `write_text` 兜底，但用 `os.write` 时
+    Windows 默认文本模式会把 `\n` 写成 `\r\n`，改一个字节就不是原文了。
     """
     try:
+        folder = _spill_dir()
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        target = _spill_dir() / f"{stamp}-{name}.txt"
-        target.write_text(text, encoding="utf-8")
+        stem = f"{stamp}-{name}"
+        data = text.encode("utf-8")
+        target = None
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+        for n in range(1, 1000):
+            candidate = folder / (f"{stem}.txt" if n == 1 else f"{stem}-{n}.txt")
+            try:
+                fd = os.open(str(candidate), flags)
+            except FileExistsError:
+                continue                 # 撞名：换下一个候选（原子判定的）
+            try:
+                os.write(fd, data)
+            finally:
+                os.close(fd)
+            target = candidate
+            break
+        if target is None:
+            return None                  # 一千个候选都撞了：放弃（不覆盖别人的）
         from . import safety
 
         try:

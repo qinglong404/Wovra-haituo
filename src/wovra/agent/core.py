@@ -375,11 +375,23 @@ class _CoreMixin:
         # 丢一次计数（提示晚一步响）。看图计数没这问题（vision 工具不在只读集）。
         self._guard_lock = threading.Lock()
         # 维护账本：整理/分域/结算的用量单独累计（异步、跨轮次边界），
-        # 由每次 usage 记账时统一取走；last_maint 存最近一次快照供展示
+        # 由每次 usage 记账时统一取走；last_maint 存最近一次快照供展示。
+        #
+        # **要带 `cached`**（2026-09-24，外部评审查出）：原桶只有
+        # prompt/completion/total，累加分支又提前 return、不碰
+        # `last_stats["cached_tokens"]`——于是维护调用在账面上**永远是"全部未命中"**。
+        # 而维护恰恰是**缓存命中最多的那一路**（它骑在工作对话的前缀上），
+        # 实测 split 一次 5000 prompt / 4500 命中：记账按等效输入算成 5000，
+        # 真实是 `500 + 4500/50 = 590`——**夸大 8.5 倍**，`/stats` 的命中率
+        # 也被拉成 0%。漏的不是总量（prompt/completion 都对），是"命中 vs 未命中"
+        # 的拆分，影响的是**成本折算口径**——而本项目一切成本判断都建立在那上面。
         self._maint_usage = {
-            "organization": {"prompt": 0, "completion": 0, "total": 0, "seconds": 0.0},
-            "split": {"prompt": 0, "completion": 0, "total": 0, "seconds": 0.0},
-            "note": {"prompt": 0, "completion": 0, "total": 0, "seconds": 0.0},
+            "organization": {"prompt": 0, "cached": 0, "completion": 0,
+                             "total": 0, "seconds": 0.0},
+            "split": {"prompt": 0, "cached": 0, "completion": 0,
+                      "total": 0, "seconds": 0.0},
+            "note": {"prompt": 0, "cached": 0, "completion": 0,
+                     "total": 0, "seconds": 0.0},
         }
         self._maint_lock = threading.Lock()
         self.last_maint: dict = {}
@@ -2762,6 +2774,7 @@ class _CoreMixin:
             with self._maint_lock:
                 bucket = self._maint_usage[purpose]
                 bucket["prompt"] += usage.prompt_tokens or 0
+                bucket["cached"] += cached        # 见 `_maint_usage` 定义处的说明
                 bucket["completion"] += usage.completion_tokens or 0
                 bucket["total"] += usage.total_tokens or 0
             return
