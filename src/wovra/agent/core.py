@@ -19,7 +19,7 @@ from .. import registry as registry_module
 from .. import tools as tools_module
 from .. import tokens as tokens
 from .. import truncate as truncate
-from ..llm import LLM, LLMStreamError, cached_tokens_of, reasoning_of
+from ..llm import LLM, LLMStreamError, _is_bad_param, cached_tokens_of, reasoning_of
 from ..llm import APIError as _llm_APIError
 from ..task import Task, sanitize_surrogates
 from .. import views as views_module
@@ -1842,7 +1842,9 @@ class _CoreMixin:
 
     # 观察类工具（读过/写过谁）——用于"文件变更"通知（§3.7）。读记快照，写记快照 ＋ 写入日志。
     _READ_TOOLS = ("read_file", "search_files", "page_text")
-    _WRITE_TOOLS = ("write_file", "edit_file", "replace_lines", "restore_file")
+    # restore_file 不进写观察（M8）：它先归档当前内容、再回滚，`_observe_tool_effect`
+    # 读到的已是回滚后状态，与"刚写下的"对不上，会污染观察基准——跳过快照。
+    _WRITE_TOOLS = ("write_file", "edit_file", "replace_lines")
 
     def _observe_tool_effect(self, name: str, arguments: str, result: str) -> None:
         """把"这次工具让 agent 看到了/改了哪个文件"记进观察快照（零 LLM，§3.7）。
@@ -2130,8 +2132,10 @@ class _CoreMixin:
                     )
                 except KeyboardInterrupt:
                     raise
-                except Exception:
-                    if not extra_body:
+                except Exception as error:
+                    # 只在**确实像"端点不认这个参数"**且当时带了 extra_body 时才降级重发：
+                    # 配置/网络/非参数类错误直接抛（白付一次请求往返没有意义）。
+                    if not extra_body or not _is_bad_param(error):
                         raise
                     # 部分端点不支持 extra_body 里的参数（如关闭思考的 thinking 开关），
                     # 降级为不带该参数重发——宁可让整理调用多思考，也不能直接失败。

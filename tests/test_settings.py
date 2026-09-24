@@ -86,6 +86,21 @@ def test_describe_masks_secrets_and_marks_scopes(tmp_path, monkeypatch):
     assert {g["id"] for g in data["groups"]} >= {"model", "ctx", "maint", "tools"}
 
 
+def test_current_blank_env_falls_back_to_file(monkeypatch):
+    """M2：环境变量显式 export 成空串时视同未设，回落 .env 文件值/默认。"""
+    spec = settings_module.SPEC_BY_KEY["Wovra_MODEL"]
+    pairs = {"Wovra_MODEL": "gpt-4o-mini"}
+    # .env 有值 → 回落文件值
+    monkeypatch.setenv("Wovra_MODEL", "")
+    assert settings_module._current(spec, pairs) == ("gpt-4o-mini", "file")
+    # .env 也没有 → 回落默认值
+    monkeypatch.setenv("Wovra_MODEL", "")
+    assert settings_module._current(spec, {}) == (spec.default, "default")
+    # 非空环境值仍优先于文件
+    monkeypatch.setenv("Wovra_MODEL", "env-model")
+    assert settings_module._current(spec, pairs) == ("env-model", "env")
+
+
 def test_apply_writes_file_and_env(monkeypatch, tmp_path):
     p = _env(tmp_path)
     monkeypatch.setenv("WOVRA_ENV_FILE", str(p))
@@ -214,8 +229,8 @@ def test_current_priority_env_over_file_over_default(monkeypatch):
     # 环境为空 → 回落文件
     monkeypatch.setenv("WOVRA_FOLD_TARGET", "")
     assert _current(spec, {"WOVRA_FOLD_TARGET": "0.6"}) == ("0.6", "file")
-    # 文件为空 → 回落环境里那个空值前的默认
-    assert _current(spec, {"WOVRA_FOLD_TARGET": ""}) == ("", "env")
+    # 环境为空且文件也为空 → 都视同未设，用默认（M2：空串环境不再被当成"已设"）
+    assert _current(spec, {"WOVRA_FOLD_TARGET": ""}) == (spec.default, "default")
     # 环境与文件都不设 → 用默认
     monkeypatch.delenv("WOVRA_FOLD_TARGET", raising=False)
     assert _current(spec, {}) == (spec.default, "default")

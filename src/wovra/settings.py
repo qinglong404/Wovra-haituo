@@ -149,15 +149,16 @@ def _norm_bool(value: str) -> str:
 
 
 def _current(spec: Spec, file_pairs: dict[str, str]) -> tuple[str, str]:
-    """(现值, 来源)。来源：env = 运行中进程生效值；file = .env 里改过还没吃上。"""
+    """(现值, 来源)。来源：env = 运行中进程生效值；file = .env 里改过还没吃上。
+
+    空串环境变量视同未设（`export FOO=` 常见）：回落 .env 文件值 → 默认。
+    """
     live = os.environ.get(spec.key)
     if live is not None and live != "":
         return live, "env"
     in_file = file_pairs.get(spec.key)
     if in_file not in (None, ""):
         return in_file, "file"
-    if live is not None:
-        return live, "env"
     return spec.default, "default"
 
 

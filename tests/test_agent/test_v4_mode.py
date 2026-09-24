@@ -1364,3 +1364,33 @@ def test_close_round_recomputes_view_observations(monkeypatch, tmp_path):
     agent._open_or_reuse_round("干活")
     agent.close_round()
     assert calls, "close_round 没有重算观测量（折档/回落后界面会一直显示旧数）"
+
+
+def test_note_public_files_records_and_saves_only_on_new(monkeypatch, tmp_path):
+    """M6：`_note_public_files` 只在**真正新增**公共区条目时才 record+save。
+
+    与 `_absorb_ownerless_live_files` 收敛：非新增（文件已在 public_files）不再
+    record/save，避免同一轮重复留痕。
+    """
+    import json as _json
+    from pathlib import Path as _Path
+
+    agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("src/a.py"))
+    task.registry = [{"id": "Main", "name": "主agent", "files": []}]
+    task.public_files = []
+    pending = {"uncovered_by_scope": ["src/a.py"]}
+
+    fresh = agent._note_public_files(pending)
+    assert fresh == ["src/a.py"]
+    assert "src/a.py" in (task.public_files or [])
+    pub_marks = [e for e in task.history if "公共" in str(e.get("detail"))]
+    assert len(pub_marks) == 1, "新增才留一条痕"
+    # record+save 立即落盘（与 _absorb 收敛）
+    saved = _json.loads(
+        (_Path(tmp_path) / task.id / "task.json").read_text(encoding="utf-8"))
+    assert "src/a.py" in (saved.get("public_files") or [])
+
+    # 幂等：文件已在公共区 → 不再 record/save
+    before = len(task.history)
+    assert agent._note_public_files(pending) == []
+    assert len(task.history) == before, "非新增不该再留痕"

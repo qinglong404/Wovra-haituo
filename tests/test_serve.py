@@ -1263,6 +1263,10 @@ def test_http_create_with_workspace(tmp_path, monkeypatch):
     tasks = tmp_path / "tasks"
     tasks.mkdir(parents=True)
     monkeypatch.setattr(task_module, "TASKS_ROOT", tasks)
+    # M11：workspace 必须落在任务目录或工作区内。把 tmp_path 当作工作区根，
+    # 使下面的 my-project 落在白名单内（合法路径才走得到创建）。
+    from wovra.tools import safety as _safety
+    monkeypatch.setattr(_safety, "workspace_root", lambda: tmp_path)
     httpd, base = _server_on(tasks)
     try:
         ws = tmp_path / "my-project"
@@ -1300,6 +1304,31 @@ def test_http_create_rejects_fs_root(tmp_path, monkeypatch):
         except urllib.error.HTTPError as e:
             code = e.code
         assert code == 400          # 盘根不可为工作区
+    finally:
+        httpd.shutdown()
+
+
+def test_http_create_rejects_out_of_bounds_workspace(tmp_path, monkeypatch):
+    """M11：workspace 落在任务目录/工作区之外（越界绝对路径）→ 400，不建目录。"""
+    tasks = tmp_path / "tasks"
+    tasks.mkdir(parents=True)
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tasks)
+    from wovra.tools import safety as _safety
+    monkeypatch.setattr(_safety, "workspace_root", lambda: tmp_path / "ws")
+    httpd, base = _server_on(tasks)
+    try:
+        outside = tmp_path / "elsewhere" / "pwn"
+        req = urllib.request.Request(
+            base + "/api/sessions",
+            data=json.dumps({"workspace": str(outside)}).encode("utf-8"),
+            method="POST", headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                code = r.status
+        except urllib.error.HTTPError as e:
+            code = e.code
+        assert code == 400
+        assert not outside.exists(), "越界目录不允许被创建"
     finally:
         httpd.shutdown()
 

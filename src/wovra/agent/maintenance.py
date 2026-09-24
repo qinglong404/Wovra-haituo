@@ -1125,6 +1125,9 @@ class _MaintenanceMixin:
             f"split：{len(fresh)} 个活性文件没有归类 → 进**公共文件**（{shown}）"
             "——所有 agent 都能先动手，谁第一次写/改就归谁",
         )
+        # 与 `_absorb_ownerless_live_files` 收敛（M6）：真正新增时才 record+save，
+        # 让公共区更新立即落盘，不依赖后续任意一次 save 兜住。
+        self.task.save()
         return fresh
 
     def _publish_product_early(self) -> int:

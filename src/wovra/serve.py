@@ -2290,6 +2290,17 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "工作目录无法解析"}, 400)
             if _safety._is_fs_root(ws_resolved):
                 return self._json({"error": "工作目录不能是盘根/文件系统根"}, 400)
+            # M11（安全加固）：workspace 必须落在任务目录（TASKS_ROOT）或当前工作区内，
+            # 拒绝 `..` 越界/任意绝对路径——否则恶意/高频请求可在工作区外任意建目录。
+            # resolve() 已把 `..` 与符号链接规范化，直接与白名单根比较即可。
+            roots = [task_module.TASKS_ROOT.resolve(),
+                     _safety.workspace_root().resolve()]
+            if not any(ws_resolved == r or r in ws_resolved.parents
+                       for r in roots):
+                return self._json(
+                    {"error": "工作目录必须位于任务目录或当前工作区内（不允许越界路径）"},
+                    400,
+                )
             try:
                 ws_resolved.mkdir(parents=True, exist_ok=True)
             except OSError as e:

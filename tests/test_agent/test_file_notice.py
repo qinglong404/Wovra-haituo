@@ -208,3 +208,21 @@ def test_snapshot_text_and_stale_report(tmp_path, monkeypatch):
     # 没变 → 空串（不白带一段）
     assert observed_module.stale_report(ws, "Main", rel, "v1\nkeep\n") == ""
     assert observed_module.snapshot_text(ws, "Main", "没有这个文件.py") is None
+
+
+def test_restore_file_does_not_enter_write_observation(tmp_path, monkeypatch):
+    """M8：`restore_file` 不进写观察——它回滚后读到的不是"刚写下的"，避免污染基准。
+
+    restore_file 会先归档当前内容再回滚，观察读到的已是回滚后状态，与"本次写入"
+    对不上。把它移出 `_WRITE_TOOLS`：调用后观察注册表不产生"工具写入"快照/日志。
+    """
+    ws = _workspace(tmp_path, monkeypatch)
+    rel = "a.py"
+    (ws / rel).write_text("v1\n", encoding="utf-8")
+    agent, _ = _agent_with_round(monkeypatch, tmp_path, ws)
+
+    agent._observe_tool_effect("restore_file", json.dumps({"path": rel}), "已回滚 a.py")
+
+    # restore 不进观察表：Main 手里没有该文件的任何快照/写入日志
+    assert observed_module.snapshot_text(ws, "Main", rel) is None
+    assert observed_module.notice_text(ws, "Main") == ""

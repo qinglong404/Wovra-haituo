@@ -269,3 +269,55 @@ def test_stream_call_does_not_swallow_real_errors_as_image_problems():
         raise AssertionError("非图片错误必须原样抛出")
     except RuntimeError as error:
         assert "invalid_request_error" in str(error)
+
+
+def test_stream_call_does_not_degrade_on_non_param_error_with_extra_body():
+    """M3：带 extra_body 时遇**非参数类**错误（网络/配置）不降级重发，直接抛。
+
+    旧实现内层 `except Exception:` 捕获任何异常，对非"端点不认参数"的错误也
+    白付一次降级重发往返。现在只在 `_is_bad_param` 命中且带 extra_body 时才降级。
+    """
+
+    class _ConnErrLLM:
+        model = "stub"
+
+        def __init__(self):
+            self.calls = 0
+
+        def chat(self, messages, tools=None, stream=True, **kwargs):
+            self.calls += 1
+            raise ConnectionError("connect timeout")
+
+    agent = Agent(llm=_ConnErrLLM(), tools=[])
+    try:
+        agent._stream_call([{"role": "user", "content": "hi"}],
+                           extra_body={"thinking": False})
+        raise AssertionError("非参数错误必须原样抛出")
+    except ConnectionError:
+        pass
+    assert agent.llm.calls == 1, "非参数错误不应触发降级重发"
+
+
+def test_stream_call_degrades_on_param_error_with_extra_body():
+    """M3：带 extra_body 且错误像"端点不认参数"时才降级重发一次。"""
+
+    class _ParamErrLLM:
+        model = "stub"
+
+        def __init__(self):
+            self.calls = 0
+
+        def chat(self, messages, tools=None, stream=True, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError(
+                    "Error code: 400 - invalid_request_error: "
+                    "extra_body is not supported")
+            return iter([_chunk(_delta(content="好"))])
+
+    agent = Agent(llm=_ParamErrLLM(), tools=[])
+    content, _tcs, _usage = agent._stream_call(
+        [{"role": "user", "content": "hi"}], extra_body={"thinking": False})
+
+    assert content == "好"
+    assert agent.llm.calls == 2, "参数类错误应去掉 extra_body 重发一次"
