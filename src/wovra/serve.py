@@ -674,9 +674,10 @@ def _execute_turn(job_id: str, task_id: str, content: str) -> None:
                 # **清理动作绝不能抛**：这里在 finally 里，一抛就会盖掉真正的失败
                 # 原因（实测：假 agent 没有该方法 → AttributeError 顶掉了模型的报错）。
                 flush = getattr(agent, "flush_organization", None)
+                still_writing = False
                 if flush is not None:
                     try:
-                        flush(timeout=10.0)
+                        still_writing = not flush(timeout=10.0)
                     except Exception:  # noqa: BLE001——清理失败不该改变轮的结局
                         pass
                 # **维护成本补记**（2026-09-24，外部评审查出）：serve **每轮新建一个
@@ -704,7 +705,33 @@ def _execute_turn(job_id: str, task_id: str, content: str) -> None:
                         task.save()
                 except Exception:  # noqa: BLE001——补记失败不该改变轮的结局
                     pass
-                _release_session_lock(task)
+                # **维护还没跑完就不放锁**（2026-09-24，外部评审查出）：`flush`
+                # 超时返回 False 表示维护线程**仍在写盘**（它只是等超时，不取消
+                # 线程）。此前无条件 `_release_session_lock`——锁的意义正是"防
+                # 另一个进程同时写同一份 task.json"，超时后放锁等于把这个保护
+                # 在最需要它的时候撤掉：第二个进程立刻抢到锁，与仍在写盘的后台
+                # 线程并发写整份文件，后写的盖掉先写的。`_rebase_if_stale` 的
+                # 并集合并只能缓解（它救不回"对方写入期间我这边的读取"）。
+                # 超时说明维护压着 LLM 调用、真没跑完——保留锁，并把这件事说出去
+                # （留痕 + 前端可见），下次打开这个会话时用户能知道为什么被占用。
+                if still_writing:
+                    try:
+                        task.record(
+                            "session",
+                            "收尾等待维护超时（10 秒）——**保留会话锁**，"
+                            "后台维护线程仍在写盘；此时若被其它进程打开会并发覆盖，"
+                            "故拒绝放锁。等它跑完（或重启服务）后再打开该会话。",
+                        )
+                        task.save()
+                    except Exception:  # noqa: BLE001——留痕失败也要保住"不放锁"这个决定
+                        pass
+                    job["live"].append({
+                        "k": "status",
+                        "s": "后台维护仍在跑，已保留会话锁（暂时别用 CLI 打开这个会话）",
+                    })
+                else:
+                    # 维护真跑完了（或无维护）才放锁——见上面的说明。
+                    _release_session_lock(task)
         job["status"] = "done"
         job["answer"] = answer
     except SystemExit:

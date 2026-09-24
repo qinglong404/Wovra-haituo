@@ -34,6 +34,43 @@ def test_schema_without_annotation_falls_back_to_string():
     assert props["anything"] == {"type": "string"}
 
 
+def test_schema_description_is_only_the_first_paragraph():
+    """schema 的 description **只取首段**——参数说明必须写在首段里。
+
+    这是给"改工具签名的人"钉的不变式（2026-09-24，外部评审查出）：`_schema_of`
+    只取 `split("\\n\\n")[0]`，写在第二段及以后的说明**模型永远看不到**。
+    实测踩过的坑：`write_file` 的 `force` 曾经只在第二段提，于是模型 schema 里
+    它是个**没有任何说明的裸 boolean**——防呆拦截触发时模型不知道有这条退路，
+    只能换个写法绕开。
+    """
+    def demo(first: str, second: str = ""):
+        """首段说明：这里才是模型能看到的部分。
+
+        后文：second 参数其实很重要，但写在这里等于没写。
+        """
+
+    desc = _schema_of(demo)["function"]["description"]
+    assert desc == "首段说明：这里才是模型能看到的部分。", desc
+    assert "后文" not in desc, f"第二段漏进 description 了：{desc}"
+    assert "second 参数" not in desc, desc
+
+
+def test_write_file_schema_tells_the_model_about_force():
+    """`write_file` 的 `force` 必须在**首段**里说明（防呆拦截的退路）。
+
+    没有这句，模型收到拦截时只看到一个裸 boolean，不知道该怎么正确重试。
+    """
+    from wovra.tools import write_file
+
+    fn = _schema_of(write_file)["function"]
+    assert "force" in fn["parameters"]["properties"], fn["parameters"]
+    # 非必填（有默认值）——不然每次覆盖都要显式传，等于白加
+    assert "force" not in fn["parameters"]["required"], fn["parameters"]["required"]
+    assert "force=true" in fn["description"], f"force 没进首段：{fn['description']}"
+    # 拦截条件也说清楚（模型要能预判什么时候会被拦）
+    assert "缩" in fn["description"], fn["description"]
+
+
 def test_unknown_tool_returns_error_text():
     agent = _agent_with([])
     agent._execute("call_1", "不存在的工具", "{}")

@@ -2290,6 +2290,91 @@ def test_execute_turn_records_background_maintenance_cost(tmp_path, monkeypatch)
     assert agg.get(1, {}).get("prompt", 0) >= 250_000, agg
 
 
+@pytest.mark.parametrize("flush_ok,should_release", [(True, True), (False, False)])
+def test_execute_turn_keeps_the_lock_when_maintenance_is_still_writing(
+        tmp_path, monkeypatch, flush_ok, should_release):
+    """维护没跑完时**不许放锁**（2026-09-24，外部评审查出）。
+
+    `flush_organization(timeout=10)` 超时返回 False 表示维护线程**仍在写盘**
+    （它只等超时、不取消线程）。原先无条件 `_release_session_lock` —— 锁的意义
+    正是"防另一个进程同时写同一份 task.json"，超时后放锁等于在最需要它的时刻
+    撤掉保护：第二个进程立刻抢到锁，与仍在写盘的后台线程并发写整份文件，后写的
+    盖掉先写的（`_rebase_if_stale` 的并集合并救不回"对方写入期间我这边的读取"）。
+
+    两个方向都测：跑完了要真的放锁（否则会话被永久占用），没跑完要不放锁。
+    """
+    from wovra import task as task_module
+    from wovra.tools import safety as _safety
+    from pathlib import Path
+
+    tasks = tmp_path / "tasks"
+    (tasks / "s1").mkdir(parents=True)
+    (tmp_path / "ws").mkdir()
+    (tasks / "s1" / "task.json").write_text(
+        json.dumps({"id": "s1", "goal": "g", "status": "in_progress",
+                    "workspace": str(tmp_path / "ws"), "mode": "managed",
+                    "registry": [{"id": "Main", "name": "主agent"}],
+                    "rounds": [{"seq": 1, "end_state": "completed", "events": []}],
+                    "history": []}, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tasks)
+
+    released: list[str] = []
+    # 桩掉**真正**的释放函数：`_execute_turn` 是函数内导入的，故要桩源模块
+    from wovra.cli import session as session_module
+    monkeypatch.setattr(session_module, "_release_session_lock",
+                        lambda t: released.append(str(getattr(t, "id", ""))))
+
+    class _Agent:
+        def __init__(self, t):
+            self.task = t
+            self.context_mode = "managed"
+            self.async_organization = True
+            self.current_round = {"seq": 1}
+            self.turn_count = 1
+            self.cancel_check = None
+            self.on_event = None
+
+        def run(self, content, **kw):
+            return "干完了"
+
+        def organize_backlog(self, **kw):
+            pass
+
+        def drain_maintenance_usage(self):
+            return {}
+
+        def flush_organization(self, timeout=0.0):
+            return flush_ok
+
+    monkeypatch.setattr(serve, "_build_turn_agent", lambda t: _Agent(t))
+    monkeypatch.setattr(_safety, "is_bound", lambda: True)
+    monkeypatch.setattr(_safety, "workspace_root",
+                        lambda: str(Path(tmp_path / "ws").resolve()))
+
+    saved = dict(serve._JOBS)
+    try:
+        serve._JOBS.clear()
+        serve._JOBS["j1"] = {"job_id": "j1", "task_id": "s1",
+                             "status": "queued", "live": []}
+        serve._execute_turn("j1", "s1", "干活")
+        job = serve._JOBS["j1"]
+    finally:
+        serve._JOBS.clear()
+        serve._JOBS.update(saved)
+
+    if should_release:
+        assert released == ["s1"], f"维护跑完了却没放锁（会话被永久占用）：{released}"
+    else:
+        assert released == [], f"维护仍在写盘却放锁了——第二个进程能立刻抢到：{released}"
+        # 并且要让用户知道（前端可见 + 落痕），否则"为什么打不开"无从解释
+        assert any("保留会话锁" in str(m.get("s") or "") for m in job["live"]), job["live"]
+        fresh = task_module.Task.load("s1")
+        assert any("保留会话锁" in str(h.get("detail") or "")
+                   for h in (fresh.history or [])), fresh.history
+        # 作业本身仍要正常收尾（不能因为不放锁就吞掉这一轮的回答）
+        assert job["status"] == "done" and job["answer"] == "干完了", job
+
+
 def test_cli_leftover_row_is_readable_by_the_consumer(tmp_path, monkeypatch):
     """CLI 的维护补记行也必须能被 `serve.parse_usage_row` 解析（2026-09-24）。
 

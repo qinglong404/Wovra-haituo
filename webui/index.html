@@ -3327,9 +3327,27 @@ async function startTurn(url,body,resume){
     const pr=$('#pend-run');if(pr)pr.textContent='✗ '+e.message;else alert('✗ '+e.message)}
 }
 async function answerJob(jobId,ans){
-  await fetch(`/api/jobs/${jobId}/answer`,{method:'POST',
-    headers:{'Content-Type':'application/json'},body:JSON.stringify({answer:ans})});
-  clearPendingBar();   // 已回答：收起审批栏，等轮继续
+  // **必须看响应**（2026-09-24，外部评审查出）：原先不看 `r.ok`、不读 body，
+  // 后端 404（`no pending question` / `job not found`）时照样收起审批栏——
+  // 用户以为"我答了"，实际答案从没送达，轮还在原地干等（等到问用户超时）。
+  // 这是**静默失败**：界面上什么异常都没有，只能靠"它怎么不动了"猜。
+  let r;
+  try{
+    r=await fetch(`/api/jobs/${jobId}/answer`,{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({answer:ans})});
+  }catch(e){
+    const pr=$('#pend-run');if(pr)pr.textContent='✗ 回答没送出去（网络）：'+e.message;
+    else alert('✗ 回答没送出去：'+e.message);
+    return;          // 不收起审批栏——让用户能再试一次
+  }
+  if(!r.ok){
+    let why='HTTP '+r.status;
+    try{const d=await r.json();if(d&&d.error)why=d.error}catch(_){}
+    const pr=$('#pend-run');if(pr)pr.textContent='✗ 回答没被受理：'+why+'（可重试）';
+    else alert('✗ 回答没被受理：'+why);
+    return;          // 同上：留着审批栏重试
+  }
+  clearPendingBar();   // 已受理：收起审批栏，等轮继续
 }
 
 async function refreshAfterTurn(){

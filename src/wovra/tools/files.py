@@ -904,14 +904,15 @@ def move_file(path: str, new_path: str) -> str:
 
 def write_file(path: str, content: str, force: bool = False) -> str:
     """创建或**整体覆盖**项目内的一个文本文件；只改一部分请用 edit_file。
+    覆盖是全量的、旧内容会归档（restore_file 可回滚）；新内容比现有内容缩小过半
+    （且现有内容 ≥1000 字符）时会被拦截，确认是有意覆盖就用 force=true 重试。
 
-    覆盖是全量的——edit_file 要求唯一定位，误伤面小得多。覆盖时旧内容会完整归档
-    （restore_file 可回滚）
-    并通过审计挂钩留底。若文件在你上次读取后被外部修改过，
-    会拒绝执行并要求重新确认。
-    防呆：新内容比现有内容缩小过半（且现有内容 ≥1000 字符）时拦截，
-    确认是有意覆盖用 force=true 重试——失误的"整体薄壳化"在结果上
-    与有意重写一模一样，只有大小差异可查（实测教训）。
+    `force` 的存在必须写在**这一段**里（2026-09-24，外部评审查出）：工具 schema
+    由 `agent.support._schema_of` 从签名自动生成，而它**只取 docstring 的首段**
+    （`split("\\n\\n")[0]`）当 description——原先 `force` 只在第二段提，于是模型
+    拿到的 schema 里 `force` 是一个**没有任何说明的裸 boolean**，触发拦截时它
+    根本不知道有这条退路，只能换个写法绕（或干脆放弃）。首段的其余约束下面重复
+    一遍是为了可读性。
     """
     target = safety._safe_write_path(path)
     denied = permissions.check("write", path)
