@@ -73,8 +73,8 @@
 
 | 顺序 | 文件 | 解读 | 状态 | 一句话 |
 |---|---|---|---|---|
-| C1 | `src/wovra/agent/core.py`（2426 行） | `jiangjie/agent/core.md` | ⬜ | 开轮/路由/文件归属/执行/`close_round` 十步结算链 |
-| C2 | `src/wovra/agent/ledger.py`（710 行） | `jiangjie/agent/ledger.md` | ⬜ | todo（阶段/工作项）、notify/consult、提交守卫 |
+| C1 | `src/wovra/agent/core.py`（2426 行） | `jiangjie/agent/core.md` | ✅ | 开轮/路由/文件归属/执行/`close_round` 十步结算链 |
+| C2 | `src/wovra/agent/ledger.py`（710 行） | `jiangjie/agent/ledger.md` | ✅ | todo（阶段/工作项）、notify/consult、提交守卫 |
 
 ### 阶段 D · 维护（"水位到了干什么"）
 
@@ -88,7 +88,7 @@
 |---|---|---|---|---|
 | E1 | `src/wovra/agent/prompts.py`（589 行） | `jiangjie/agent/prompts.md` | ⬜ | 模型可见提示词与工具 schema（纯数据） |
 | E2 | `src/wovra/agent/support.py`（265 行） | `jiangjie/agent/support.md` | ⬜ | 运行常量、`_EnvSetting`、`_runtime_reminder` |
-| E3 | `src/wovra/routing.py`（293 行） | `jiangjie/routing.md` | ⬜ | 路由规则、身份卡、职责表 |
+| E3 | `src/wovra/routing.py`（293 行） | `jiangjie/routing.md` | ✅ | 路由规则、身份卡、职责表 |
 | E4 | `src/wovra/views.py`（1380 行） | `jiangjie/views.md` | ⬜ | 域树材料、执行者索引、账本派生 |
 
 ### 阶段 F · 模型 / 配置
@@ -153,7 +153,7 @@
 |---|---|---|---|
 | 0 | 1 | `agent/assembly.md` | ✅ 已完成 |
 | 1 | 3 | `task` `registry` `note` | ✅ 已完成 |
-| 2 | 3 | `core` `ledger` `routing` | ⬜ |
+| 2 | 3 | `core` `ledger` `routing` | ✅ 已完成 |
 | 3 | 1 | `maintenance`（拆多篇） | ⬜ |
 | 4 | 4 | `views` `serve` `ui` `observed` | ⬜ |
 | 5 | 6 | `llm` `providers` `settings` `tokens` `envfile` `attachments` | ⬜ |
