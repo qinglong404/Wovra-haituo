@@ -80,7 +80,7 @@
 
 | 顺序 | 文件 | 解读 | 状态 | 一句话 |
 |---|---|---|---|---|
-| D1 | `src/wovra/agent/maintenance.py`（3343 行） | `jiangjie/agent/maintenance.md` | ⬜ | 结算/分域（画树）/折叠（40%线+50轮）/回落 |
+| D1 | `src/wovra/agent/maintenance.py`（3343 行） | `jiangjie/agent/maintenance.md` | ✅ | 结算/分域（画树）/折叠（40%线+50轮）/回落 |
 
 ### 阶段 E · 支撑
 
@@ -154,7 +154,7 @@
 | 0 | 1 | `agent/assembly.md` | ✅ 已完成 |
 | 1 | 3 | `task` `registry` `note` | ✅ 已完成 |
 | 2 | 3 | `core` `ledger` `routing` | ✅ 已完成 |
-| 3 | 1 | `maintenance`（拆多篇） | ⬜ |
+| 3 | 1 | `maintenance`（拆多篇） | ✅ 已完成 |
 | 4 | 4 | `views` `serve` `ui` `observed` | ⬜ |
 | 5 | 6 | `llm` `providers` `settings` `tokens` `envfile` `attachments` | ⬜ |
 | 6 | 12 | `tools/*` | ⬜ |
