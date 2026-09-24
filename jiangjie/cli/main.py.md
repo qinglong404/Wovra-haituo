@@ -42,7 +42,7 @@ from ..tools import stop_session_backgrounds # 14 收尾停后台
 关键行为：
 
 1. `_load_task` 载入任务并 `_acquire_session_lock` 持会话锁（27–28）；`finally` 里停后台、放锁（50–52）——一次性进程，会话结束后台任务一并收掉。
-2. 指令优先级：命令行 `args.instruction` > 父任务派发的 `task.pending_instruction`（子任务异步派发的决策回传通道）> 默认自主推进文案（33–38）；取用后清空 `pending_instruction` 并落盘（39–41）。
+2. 指令优先级：命令行 `args.instruction` > 父任务派发的 `task.pending_instruction`（子任务异步派发的决策回传通道）> 默认自主推进文案（35–38）；取用后清空 `pending_instruction` 并落盘（39–41）。
 3. `_resolve_mode` 解析上下文策略，`_build_agent(..., async_organization=False)`——run 模式整理**同步**执行，退出前结果必须落盘（33–34）。
 4. `_run_turn(agent, instruction)` 执行并渲染本轮（42）。
 5. 收尾补整理：`agent.organize_backlog(force=True)` 无视水位闸门（进程退出前的唯一时机），随后 `_record_leftover_maintenance` 把收尾期维护成本补记进 usage 账（47–48）。
@@ -75,7 +75,7 @@ from ..tools import stop_session_backgrounds # 14 收尾停后台
 
 1. 缺省 task_id 取最近更新会话（92–99）；`views` 模块是延迟 import（101–104），缺失时 `SystemExit` 带人话。
 2. 无 `--domain`：`build_views` 后只打摘要行（`human_report` 里 `- ` 开头行）＋提示"用 views <域id> 看全文"（107–113）。
-3. 有 `--domain`：按 `name`/`path_id`（大小写不敏感）匹配域，未命中列出所有现存域并退出（115–123）；命中打完整视图文本（124–125）。
+3. 有 `--domain`：按 `name`（精确）或 `path_id`（精确/大小写不敏感）匹配域，未命中列出所有现存域并退出（115–123）；命中打完整视图文本（124–125）。
 4. 全程零 LLM、不改会话状态，纯读取（同 report/maint 一类）。
 
 ## §5 `cmd_list`（128–157）——wovra list：任务列表
@@ -104,7 +104,7 @@ from ..tools import stop_session_backgrounds # 14 收尾停后台
 ## §7 `main`（213–292）——argparse 装配与分发
 
 - 签名：`def main(argv: list[str] | None = None) -> None:`（213）
-- 一句话：定义 8 个子命令（run/chat/list/delete/report/maint/serve/views/help），解析后分发到对应 func。
+- 一句话：定义 9 个子命令（run/chat/list/delete/report/maint/serve/views/help），解析后分发到对应 func。
 
 关键行为：
 

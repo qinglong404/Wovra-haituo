@@ -9,7 +9,7 @@
 
 | 节 | 行号 | 内容 |
 |---|---|---|
-| §1 工作区属主 | 48–128 | 进程默认 `PROJECT_ROOT`、线程绑定 `_WORKSPACE`/`_AGENT`、六个属主函数 |
+| §1 工作区属主 | 48–128 | 进程默认 `PROJECT_ROOT`、线程绑定 `_WORKSPACE`/`_AGENT`、七个属主函数 |
 | §2 常量判定表 | 130–217 | 黑名单 `_DENIED_PATTERNS`、系统路径白名单、设备只读前缀与写意图正则 |
 | §3 命令掩码 | 237–348 | 解释器/工具路径放行、Windows 绝对路径通道、引号/heredoc 掩码 |
 | §4 命令词表与开关判定 | 351–555 | `_ROOT_TARGET_COMMANDS`、`_CMD_OPTION_WORDS`、`_is_cmd_option`、`_win_switch_context` 等 |
@@ -22,7 +22,7 @@
 
 ## 0. 角色与调用关系
 
-- **被谁调**：`files.py`（路径守卫、禁写区、确认、审计、授权）、`shell.py` 与 `background.py`（`_DENIED_PATTERNS`、`_command_escape_targets`、`readonly_command_denial`、`_confirm_reason`、`_request_path_authorization`、`NONINTERACTIVE_ENV`）、`web.py`（`_audit`）、`interaction.py`（`_user_input_pending`）；运行时 `agent/core.py` 调 `bind_agent`/`set_audit_recorder`/`workspace_bound_target`。
+- **被谁调**：`files.py`（路径守卫、禁写区、确认、审计、授权）、`shell.py` 与 `background.py`（`_DENIED_PATTERNS`、`_command_escape_targets`、`readonly_command_denial`、`_confirm_reason`、`_request_path_authorization`、`NONINTERACTIVE_ENV`）、`web.py`（`_audit`）、`interaction.py`（`_user_input_pending`）；运行时 agent 调 `bind_agent`/`set_audit_recorder`（`agent/core.py` 377/1746）与 `workspace_bound_target`（`agent/maintenance.py` 571/985）。
 - **调谁**：几乎只调 stdlib；`_task_store_root` 懒导入 `..task` 读 `TASKS_ROOT`。
 - **核心设计**（模块 docstring，1–34）：
   1. **有效工作区 = 线程绑定优先、进程默认兜底**（2026-09-15 重构）：serve 多线程下 `Task.load` 曾改写进程级 `PROJECT_ROOT`，导致一个标签页点开别的会话把另一轮的文件世界换掉（已实测复现），改线程绑定后互不打扰。

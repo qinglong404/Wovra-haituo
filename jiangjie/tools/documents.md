@@ -58,7 +58,7 @@
 
 | 函数 | 行号 | 签名 | 一句话 | 关键行为 |
 |---|---|---|---|---|
-| `_from_pdf` | 246 | `(path: Path) -> tuple[str, str] | None` | 抽 PDF 文本层 | 不做完整 PDF 解析（那要 xref/对象流/字体全套），只做两件事：① 把 FlateDecode 流解开（`_PDF_STREAM_RE` 抓 `stream...endstream`，`zlib.decompress`，非 Flate 跳过）；② 把 `(…)` 字符串按 PDF 转义还原（`_pdf_unescape`）。**质量闸**：`_looks_like_text` 不合格当解不出 |
+| `_from_pdf` | 246 | `(path: Path) -> tuple[str, str] | None` | 抽 PDF 文本层 | 不做完整 PDF 解析（那要 xref/对象流/字体全套），只做三步：① 把 FlateDecode 流解开（`_PDF_STREAM_RE` 抓 `stream...endstream`，`zlib.decompress`，非 Flate 跳过）；② 解压后 `if b"Tj" not in data and b"TJ" not in data: continue`——只保留含文本显示算子 Tj/TJ 的流，内嵌字体/图像等非文本 Flate 流直接跳过；③ 把 `(…)` 字符串按 PDF 转义还原（`_pdf_unescape`）。**质量闸**：`_looks_like_text` 不合格当解不出 |
 | `_pdf_unescape` | 277 | `(literal: bytes) -> str` | 单个 PDF 字符串字面量按转义还原 | 反斜杠转义（`\n \r \t \b \f \( \) \\`）+ 八进制 `\ddd`；latin-1 解码 |
 | `_looks_like_text` | 302 | `(text: str) -> bool` | 质量闸：可打印字符占比 + 至少有点字母数字 | 自定义 CID 编码的 PDF 会解出成片控制字符/私用区字符——那种"文本"交给模型比说"读不出"更坏。`printable ≥ 0.85` 且 `alnum ≥ 20` |
 

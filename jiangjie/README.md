@@ -114,10 +114,10 @@
 
 | 顺序 | 文件 | 解读 | 状态 | 一句话 |
 |---|---|---|---|---|
-| H1–H12 | `tools/safety` `files` `web` `eyes` `documents` `shell` `background` `interaction` `limits` `permissions` `status` `abort` | `jiangjie/tools/*.md` | ⬜ | 工具箱（接口 + 关键行） |
-| H13–H17 | `cli/main` `session` `prompt` `render` `interactive` | `jiangjie/cli/*.md` | ⬜ | 终端入口 |
-| H18–H22 | `blocks/common` `segment` `labels` `digest` `migrate` | `jiangjie/blocks/*.md` | ⬜ | V4 下已边缘化 |
-| H23+ | `lifecycle` `truncate` `pathmatch` `economics` `split_lifecycle` `__init__` `__main__` | 对应 md | ⬜ | 杂项 |
+| H1–H12 | `tools/safety` `files` `web` `eyes` `documents` `shell` `background` `interaction` `limits` `permissions` `status` `abort` | `jiangjie/tools/*.md` | ✅ | 工具箱（接口 + 关键行） |
+| H13–H17 | `cli/main` `session` `prompt` `render` `interactive` | `jiangjie/cli/*.md` | ✅ | 终端入口 |
+| H18–H22 | `blocks/common` `segment` `labels` `digest` `migrate` | `jiangjie/blocks/*.md` | ✅ | V4 下已边缘化 |
+| H23+ | `lifecycle` `truncate` `pathmatch` `economics` `split_lifecycle` `__init__` `__main__` | 对应 md | ✅ | 杂项 |
 
 ---
 
@@ -171,10 +171,11 @@
 
 ---
 
-## 完成情况（2026-09-22 晚）
+## 完成情况（2026-09-24 审计后）
 
 **53 个非测试源文件全部有逐行解读**（49 个文档：48 个独立 + 5 个 `__init__.py` 合并为
-`__init_packages.md`）。总字数约 2.5 万行。**全部行号与源码逐一核对（0 错）**。
+`__init_packages.md`）。文档总量约 1.4 万行 / 66 万字符。函数与类定义行号已逐一核对
+（424/424 命中，±1 行内）；行内代码块标注经逐篇 agent 全量核对后订正（2026-09-24 审计）。
 
 | 深度 | 文件 | 文档 |
 |---|---|---|

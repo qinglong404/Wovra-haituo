@@ -1279,7 +1279,7 @@ fork 路的 `block` 是空的 → 走 `_tail_envelope`。两份**逐字一致**�
             return None                                                # 820
         if not self._vision_ok:                                          # 821
             # 本模型不支持视觉：**别把图发出去**，改为一次说明，让模型走文本路
-            return {"role": "user", "content": [{"type": "text", "text": (...) }]}  # 828–832
+            return {"role": "user", "content": [{"type": "text", "text": (...) }]}  # 825–829
         parts: list[dict] = []                                          # 830
         skipped: list[str] = []                                          # 831
         seen: set[str] = set()                                          # 832
@@ -1299,7 +1299,7 @@ fork 路的 `block` 是空的 → 走 `_tail_envelope`。两份**逐字一致**�
                     parts.append(part)                                   # 846
                 else:                                                    # 847
                     # **没注入就必须说没注入**（2026-09-15 用户报障）
-                    skipped.append(f"{rel}（{eyes_module.image_reject_reason(rel) or '原因未知'}）")  # 855–857
+                    skipped.append(f"{rel}（{eyes_module.image_reject_reason(rel) or '原因未知'}）")  # 852–854
         if not parts and not skipped:                                    # 855
             return None                                                 # 856
         if len(parts) > eyes_module.MAX_INJECTED_IMAGES:                  # 858
@@ -1621,13 +1621,13 @@ fork 路的 `block` 是空的 → 走 `_tail_envelope`。两份**逐字一致**�
                 if summaries and level == "summary":                     # 1076
                     # 视图档（2026-09-10 折叠行的两级展开：行→视图→原文）
                     lines.append("块视图：")                              # 1078
-                    for bid in sorted(summaries, key=lambda x: int(x.rsplit("-B", 1)[-1])):  # 1082–1084
+                    for bid in sorted(summaries, key=lambda x: int(x.rsplit("-B", 1)[-1])):  # 1079–1081
                         lines.append(f"▸ {bid}: {summaries[bid]}")        # 1082
                 else:                                                  # 1083
                     # 截断档：只给事件索引行；未整理轮无块视图也用索引
                     lines += self._round_index_lines(r)                  # 1085
                 return "\n".join(lines)                                # 1086
-            total = sum(len(x) for e in r["events"] for _s, x in self._event_parts(e))  # 1090–1092
+            total = sum(len(x) for e in r["events"] for _s, x in self._event_parts(e))  # 1087–1089
             return (                                                   # 1090
                 f"[R{seq}] 本轮 {len(r['events'])} 个事件 / {total:,} 字符。"  # 1091
                 f"\n取细节：expand_history(pattern=\"关键词\", scope=\"R{seq}\") 检索；"

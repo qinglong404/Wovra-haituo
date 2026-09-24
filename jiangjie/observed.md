@@ -29,10 +29,10 @@
 
 ```python
 """观察快照：把"agent 看过什么"落成盘上文件，供"文件变了"通知做差异。…"""
-_MAX_HUNK_LINES = 40                                               # ~30
+_MAX_HUNK_LINES = 14
 ```
 
-**核心**：观察快照落盘（`.wovra/observed/<view>/<file>.json`），下次装配时算差异 → "文件变了"通知。
+**核心**：观察快照落盘（`.wovra/observed/<view>/<路径__>/<hash>.txt`，索引写进 `<view>/index.json`），下次装配时算差异 → "文件变了"通知。
 
 ---
 
@@ -44,10 +44,10 @@ def _root(workspace: Path) -> Path:                                # 37
 def _slot(workspace: Path, view: str) -> Path:                     # 41
     """某视图的观察目录。"""
 def _safe(text: str) -> str:                                       # 45
-    """路径 → 安全文件名（/ → _）。"""
+    """路径 → 安全文件名（/ 与 \ 都换 __）。"""
 def _load(path: Path) -> dict:                                     # 50
 def _dump(path: Path, data: dict) -> None:                         # 58
-    """原子写观察文件。"""
+    """尽力写观察文件（write_text 直接覆盖，失败静默吞掉，非原子）。"""
 def _digest(text: str) -> str:                                     # 66
 ```
 
@@ -55,14 +55,14 @@ def _digest(text: str) -> str:                                     # 66
 
 ---
 
-# §3 写侧（70–119）
+# §3 写侧（70–120）
 
 ```python
 def record(workspace: Path, view: str, rel: str, content: str, *,  # 70
            by: str = "read") -> None:
     """记录一次观察（读/写）。…"""
 def note_write(workspace: Path, view: str, rel: str, seq: int = 0,  # 91
-               digest: str = "") -> None:
+               task: str = "", content: Optional[str] = None) -> None:
     """记录一次写入（带轮号与摘要）。…"""
 def _write_entries(writes: dict, rel: str) -> list[dict]:          # 120
 ```

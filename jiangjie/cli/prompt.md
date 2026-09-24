@@ -43,10 +43,15 @@ def _build_agent(task: Task, mode: str = MODE_MANAGED, async_organization: bool 
 
 **这是"每轮新建一个 agent"的实现点**（serve 每轮调它，CLI run/chat 也调它）：
 
-1. **绑定工作区**：`safety.bind_workspace(task.workspace)`——serve 多线程下，各线程绑各的
-   （`Task.load` 不再改进程级工作区，见 `task.md` §10.2 第 7 件）；
-2. **构造 Agent**：`Agent(llm=..., task=task, mode=mode, async_organization=...)`——按 task.json 的
-   provider/model/reasoning 选会话（`llm.py` 的 `set_session` 语义）；
+1. **绑定工作区**：仅当 `Path(task.workspace).is_dir()` 才 `safety.bind_workspace(task.workspace)`（289–290）——
+   目录不可用则不绑 + 审计留痕 + 记 `_workspace_bind_failed`（291–300），serve 开工前据此拒绝开工
+   （serve.py 514–518，2026-09-18 用户报障：宁可越界报错也不落启动目录）；
+   （`Task.load` 不再改进程级工作区，见 `task.md` §10.2 末尾『最后一件重要的事（873–878）』）；
+2. **构造 Agent**：`Agent(system_prompt=_system_prompt(...), tools=[...], task=task,
+   context_mode=mode, async_organization=...)`（301–345）——`Agent.__init__` 形参
+   （core.py 170–187）没有 `mode`；会话的 provider/model/reasoning 在 `Agent.__init__` 里
+   构造 `LLM(provider_id=..., model=..., reasoning=...)` 时选定（core.py 190–194，
+   `llm.set_session` 生产路径无调用，仅测试用）；
 3. **系统提示词**：`_system_prompt(mode, stage)` 组装（人设 + 工具说明 + 分域前/后口径）。
 
 **`_system_prompt`（36）**——系统提示词主体：

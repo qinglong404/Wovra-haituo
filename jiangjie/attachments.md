@@ -12,7 +12,7 @@
 | `is_image` | 49 | `is_image(rel)` |  |
 | `safe_name` | 53 | `safe_name(name)` | 用户给的文件名 → 可安全落盘的名字（去目录、去危险字符、保后缀）。 |
 | `unique_name` | 63 | `unique_name(name, base)` | 同目录内不覆盖已有文件：重名时补 -2、-3（附件是用户材料，不能悄悄替掉）。 |
-| `save` | 73 | `save(data, name)` | 把附件写进工作区 `attachments/`，返回相对路径（如 attachments/x.py）。 |
+| `save` | 73 | `save(data, name)` | 把附件写进工作区 `wovra-attachments/`，返回相对路径（如 wovra-attachments/x.py）。 |
 | `save_text` | 84 | `save_text(text, name)` | 粘贴文本的落盘口（UTF-8，前端给的名字只作提示）。 |
 | `marker` | 89 | `marker(rel)` | 给用户消息用的引用行。 |
 | `save_data_url` | 94 | `save_data_url(data_url, name)` | 浏览器 `FileReader` 的 data URL → 落盘（粘贴图片走这条路）。 |
@@ -37,7 +37,7 @@
 
 ### `save(data, name)`（73）
 
-把附件写进工作区 `attachments/`，返回相对路径（如 attachments/x.py）。
+把附件写进工作区 `wovra-attachments/`，返回相对路径（如 wovra-attachments/x.py）。
 
 ### `save_text(text, name)`（84）
 

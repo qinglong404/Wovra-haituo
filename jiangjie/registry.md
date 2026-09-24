@@ -252,7 +252,7 @@ def file_owned_by(entry: dict, rel: str) -> bool:                 # 140
 
 **归属判定两级**：精确清单用 `pathmatch.matches`（151），历史前缀用 `entry_matches`（153）。
 **为什么用 `pathmatch`**（143–146）：模型抄的路径形态（带工作区前缀/绝对路径/`./`）不影响归属判断。
-**懒 import**（150）：避免循环依赖（pathmatch 可能 import registry）。
+**懒 import**（150）：延迟导入（源码未注明理由；pathmatch.py 不 import 任何 wovra 模块）。
 
 ---
 
@@ -1103,6 +1103,6 @@ def merge_into(registry, domains, parent_id="", retire_id="", settle_lines=None)
 
 | # | 位置 | 问题 |
 |---|---|---|
-| 1 | registry.py:82 附近 | `merge_same_name_entries` 的 `taken` 计算（600–602）用 `e is not keep and e not in rest`——O(n²) 且依赖对象身份，大批注册表时慢；功能正确 |
+| 1 | registry.py:600–602 | `merge_same_name_entries` 的 `taken` 计算（600–602）用 `e is not keep and e not in rest`——O(n²) 且依赖对象身份，大批注册表时慢；功能正确 |
 | 2 | registry.py:424 | `desc` 兜底的三元表达式嵌套难读（`… if own else …`）——功能正确 |
 | 3 | registry.py:170 | `mark_forked` 用 `want in (id, name)`——**两种形态都认**，但若 id 和 name 恰好相同（同名同 id）会先匹配到别的条目（与装配文档 §17.1 的"形态不统一"隐患同源） |

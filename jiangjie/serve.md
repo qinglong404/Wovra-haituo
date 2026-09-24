@@ -8,7 +8,9 @@
 >
 > **这一文件的角色**：**人视图前端**的 HTTP API + 静态文件服务（`wovra serve`，默认
 > 127.0.0.1:8600）。核心口径：**task.json 是唯一事实源，前端是只读投影**——接口层零 LLM、
-> 零写入、零 agent 依赖（只有 `/api/jobs/*` 会真正驱动 agent 跑轮）。
+> 会话数据 GET-only；**唯一写通道是「新建会话 / 追加一轮对话」＋ `/api/settings`**（写仓库根
+> `.env`，改的是运行参数、不碰任何 task.json）；驱动 agent 跑轮的是 POST `/api/sessions/<id>/turn`
+> 与 `/resume`（经 job 队列），`/api/jobs/*` 的 GET 只读、`/answer` `/cancel` 是交互桥回填与取消。
 >
 > 配套：`jiangjie/README.md`（总纲，本篇是 G1）、`jiangjie/agent/core.md`（已读，`_execute_turn` 调 `core.run`）。
 
@@ -19,13 +21,13 @@
 | 节 | 行号 | 内容 |
 |---|---|---|
 | §1 | 1–36 | import 与全局 |
-| §2 | 38–165 | 用量解析工具 |
+| §2 | 38–222 | 用量解析工具 |
 | §3 | 224–335 | agent 统计 |
 | §4 | 336–425 | 回合辅助 / agent 构造 |
 | §5 | 426–679 | `_execute_turn`（轮执行线程） |
 | §6 | 681–793 | 项目树 / 文件列表 |
 | §7 | 794–880 | 成本/用量/确认 |
-| §8 | 881–1038 | 维护状态 / todo / 会话摘要 |
+| §8 | 881–1091 | 维护状态 / todo / 会话摘要 |
 | §9 | 1094–1338 | 视图 / 共享投影 / 事件归属 |
 | §10 | 1340–1612 | 轮元数据 / 会话元数据 |
 | §11 | 1613–1756 | 轮详情 / 视图字节 / 上下文导出 |
@@ -42,13 +44,16 @@
 """Web 服务：只读 API + 静态前端（人视图仪表盘）。…"""
 from __future__ import annotations                                # 15
 import argparse, itertools, json, os, re, sys, threading, time     # 17–24
+from datetime import datetime                                      # 25
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # 26
-from urllib.parse import parse_qs, unquote, urlparse               # 28
-from . import registry as registry_module                          # 30
-from . import task as task_module                                  # 31
-from . import tokens as tokens_module                              # 32
-from . import views as views_module                                # 33
-from .tools import eyes as eyes_module                             # 34
+from pathlib import Path                                           # 27
+from typing import Iterable                                        # 28
+from urllib.parse import parse_qs, unquote, urlparse               # 29
+from . import registry as registry_module                          # 31
+from . import task as task_module                                  # 32
+from . import tokens as tokens_module                              # 33
+from . import views as views_module                                # 34
+from .tools import eyes as eyes_module                             # 35
 ```
 
 **纯标准库 HTTP 服务器**（`http.server`），无框架。**只读投影**是设计核心——API 层从 task.json
@@ -114,43 +119,64 @@ def _build_turn_agent(task):                                       # 401
 ```python
 def _execute_turn(job_id: str, task_id: str, content: str) -> None:  # 426
     """轮执行线程：CLI 同款管线（会话锁 → agent → run → 补整理）。…"""
-    from .agent import MODE_MANAGED                                # 435
-    from .cli import prompt as _cli_prompt                         # 436
-    from .cli.prompt import _build_agent  # 懒导入                 # 437
-    from .cli.session import _acquire_session_lock, _release_session_lock  # 438
-    from .tools import interaction as _interaction                 # 439
-    from .tools import safety as _safety                           # 440
+    job = _JOBS[job_id]                                            # 434
+    from .cli import prompt as _cli_prompt                         # 435
+    from .cli.session import _acquire_session_lock, _release_session_lock  # 436
+    from .tools import interaction as _interaction                 # 437
+    from .tools import safety as _safety                           # 438
+    # MODE_MANAGED 与 _build_agent 的懒导入在 _build_turn_agent（420–421）
 
-    def _wait(kind, text, choices=None, multi=False) -> str:       # 447
-        ev.clear()                                                 # 448
-        job["pending"] = {"kind": kind, "text": text, "choices": choices or [], "multi": bool(multi)}  # 449
-        if not ev.wait(_ask_timeout()):                            # 450
-            return "" if kind == "ask" else "拒绝"   # 超时保守回退   # 452
-        answer = state["answer"]; state["answer"] = None           # 453
-        return str(answer or "")                                   # 454
-    def web_ask_user(question, choices="", multi=False) -> str:    # 454
-        return _wait("ask", question, choices, multi)              # 455
-    def web_ask_yes_no(question) -> str:                           # 468
-        return _wait("confirm", question)                          # 469
-    _interaction.bind_ask(web_ask_user)                            # 471
-    _interaction.bind_confirm(web_ask_yes_no)                      # 472
-    try:                                                           # 478
-        _acquire_session_lock(task_id)                             # 479
-        agent = _build_agent(task, mode=MODE_MANAGED)              # 480
+    def _wait(kind: str, text: str, choices: list | None = None,
+              multi: bool = False):                                # 445–446
+        ev.clear()                                                 # 447
+        job["pending"] = {"type": kind, "question": text,
+                          "choices": choices or [], "multi": bool(multi)}  # 448–449
+        got = ev.wait(_ask_timeout())                              # 450
+        job["pending"] = None                                      # 451
+        return (state.get("answer") or ""), got                    # 452
+
+    def web_ask_user(question: str, choices: str = "",
+                     multi: bool = False) -> str:                  # 454
+        opts = _interaction._split_choices(choices)[:8]            # 455
+        ans, got = _wait("ask", question, opts, multi)             # 456
+        # 458–466 字母→选项映射（A–H）：回答 "A" 转成实际选项文本
+    def web_ask_yes_no(question: str) -> bool:                     # 468
+        """确认闸门（审批模式）：自主全放行；白名单命中放行；always 记入白名单。"""
+        tag = confirm_tag(question)                                # 471
+        # 471–483 先判 mode/白名单，484 行才 _wait("confirm", question)
+        ans, got = _wait("confirm", question)                      # 484
+    # 495–497 monkey-patch 补丁（646–648 finally 恢复）
+    orig_ask, orig_yes = _cli_prompt.ask_user, _safety._ask_yes_no  # 495
+    _cli_prompt.ask_user = web_ask_user                            # 496
+    _safety._ask_yes_no = web_ask_yes_no                           # 497
+    try:                                                           # 499
+        job["status"] = "running"                                  # 500
+        task = task_module.Task.load(task_id)                      # 501
         ...
-        reply = agent.run(content, on_thinking=..., on_answer_delta=...)  # 508–520
-        ...
-        agent.organize_backlog()      # run 模式收尾                 # 527
-    finally:                                                       # 540
-        _release_session_lock(task_id)                             # 541
-        job["status"] = "done"                                     # 545
+        with _TURN_GATE:                                           # 510
+            _acquire_session_lock(task)  # 被占用时抛 SystemExit    # 511
+            try:                                                   # 512
+                agent = _build_turn_agent(task)                    # 513
+                ...
+                answer = agent.resume(  # 602–605（content is None 续跑）
+                    on_thinking=..., on_answer_delta=...,
+                )  # else 607–611: answer = agent.run(content, on_thinking=..., on_answer_delta=...)
+                ...
+                agent.organize_backlog()  # 异步：排队即返回       # 620
+            finally:                                               # 621
+                _release_session_lock(task)                        # 622
+        job["status"] = "done"                                     # 623
+        job["answer"] = answer                                     # 624
 ```
 
 **轮执行线程**（前端发消息 → 真正驱动 agent 的地方）：
-- **交互桥**（447–472）：轮内 `ask_user`/确认不再走 stdin——发布到 `job.pending`（前端渲染选项/输入框），
-  `/api/jobs/{id}/answer` 回填后放行；超时保守回退（ask → 空回答、confirm → 拒绝）；
-- **会话锁**（479）：与 CLI 同一把锁（`_acquire_session_lock`），网页与终端不会同时跑同一会话；
-- **run → 收尾**（508–527）：`agent.run` + `organize_backlog`。
+- **交互桥**（445–497）：轮内 `ask_user`/确认不再走 stdin——发布到 `job.pending`（前端渲染选项/输入框），
+  `/api/jobs/{id}/answer` 回填后 `_ev` 置位放行；`_wait` 返回 `(answer, got)`，`got` 表示是否在
+  超时（`_ask_timeout()`，默认 30 分钟）内等到——超时回退发生在调用方（ask → 空回答、confirm → 拒绝）；
+  495–497 monkey-patch `_cli_prompt.ask_user` / `_safety._ask_yes_no` 生效，646–648 finally 恢复；
+- **会话锁**（511）：与 CLI 同一把锁（`_acquire_session_lock(task)`），网页与终端不会同时跑同一会话；
+- **run → 收尾**（602–620）：`agent.run`（或续跑 `agent.resume`）+ `organize_backlog`（异步，排队即返回）；
+- **finally / done**（621–624）：`_release_session_lock(task)` → `job["status"]="done"`、`job["answer"]=answer`。
 
 ---
 
@@ -177,7 +203,8 @@ def tool_call_count(history: list[dict] | None) -> int:            # 815
 def usage_totals(history: list[dict] | None) -> dict:              # 825
     """用量合计（成本页的 Σ）。"""
 def confirm_tag(question: str) -> str:                             # 860
-    """确认门标签（"执行"/"只读"等）。"""
+    """确认问题 → "同类"标签（三型）：命中 `` `X` `` → "cmd:X"；删除文件 → "del:路径"；
+    其余 → "q:"+前 60 字（同类判据，审批三选项的"以后同类"靠它）。"""
 ```
 
 ---
@@ -187,16 +214,42 @@ def confirm_tag(question: str) -> str:                             # 860
 ```python
 def maint_state(data: dict) -> dict:                               # 881
     """维护进度条的状态：在跑/跑了多久/收没收尾。…"""
-    active = False; label = ""; since = None                       # 890
-    for e in data.get("history") or []:                            # 891
-        kind = str(e.get("kind") or "")                            # 892
-        detail = str(e.get("detail") or "")                        # 893
-        if kind == "maintenance" and detail.startswith("启动："):    # 894
-            active = True; since = e.get("time")                    # 895
-            label = detail                                          # 896
-        elif kind == "maintenance" and detail.startswith("结束："):  # 897
-            active = False                                          # 898
-    return {"active": active, "label": label or "", "since": since or "", "split": split_state}  # 916–968
+    rounds = [r for r in (data.get("rounds") or [])
+              if isinstance(r, dict)]                              # 901
+    pending = [r.get("seq") for r in rounds
+               if str(r.get("org_state") or "") == "pending"]      # 902–903
+    splitting = [r.get("seq") for r in rounds
+                 if str(r.get("split_state") or "")
+                 in ("running", "deferred")]                       # 911–912
+    last_defect = ""                                               # 913
+    for r in rounds:                                               # 915
+        if str(r.get("split_state") or "") == "failed":            # 916
+            note = str(r.get("split_note") or "").strip()          # 917
+            last_defect = f"分域失败：{note}" if note else "分域失败（无原因记录）"  # 918
+            break                                                  # 919
+    since = batch = last_end = finished_at = ""                    # 920–923
+    for h in data.get("history") or []:                            # 924
+        kind = str(h.get("kind") or "")                            # 927
+        detail = str(h.get("detail") or "")                        # 928
+        if kind == "maintenance" and detail.startswith("启动：批次"):  # 929
+            since, batch, last_end, finished_at = str(h.get("time") or ""), detail, "", ""  # 930
+        elif kind == "maintenance" and detail.startswith("结束："):  # 931
+            last_end, finished_at, since = detail, str(h.get("time") or ""), ""  # 934
+        elif kind in ("split_defect", "split_stale"):              # 935
+            last_defect = detail                                   # 936
+        elif kind == "split" and ("失败" in detail or "异常" in detail):  # 937
+            last_defect = detail                                   # 938
+    ...
+    if since and elapsed > _MAINT_STALE_AFTER:                     # 950
+        return {"active": False, "phase": "", "since": since, "elapsed": elapsed,
+                "org_pending": pending, "splitting": splitting, "batch": batch,
+                "last_end": last_end or "（上次维护没有正常收尾：进程可能被重启/中断）",
+                "finished_at": finished_at, "last_defect": last_defect, "stale": True}  # 951–954
+    ...
+    return {"active": bool(since), "phase": phase, "since": since,
+            "elapsed": elapsed, "org_pending": pending, "splitting": splitting,
+            "batch": batch, "last_end": last_end, "finished_at": finished_at,
+            "last_defect": last_defect, "stale": False}            # 964–967
 
 def todo_log(data: dict, limit: int = 60) -> list[dict]:           # 970
     """todo/账本变更的时间线（前端账本页）。"""
@@ -216,13 +269,29 @@ def pending_views(task_id: str, domain: str = "") -> dict | None:  # 1094
     """各视图的装配口径体量（只读派生）。…"""
 def _shared_views_payload(agent, task) -> dict:                    # 1152
     """V4 的"各 agent 看到什么"：**同一份共享历史** ＋ 各 agent 的职责与文件。…"""
-    forked = [e for e in (task.registry or [])                    # 1285
-              if isinstance(e, dict) and int(e.get("forked_at") or 0) > 0]  # 1286
-    if forked:                                                      # 1287
-        # fork 之后：各家各有各的上下文
-        rows = [{"id", "name", "is_main", "ctx_cur", "ctx_peak", "window", "shared": False, "forked_at", …} for e in registry]  # 1310–1325
-        return {"agents": rows, "shared": False, "forked": True, "basis": "fork 基线（自己干的轮全量）"}  # 1335
-    return {"agents": [{"id": "Main", …}], "shared": True, "forked": False, "basis": "共享历史（段落档＋近期原文）"}  # 1368–1373
+    forked = [e for e in (task.registry or [])                    # 1173
+              if isinstance(e, dict) and int(e.get("forked_at") or 0) > 0]  # 1174
+    if forked:                                                      # 1175
+        # fork 之后：各家各有各的上下文（rows 循环 1186–1214）
+        rows.append({
+            "id": str(e.get("id") or ""), "name": str(e.get("name") or ""),
+            "is_main": ..., "shared": False, "count": ...,
+            "total_chars": ..., "tokens": ..., "measured": ...,
+            "forked_at": ...,                                      # 1206–1214
+        })
+        return {
+            "agents": rows, "shared": False, "forked": True,
+            "window": ..., "note": "各 agent 已有自己的上下文（首次激活＝fork："
+            "公共快照＋职责；`tokens` 现算、`measured` 是上次实测）",   # 1222–1228
+        }
+    return {
+        "agents": [{"id": "Main", "name": "主agent", "is_main": True,
+                    "shared": True, "count": ..., "total_chars": ...,
+                    "tokens": ..., "truncated": ..., "messages": ...}],
+        "shared": True,
+        "duties": ..., "window": ...,
+        "note": "V4 取消重组：所有 agent 共用同一份共享历史（段落档＋近期原文）",  # 1255–1267
+    }
 
 def view_sizes(task_id: str) -> dict | None:                       # 1270
     """上下文占用条的数据（VIEWSIZES 接口）。"""
@@ -276,7 +345,7 @@ def context_dump(task_id: str, mode: str = "view", view: str = "") -> dict | Non
 ```
 
 **`_v4_view_bytes`**：V4 下"这个 agent 看到什么"（真实装配——未激活给共享、已激活给 fork 基线），
-**不是按域重组的旧视图**（1865–1868 注释：那条路运行时不再走）。
+**不是按域重组的旧视图**（1731–1733 注释：那条路运行时不再走）。
 
 ---
 
@@ -321,20 +390,20 @@ class _Handler(BaseHTTPRequestHandler):                            # 1829
         mv = re.fullmatch(r"/vendor/([\w.-]+)", path)              # 1885
         if path == "/api/settings": return self._json(settings_module.describe())  # 1896
         if path == "/api/providers": return self._json(providers_module.describe())  # 1899
-        mpm = re.fullmatch(r"/api/providers/([^/]+)/models", path)  # 1901
+        mpm = re.fullmatch(r"/api/providers/([^/]+)/models", path)  # 1902
         if path == "/api/fs/ls": ...                               # 1906
         if path == "/api/sessions": ...                            # 1909
-        m = re.fullmatch(r"/api/sessions/([^/]+)", path)           # 1916
-        m = re.fullmatch(r"/api/sessions/([^/]+)/views/(.+)", path)  # 1928
-        mvs = re.fullmatch(r"/api/sessions/([^/]+)/view-sizes", path)  # 1944
-        mpv = re.fullmatch(r"/api/sessions/([^/]+)/pending-views", path)  # 1952
-        mctx = re.fullmatch(r"/api/sessions/([^/]+)/context", path)  # 1972
-        mplan = re.fullmatch(r"/api/sessions/([^/]+)/plan", path)   # 1991
-        mtree = re.fullmatch(r"/api/sessions/([^/]+)/tree", path)   # 2004
-        m = re.fullmatch(r"/api/sessions/([^/]+)/rounds/(\d+)", path)  # 2012
-        mj = re.fullmatch(r"/api/jobs/([^/]+)", path)              # 2023
-        ml = re.fullmatch(r"/api/jobs/([^/]+)/live", path)         # 2033
-        ... (usage 等)
+        m = re.fullmatch(r"/api/sessions/([^/]+)", path)           # 1915
+        m = re.fullmatch(r"/api/sessions/([^/]+)/views/(.+)", path)  # 1945
+        mvs = re.fullmatch(r"/api/sessions/([^/]+)/view-sizes", path)  # 1952
+        mpv = re.fullmatch(r"/api/sessions/([^/]+)/pending-views", path)  # 1958
+        mctx = re.fullmatch(r"/api/sessions/([^/]+)/context", path)  # 1966
+        mplan = re.fullmatch(r"/api/sessions/([^/]+)/plan", path)   # 1978
+        mtree = re.fullmatch(r"/api/sessions/([^/]+)/tree", path)   # 2023
+        m = re.fullmatch(r"/api/sessions/([^/]+)/rounds/(\d+)", path)  # 2029
+        mj = re.fullmatch(r"/api/jobs/([^/]+)", path)              # 2040
+        ml = re.fullmatch(r"/api/jobs/([^/]+)/live", path)         # 2048
+        mss = re.fullmatch(r"/api/jobs/([^/]+)/stream", path)      # 2061（SSE）
 ```
 
 ## 13.3 `do_POST` / `do_DELETE`（2105–2260）
@@ -345,10 +414,18 @@ class _Handler(BaseHTTPRequestHandler):                            # 1829
         if path == "/api/settings": ...   # 改配置                  # 2114
         if path == "/api/providers": ...  # 改供应商档案            # 2123
         if path == "/api/shutdown": ...   # 关服务                  # 2140
-        mj = re.fullmatch(r"/api/jobs/([^/]+)/answer", path)       # 2158
-        mj = re.fullmatch(r"/api/jobs/([^/]+)/cancel", path)       # 2190
+        m = re.fullmatch(r"/api/sessions/([^/]+)/attach", path)    # 2151
+        m = re.fullmatch(r"/api/sessions/([^/]+)/turn", path)      # 2154
+        mr = re.fullmatch(r"/api/sessions/([^/]+)/resume", path)   # 2157
+        mmo = re.fullmatch(r"/api/sessions/([^/]+)/model", path)   # 2160
+        msf = re.fullmatch(r"/api/sessions/([^/]+)/safety", path)  # 2187
+        mu = re.fullmatch(r"/api/sessions/([^/]+)/undo", path)     # 2217
+        mcmd = re.fullmatch(r"/api/sessions/([^/]+)/cmd", path)    # 2220
+        mc = re.fullmatch(r"/api/jobs/([^/]+)/cancel", path)       # 2225
+        ma = re.fullmatch(r"/api/jobs/([^/]+)/answer", path)       # 2234
     def do_DELETE(self):  # noqa: N802                             # 2252
-        if path == "/api/sessions": ...   # 删除会话                # 2254
+        if path == "/api/sessions": ...   # 批量删除                # 2254
+        m = re.fullmatch(r"/api/sessions/([^/]+)", path)           # 2271
 ```
 
 ---
@@ -356,12 +433,15 @@ class _Handler(BaseHTTPRequestHandler):                            # 1829
 # §14 辅助 / 启动（2261–2478）
 
 ```python
-def _build_agent(task, mode): ...                                  # ~2350
-def cmd_serve(args):                                               # ~2450
-    """`wovra serve` 入口：建缓存、起 HTTP 服务。…"""
+def cmd_serve(args: argparse.Namespace) -> None:                   # 2463
+    """wovra serve：起本地只读可视化服务（前端 = webui/index.html）。…"""
 ```
 
-**`cmd_serve`**：`wovra serve` 入口（建缓存 → 预热线程 → ThreadingHTTPServer → serve_forever）。
+**`cmd_serve`**（2463）：`wovra serve` 入口（建缓存 → 预热线程 → ThreadingHTTPServer → serve_forever）。
+§14 主体是 `_Handler` 的收尾/启动辅助方法（2261–2460）：
+`_create_session`（2277）/`_try_delete`（2303）/`_delete_session`（2332）/`_save_attachment`（2337）/
+`_start_turn`（2368）/`_start_resume`（2374）/`_undo_round`（2378）/`_local_command`（2405）/`_start_job`（2445）。
+serve.py 无 `_build_agent` 定义——agent 构造在 `_build_turn_agent`（401，懒导入 `_build_agent`）。
 
 ---
 
@@ -376,21 +456,31 @@ def cmd_serve(args):                                               # ~2450
 | GET | `/api/providers/<name>/models` | 模型列表 |
 | GET | `/api/fs/ls` | 工作区文件列表 |
 | GET | `/api/sessions` | 会话列表 |
-| GET | `/api/sessions/<id>` | 会话元数据（六格 KPI） |
+| GET | `/api/sessions/<id>` | 会话元数据（六格 KPI，含用量） |
 | GET | `/api/sessions/<id>/views/<view>` | 某视图装配消息 |
 | GET | `/api/sessions/<id>/view-sizes` | 上下文占用条 |
 | GET | `/api/sessions/<id>/pending-views` | 各视图装配口径体量 |
 | GET | `/api/sessions/<id>/context` | 上下文导出 |
-| GET | `/api/sessions/<id>/plan` | 计划（按 agent 分） |
+| GET | `/api/sessions/<id>/plan` | 计划（按 agent 分，含用量） |
 | GET | `/api/sessions/<id>/tree` | 项目树 + 分域树 |
 | GET | `/api/sessions/<id>/rounds/<seq>` | 单轮详情 |
 | GET | `/api/jobs/<id>` | 任务状态 |
-| GET | `/api/jobs/<id>/live` | 直播事件流 |
-| GET | `/api/sessions/<id>/usage` | 用量 |
+| GET | `/api/jobs/<id>/live` | 直播事件流（轮询） |
+| GET | `/api/jobs/<id>/stream` | 直播事件流（SSE 长连接，2061） |
 | POST | `/api/sessions` | 新建会话 |
-| POST | `/api/settings` | 改配置 |
+| POST | `/api/settings` | 改配置（写仓库根 `.env`） |
 | POST | `/api/providers` | 改供应商档案 |
-| POST | `/api/jobs/<id>/answer` | 回填交互桥答案 |
-| POST | `/api/jobs/<id>/cancel` | 取消轮（⏹） |
+| POST | `/api/sessions/<id>/attach` | 附件落盘（2151） |
+| POST | `/api/sessions/<id>/turn` | 追加一轮对话（2154） |
+| POST | `/api/sessions/<id>/resume` | /c 续跑开放轮（2157） |
+| POST | `/api/sessions/<id>/model` | 会话级模型选择（2160） |
+| POST | `/api/sessions/<id>/safety` | 切安全模式（2187） |
+| POST | `/api/sessions/<id>/undo` | 撤销开放轮（2217） |
+| POST | `/api/sessions/<id>/cmd` | 本地斜杠命令（2220） |
+| POST | `/api/jobs/<id>/cancel` | 取消轮（⏹，2225） |
+| POST | `/api/jobs/<id>/answer` | 回填交互桥答案（2234） |
 | POST | `/api/shutdown` | 关服务 |
-| DELETE | `/api/sessions` | 删除会话 |
+| DELETE | `/api/sessions` | 批量删除会话（2254） |
+| DELETE | `/api/sessions/<id>` | 删除单个会话（2271） |
+
+用量无独立 `/usage` 路由：内嵌于 `/api/sessions/<id>`（`usage` 字段）与 `/api/sessions/<id>/plan`（`usage` 字段）响应。

@@ -2,7 +2,7 @@
 
 > [!IMPORTANT]
 > **文档状态：现状** — 按行号逐行解释 Agent 维护管线（3343 行，含自定义函数摊开）。
-> 本篇覆盖 §1–§10（JSON 修复工具 / 结算 / 折叠 / 分域判定）；下篇 §11–§17（分域落地 / 归属 / 增量演进 / 解析 / promote）。
+> 本篇覆盖 §1–§19 全部（JSON 修复 / 结算 / 折叠 / 分域判定与落地 / 归属 / 增量演进 / promote）。
 >
 > **行号基准**：2026-09-22 工作区版本（`maintenance.py` 3343 行）。行内行号会随并行改动漂移，
 > **以函数名与节号为准**。
@@ -32,8 +32,8 @@
 | §12 | 1130–1233 | `_publish_product_early`（提前落地） |
 | §13 | 1235–1451 | 预备区 / 边界生效 / 即时生效 |
 | §14 | 1453–1846 | `_split_rounds`（分域分析主体） |
-| §15 | 1848–2073 | 分域辅助（自动归属/文件组/编号解析/校验） |
-| §16 | 2075–2362 | 增量落地（`_land_domains_incremental` 等） |
+| §15 | 1848–2095 | 分域辅助（自动归属/文件组/编号解析/校验） |
+| §16 | 2097–2362 | 增量落地（`_land_domains_incremental` 等） |
 | §17 | 2364–2787 | 同轮共现 / 合并 / 路径绑定 / 活性文件 |
 | §18 | 2790–2915 | 产物提取（`_extract_domains`） |
 | §19 | 2918–3343 | promote / 视图体量 / 修复 / 解析 |
@@ -604,7 +604,7 @@ def _json_candidates(raw: str):                                    # 263
                     for line in target.read_text(encoding="utf-8", errors="replace").splitlines()[:12]:  # 687–688
                         text = line.strip().lstrip("#/\"'").strip()  # 689
                         if len(text) >= 6:
-                            note = f"  —— {text[:60]}"; break        # 690–691
+                            note = f"  —— {text[:60]}"; break        # 691–692
             except OSError:
                 note = ""                                           # 693–694
             lines.append(f"{i}. {path}{note}")                      # 695
@@ -678,7 +678,7 @@ def _json_candidates(raw: str):                                    # 263
 ```
 
 **分不分由代码判**（2026-09-20 用户口径）——两条判据都在代码里算，模型只画树：
-1. **有谁满了**：某条工作线装配体量 ≥ 水位（758 `over_hint` 支持"回落触发的那一次"用替换前体量）；
+1. **有谁满了**：某条工作线装配体量 ≥ 水位（759–764 `over_hint` 支持"回落触发的那一次"用替换前体量）；
 2. **分得开**：那条线名下的活性文件按同轮共现 ≥2 簇。
 
 **返回** `(分不分, 聚焦的线, 那条线的文件, 留痕原因)`。还没有域树时（第一次分域）把整份材料当一条线看。
@@ -930,8 +930,10 @@ def _json_candidates(raw: str):                                    # 263
             if not view_path:                                       # 1200
                 if self._apply_staged_views(domains): early.append("归属")  # 1202–1204
             if view_path or pending.get("registry_landed"):         # 1205
-                self.task.record("maintenance", "提前生效…")          # 1206–1213
-                landed += 1; continue                               # 1212–1213
+                if early and self.task is not None:                 # 1206
+                    self.task.record("maintenance", "提前生效（不碰开放轮字节）…")  # 1207–1211
+                    landed += 1                                     # 1212
+                continue                                            # 1213
             added, updated, settle_lines = self._land_domains_incremental(domains)  # 1218
             self._publish_landing_notes(added, updated)             # 1225
             self._absorb_ownerless_live_files(self.task.registry)   # 1227
@@ -1263,10 +1265,11 @@ file_domains 前缀 + history_files 并集）。
         """**就地新建的 agent 没自己补职责时，用它这一轮的段落补上**（机械兜底）。…"""
         for entry in self.task.registry or []:                      # 2230
             if not isinstance(entry, dict) or not entry.get("name_provisional"): continue  # 2231–2232
+            if int(entry.get("spawned_at") or 0) > seq: continue     # 2233–2234
             sentence = str((note_module.note_segments(round_) or [{}])[0].get("sentence") or "")  # 2235
             if not sentence: continue                               # 2236–2237
             entry["description"] = sentence[:120]; entry.pop("name_provisional", None)  # 2238–2239
-        return                                                      # 2243
+            self.task.record("maintenance", f"自动补职责：{entry.get('id')}…")  # 2240–2243
 ```
 
 **自动补职责**（就地新建的 agent 忘了调 `update_responsibility` 时）：用它这一轮的段落当职责。
@@ -1293,7 +1296,8 @@ file_domains 前缀 + history_files 并集）。
                 else: self._maybe_split_v4()                        # 2290
         except Exception: pass                                      # 2291–2292
         entry["forked_at"] = seq + 1; entry["ctx_cur"] = 0; entry["ctx_peak"] = 0  # 2295–2297
-        return                                                      # 2304
+        self.task.record("route", f"回落：{entry.get('id')} 到水位（{size:,}）→ 在 R{seq} 闭合时替换…")  # 2298–2303
+        self._persist_rounds()                                      # 2304
 ```
 
 **子 agent 到水位 = 回落**（不是自己折）：判据 `forked_at > 0` 且 `ctx_cur >= 水位`；公共线 ≥40% 水位先折；
@@ -1500,9 +1504,14 @@ file_domains 前缀 + history_files 并集）。
 
     def _record_split_lifecycle(self, domains: list) -> None:       # 3131
         """分域生命周期动作 + 经济判据（机械算式，零 LLM，2026-09-12）。…"""
-        actions = split_lifecycle_module.plan(domains, self.task.registry, marks, b_before=...)  # 3156–3159
+        try: marks = self._view_assembly_watermarks(domains)        # 3150
+        except Exception: self.task.record("maintenance", "视图体量不可用，跳过记账"); return  # 3151–3155
+        actions = split_lifecycle_module.plan(domains, self.task.registry, marks, b_before=int(self.last_context_estimate or 0))  # 3156–3159
+        changed = split_lifecycle_module.apply_status(self.task.registry, actions)  # 3160
+        if changed: self.task.record("maintenance", f"registry：运行时状态更新（{len(changed)} 条）…")  # 3161–3166
         assessed = economics_module.assess_from_watermarks(int(self.last_context_estimate or 0), marks)  # 3167–3169
-        return                                                      # 3173
+        for line in economics_module.format_lines(assessed): self.task.record("maintenance", line)  # 3170–3171
+        for line in split_lifecycle_module.summary_lines(actions): self.task.record("maintenance", line)  # 3172–3173
 ```
 
 - `_view_assembly_watermarks`：各视图装配口径体量（V4 下未 fork 者量共享装配、已 fork 者量 fork 基线）；

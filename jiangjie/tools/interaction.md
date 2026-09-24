@@ -60,3 +60,4 @@
 1. **钩子失败静默跳过**（126–127、141）：扩展机制不能带垮工具本身——但这也意味着钩子坏了没人知道，只有审计/日志能查。
 2. **ask_user 在非交互环境不阻塞**（78–79）：返回占位提示让模型基于已有信息继续——不要试图硬等用户。
 3. **多选输入必须是逗号分隔字母**（88–94）：`A,C` 形态，其他文本按自由回答采纳。
+4. ~~**ask_user 的 choices 超过 8 个会 IndexError**（91）~~：~~`letters` 仅 8 字符（ABCDEFGH），选项超过 8 个时 `letters[len(options)-1]` 越界，任何非空回答都会触发 IndexError——异常上抛被 `agent/core.py::_invoke_tool`（1769 行 `except Exception`）兜成"工具执行出错"，与"最多 8 个"的截断语义相悖。源码修复建议：`letters[min(len(options), 8) - 1]`。~~ **已修复**（提交 `9fe77d5`，2026-09-24：改为 `letters[min(len(options), 8) - 1]`）。

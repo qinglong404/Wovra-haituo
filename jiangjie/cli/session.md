@@ -19,7 +19,7 @@
 | `_resolve_mode` | 142 | `_resolve_mode(args_mode, task)` | 模式解析：显式 --mode > 会话记录的 > 默认 managed。 |
 | `_resume_command` | 153 | `_resume_command(task)` | 续用命令：baseline 会话带上 --mode，避免恢复时静默切回 managed。 |
 | `_record_leftover_maintenance` | 160 | `_record_leftover_maintenance(agent, task, note)` | 收尾期完成的整理/压缩成本补记。 |
-| `_child_summaries` | 175 | `_child_summaries(parent_id)` | 子任务摘要（委托给 task.find_children，供 report/\sub 共用）。 |
+| `_child_summaries` | 175 | `_child_summaries(parent_id)` | 子任务摘要（委托给 task 模块的 find_children（src/wovra/task.py:253，模块级函数）；供 report 命令共用：wovra report / 交互内 report / serve report）。 |
 
 ## 逐函数解读
 
@@ -65,7 +65,7 @@
 
 ### `_child_summaries(parent_id)`（175）
 
-子任务摘要（委托给 task.find_children，供 report/\sub 共用）。
+子任务摘要（委托给 task 模块的 find_children（src/wovra/task.py:253，模块级函数）；供 report 命令共用：wovra report / 交互内 report / serve report）。
 
 ---
 

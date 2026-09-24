@@ -42,7 +42,7 @@
 | 函数 | 行号 | 签名 | 一句话 | 关键行为 |
 |---|---|---|---|---|
 | `check_background` | 146 | `(task_id: str) -> str` | 查看运行状态与**增量输出**（自上次查看以来的新增部分） | 未找到/跨会话 → 明确错误。增量输出默认全量返回（2026-09-11 放开：原先切末 2000 字符，日志开头被静默丢掉——而"什么时候开始报错的"恰恰在开头）。超限时指明**日志原文**（不是副本）：它能被 read_file(pattern=...) 定位、被 search_files 搜 |
-| `_exit_mismatch_note` | 177 | `(proc, running: bool, text: str) -> str` | 退出码为 0 但输出像报错 → 明确标出（TOOLING_REVIEW.md §4.5） | 实测坑：`uv add pyserial` 后台跑完 `exit_code=0`，内部其实报 "No pyproject.toml found"——只看返回头会以为成功。不猜语义，只做两件确定性的事：退出码 0 时输出命中已知错误形态（`_ERRORISH_RE`，200–205：error/failed/traceback/异常/失败…）就标 `⚠ 输出含报错字样`；日志为空也点出来 |
+| `_exit_mismatch_note` | 177 | `(proc: subprocess.Popen, running: bool, text: str) -> str` | 退出码为 0 但输出像报错 → 明确标出（TOOLING_REVIEW.md §4.5） | 实测坑：`uv add pyserial` 后台跑完 `exit_code=0`，内部其实报 "No pyproject.toml found"——只看返回头会以为成功。不猜语义，只做两件确定性的事：退出码 0 时输出命中已知错误形态（`_ERRORISH_RE`，200–205：error/failed/traceback/异常/失败…）就标 `⚠ 输出含报错字样`；日志为空也点出来 |
 | `_ownership_error` | 208 | `(task_id: str, entry: dict) -> str | None` | 跨会话管理防护 | 任务只归启动它的会话管，其他会话报"请在那个会话中管理" |
 
 ## 4. 停止（216–247）

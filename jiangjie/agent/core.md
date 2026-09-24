@@ -35,8 +35,8 @@
 | §13 | 1385–1503 | 异常收尾 / `run` / 用户插话投递 / `resume` |
 | §14 | 1504–1682 | 步数分段 / 工作主循环（`_work_loop`） |
 | §15 | 1683–1820 | 工具调用（标注/调用/看图预算） |
-| §16 | 1821–2000 | 工具执行（观察/结果/批次/取消） |
-| §17 | 2001–2266 | 流式请求（取消/重试/聚合/用量） |
+| §16 | 1821–2005 | 工具执行（观察/结果/批次/取消） |
+| §17 | 2007–2266 | 流式请求（取消/重试/聚合/用量） |
 | §18 | 2268–2426 | 用量记账 |
 | §19 | — | 附录：字段速查 |
 | §20 | — | 附录：函数索引 |
@@ -102,8 +102,9 @@ from .support import (                                              # 26
 )                                                                   # 49
 from .prompts import (                                              # 50
     _CONSULT_SCHEMA, _JOIN_WITH_SCHEMA, _LIST_AGENTS_SCHEMA,        # 51–53
-    _NOTIFY_SCHEMA, _ORG_DOMAINS_SCHEMA, _RESPONSIBILITY_SCHEMA,    # 54–55
-    _ROUND_NOTE_SCHEMA, _ROUTE_TO_SCHEMA, _TODO_SCHEMA,             # 56–59
+    _NOTIFY_SCHEMA, _ORG_DOMAINS_SCHEMA,                            # 54–55
+    _RESPONSIBILITY_SCHEMA,                                         # 56
+    _ROUND_NOTE_SCHEMA, _ROUTE_TO_SCHEMA, _TODO_SCHEMA,             # 57–59
 )                                                                   # 60
 ```
 
@@ -595,7 +596,7 @@ class _CoreMixin:                                                   # 156
 
 **两个分支**：
 - **续开放轮**（487–491）：`end_state` 是 `""`/`open` → 并入同一个 Round，协议消息从事件 Full 重建。
-- **开新轮**（492–522）：新建轮 dict（9 个字段），路由暂判一次（521）。
+- **开新轮**（492–522）：新建轮 dict（10 个字段），路由暂判一次（521）。
 
 **新轮字段**（494–514）——轮 dict 的骨架：
 | 字段 | 含义 |
@@ -603,7 +604,9 @@ class _CoreMixin:                                                   # 156
 | `seq` | 轮号 |
 | `user_input` | `{original, normalized}` |
 | `events` | 事件列表 |
+| `refined_index` | 整理产物的精细化索引（`{}`，promote 时并入） |
 | `end_state` | `"open"` |
+| `org_state` | 整理状态（`""`/`pending`/`done`/`failed`） |
 | `active_view` | 本轮归谁（恒 Main 起手，路由建议在 `route_hint`） |
 | `route_hint` | 规则建议 |
 | `route_hops` | 本回合已转交次数（`\c` 续跑不重置上限） |
@@ -879,7 +882,7 @@ agent 不能决定下一轮归谁。
 ```
 
 **已停用**（865–866）：文件地图与"段落 + 尾部职责表"重复，且它一变就是一次历史追加（前缀变化）——
-停用。**866 行 `return False` 之后的代码已不可达**（旧实现留在 docstring 里）。
+停用。**867 行 `return False` 之后的代码已不可达**（旧实现留在 docstring 里）。
 
 ## 9.2 `_relay_to_next_participant`（869–903）——会合交棒
 
@@ -1502,7 +1505,7 @@ A 观测 113,625、水位 100,000，该回落却没落）。
         for _ in range(2):  # 解析失败重试一次                          # 1713
             content, _ordered, _usage = self._stream_call(          # 1714
                 [{"role": "user", "content": prompt}],              # 1715
-                tools=None, purpose="organization",                  # 1717
+                tools=None, purpose="organization",                  # 1716–1717
                 extra_body={"thinking": {"type": "disabled"}},      # 1718
             )                                                       # 1719
             state = self._parse_state_json(content)                 # 1720
@@ -1592,7 +1595,7 @@ A 观测 113,625、水位 100,000，该回落却没落）。
 
 ---
 
-# §16 工具执行（1821–2000）
+# §16 工具执行（1821–2005）
 
 ## 16.1 `_execute` / `_observe_tool_effect`（1821–1874）
 
@@ -1731,12 +1734,12 @@ A 观测 113,625、水位 100,000，该回落却没落）。
                 box["v"] = fn()                                     # 1990
             except BaseException as error:                          # 1991
                 box["e"] = error                                    # 1992
-        worker = threading.Thread(target=run, daemon=True, ...)     # 1994–1996
-        worker.start()                                              # 1997
-        while True:                                                 # 1998
-            worker.join(timeout=poll)                               # 1999
-            if not worker.is_alive():                               # 2000
-                break                                               # 2001
+        worker = threading.Thread(target=run, daemon=True, ...)     # 1994–1995
+        worker.start()                                              # 1996
+        while True:                                                 # 1997
+            worker.join(timeout=poll)                               # 1998
+            if not worker.is_alive():                               # 1999
+                break                                               # 2000
             if self._cancel_requested():                            # 2001
                 raise KeyboardInterrupt                             # 2002
         if "e" in box:                                              # 2003

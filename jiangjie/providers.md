@@ -31,15 +31,16 @@ def _norm_model(raw) -> dict:                                      # 48
     """模型档案规范化（窗口/最大输出/视觉/思考映射）。…"""
 def _norm_effort_map(raw) -> dict:                                 # 70
 def providers_path() -> Path:                                      # 83
-    """providers.json 路径（gitignored；WOVRA_PROVIDERS 可覆盖）。…"""
+    """providers.json 路径（gitignored；WOVRA_PROVIDERS_FILE 可覆盖）。…"""
 def _mask(value: str) -> str:                                      # 91
     """密钥掩码（只露后 4 位）——前端展示用。"""
 def _slug(name: str, taken: set[str]) -> str:                      # 100
 def _norm(raw: Any) -> dict:                                       # 112
-    """整个档案规范化（补默认字段、掩码密钥、slug 唯一化）。…"""
+    """一条渠道商记录规范化（缺字段补空，多字段丢弃；不掩码不 slug）。…"""
 ```
 
-**规范化**：模型档案补默认字段（窗口/最大输出/视觉/思考映射）、密钥掩码（只露后 4 位）、slug 唯一化。
+**规范化**：一条渠道商记录缺字段补空、多字段丢弃；模型档案经 `_norm_model` 补默认字段（窗口/最大输出/
+视觉/思考映射）。密钥掩码（`_mask`，只露后 4 位，describe 255）与 slug 唯一化（`_slug`，env_derived 236 / upsert 294）在各自处做，不在 `_norm`。
 
 ---
 
@@ -60,7 +61,7 @@ def effort_map_of(entry: dict | None) -> dict:                     # 164
 
 ```python
 def load() -> dict:                                                # 171
-    """读 providers.json（不存在给空）。"""
+    """读 providers.json（不存在时按 .env 推导（env_derived，221–240），仅 .env 也没有才为空）。"""
 def save(data: dict) -> None:                                      # 196
     """原子写 providers.json。"""
 def env_derived() -> dict:                                         # 221
@@ -83,12 +84,14 @@ get/current/upsert/remove/set_current（CRUD）。
 
 ```python
 def _probe_target(entry: dict | None, provider_id: str = "") -> dict:  # 334
-    """探测目标：给 model 就测它，没给用渠道商第一个。…"""
+    """解析目标渠道商：显式传入的那条 → 指定的渠道商 → 当前渠道商 → .env 三个键（无 model 参数；模型选择在 test_provider 411–412）。…"""
 def _timeout_seconds() -> float:                                   # 348
 def list_models(provider_id: str = "") -> dict:                    # 356
     """拉渠道商的模型列表（/models 端点）。…"""
 def test_provider(provider_id: str = "", model: str = "") -> dict:  # 396
     """测渠道商连通性：发一个最小请求，回延迟/错误。…"""
+def _short(raw) -> str:                                            # 440
+    """错误消息压缩（≤200 字符）——list_models 379 调用。…"""
 ```
 
 **探测**：`list_models` 拉渠道商模型列表（`/models` 端点），`test_provider` 发最小请求测连通性

@@ -1,7 +1,7 @@
 # `src/wovra/agent/support.py` 逐行详解
 
 > [!IMPORTANT]
-> **文档状态：现状** — 按行号逐行解释运行常量与工具（265 行，🟢 浅读级）
+> **文档状态：现状** — 按行号逐行解释运行常量与工具（268 行，🟢 浅读级）
 >
 > **行号基准**：2026-09-22 工作区版本。行内行号会漂移，**以函数名与节号为准**。
 >
@@ -19,7 +19,7 @@
 | §1 | 1–27 | 常量（模式/维护用途/只读工具） |
 | §2 | 28–141 | 环境参数 getter |
 | §3 | 143–168 | 视觉工具集 / 维护 tools |
-| §4 | 170–265 | 动作词 / JSON 工具 / 运行时信封 / schema 生成 |
+| §4 | 170–268 | 动作词 / JSON 工具 / 运行时信封 / schema 生成 |
 
 ---
 
@@ -29,8 +29,8 @@
 MODE_MANAGED = "managed"                                           # 15
 _MAINTENANCE_PURPOSES = ("organization", "compaction", "split", "note")  # 20
 _READ_ONLY_TOOLS = frozenset(                                       # 22
-    {"read_file", "search_files", "glob_files", "page_text", "list_files", ...}
-)                                                                  # 22–27
+    {"read_file", "search_files", "glob_files", "get_current_time", "list_files", ...}
+)                                                                  # 22–25
 ```
 
 - `MODE_MANAGED`：上下文模式（baseline 已删，只剩 managed）；
@@ -82,15 +82,15 @@ def maint_tools(schemas: list[dict]) -> list[dict]:                # 161
 
 ---
 
-# §4 动作词 / JSON 工具 / 运行时信封 / schema 生成（170–265）
+# §4 动作词 / JSON 工具 / 运行时信封 / schema 生成（170–268）
 
 ```python
 _ACTION_WORDS = {                                                  # 170
     "read_file": "读取文件", "write_file": "写入文件", ...,
 }
 _JSON_TYPES = {                                                    # 194
-    "string": str, "number": float, "integer": int, "boolean": bool,
-    "object": dict, "array": list,
+    str: "string", int: "integer", float: "number", bool: "boolean",
+    list: "array", dict: "object",
 }
 def _clip_quote(text: str, limit: int = 60) -> str:                # 203
 def _sanitize_json_strings(obj):                                   # 208
@@ -104,7 +104,7 @@ def _schema_of(fn: Callable) -> dict:                              # 232
 ```
 
 **四个工具**：
-- `_clip_quote`：截断 + 加引号（留痕用）；
+- `_clip_quote`：压平换行 + 截断（超长补省略号），作原话锚点/结案留痕展示用；
 - `_sanitize_json_strings`：清洗代理字符（防落盘崩溃）；
 - `_action_word`：工具名 → 中文动作词（直播"正在读取文件…"）；
 - `_runtime_reminder`：机制信息信封（`<runtime-reminder>`，user 角色——OpenAI 协议没有独立

@@ -20,7 +20,7 @@
 
 ## 0. 角色与调用关系
 
-- **被谁调**：`agent/core.py` 工具 schema 的 eyes 部分；**装配期** `agent/assembly.py::_eye_image_parts` 按 `view_image` 返回的引用标记展开成 user 消息的 image parts（`eye_parts_from_marker`/`load_image_part`）；`webui` 展示消息时用 `content_to_text` 压平 content。
+- **被谁调**：`agent/core.py` 工具 schema 的 eyes 部分；**装配期** `agent/assembly.py::_eye_image_message` 按 `view_image` 返回的引用标记展开成 user 消息的 image parts（内部 `load_image_part`）；`webui` 展示消息时用 `content_to_text` 压平 content。
 - **调谁**：`safety`（路径守卫 `_safe_write_path`）、`limits`（`clip`）、`web._html_to_text`（page_text 的正文提取）。
 - **两条实测事实决定形态**（模块 docstring，11–24）：① 本端点 **user 通道能看图**（纯色图颜色全答对）；② **tool 通道传图被 400 拒**——多模态图片**不能内联在工具结果字符串里**。于是 `view_image` 只返回一行**引用标记**（纯文本，可落 task.json），图片本体由装配期展开成 user 消息 image parts 追加在尾部。好处：task.json 不被 base64 撑爆、引用纯文本可检索、追加尾部不破坏前缀缓存。零新依赖：截图用本机 chrome/msedge `--headless --screenshot`，像素统计纯 stdlib。
 
@@ -97,7 +97,7 @@
 
 | 函数 | 行号 | 签名 | 一句话 | 关键行为 |
 |---|---|---|---|---|
-| `eye_parts_from_marker` | 750 | `(text: str) -> list[dict]` | 从一条工具结果文本里抽出图片引用并加载（装配期用，零 LLM） | 逐条 `EYE_MARKER_RE` → `load_image_part`，加载失败跳过 |
+| `eye_parts_from_marker` | 750 | `(text: str) -> list[dict]` | 从一条工具结果文本里抽出图片引用并加载（供装配期抽取引用的独立封装：当前装配端 `_eye_image_message` 内联实现、未调用本函数，仅测试覆盖，零 LLM） | 逐条 `EYE_MARKER_RE` → `load_image_part`，加载失败跳过 |
 | `describe_part` | 760 | `(part: dict) -> str` | 把图片 part 压成一行文字（展示/落盘用，不把 base64 灌进日志） | data URL 只给头 + 近似字节数 |
 | `part_text` | 774 | `(part) -> str` | 取一个 content part 的纯文本；图片 part 返回空串 | 图片的 token 另有固定口径（`TOKENS_PER_IMAGE`），**绝不能**按文本算 |
 | `content_to_text` | 787 | `(content) -> str` | 把一条消息的 content 压成纯文本（图片只留一行说明） | content 两种形态：普通字符串或 parts 列表；任何地方直接 `str(content)` 都会把 base64 原文灌进去 |

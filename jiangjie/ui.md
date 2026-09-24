@@ -19,8 +19,8 @@
 | §1 | 1–33 | docstring 与常量 |
 | §2 | 34–155 | 颜色/宽度/文字样式 |
 | §3 | 156–201 | 直播（思考/回答逐字渲染） |
-| §4 | 202–276 | 工具卡/思考/状态行 |
-| §5 | 277–417 | 用量行 / 账本 / 注册表渲染 |
+| §4 | 202–274 | 工具卡/思考/状态行 |
+| §5 | 275–417 | 用量行 / 账本 / 注册表渲染 |
 | §6 | 418–768 | 报告 / 域视图 / 输入行 |
 
 ---
@@ -81,14 +81,14 @@ def tool_call(name: str) -> str:                                   # 217
 def tool_result(result: str, limit: int = 100) -> str:             # 222
 def _head_reason(text: str, limit: int) -> str:                    # 233
 def thinking_delta(text: str) -> str:                              # 245
-    """思考增量（灰字，单行）。"""
+    """流式思考内容（品红，与正式回答区分）。"""
 def thinking_head(text: str, limit: int = 100) -> str:             # 250
 def thinking_line(text: str) -> str:                               # 258
 def wait_hint(text: str) -> str:                                   # 263
 def status_line(text: str) -> str:                                 # 268
 ```
 
-**工具卡与思考**：工具调用+结果一行卡（成功/失败/返回字数）、思考增量（灰字单行）、状态行。
+**工具卡与思考**：工具调用+结果一行卡（成功/失败/返回字数）、思考增量（品红；单行化属 `thinking_head` 250）、状态行。
 
 ---
 
@@ -109,16 +109,20 @@ def _task_ledger(task) -> dict:                                    # 417
 
 ---
 
-# §6 报告 / 域视图 / 输入行（418–768）
+# §6 报告 / 域视图 / 维护进度视图（418–768）
 
 ```python
-def report_view(task, children=None) -> str:                       # ~500
+def report_view(task, children=None) -> str:                       # 532
     """人机协同报告（report 命令）。…"""
-def _view_summary_lines(task) -> list[str]:                        # 515
+def _domain_view_lines(task) -> list[str]:                         # 513
     """域视图摘要（调 views.build_views/human_report）。…"""
-def bottom_toolbar(...) -> str:                                    # ~700
-    """输入行底栏（状态/阶段/成本单行）。…"""
+def _org_watermark() -> int:                                       # 602
+    """整理触发线（与 support.org_watermark 同口径，直接读环境变量）。…"""
+def _last_context_estimate(task) -> int | None:                    # 608
+    """最近一次上下文体量（从 usage 记账解析）。…"""
+def maint_view(task) -> str:                                       # 631
+    """维护进度视图：整理（organization）与分域（split）的机械渲染。…"""
 ```
 
-**报告与输入行**：`report_view`（report 命令的人机协同报告）、域视图摘要（调 `views.build_views`）、
-`bottom_toolbar`（输入行底栏状态条）。
+**报告与维护进度**：`report_view`（report 命令的人机协同报告）、域视图摘要（调 `views.build_views`）、
+`maint_view`（维护进度视图，整理/分域机械渲染；水位口径 `_org_watermark`/`_last_context_estimate`）。

@@ -43,18 +43,20 @@
 
 ## 判定顺序（先定后判，逐步降级）
 
+…（12–15 引用块省略："预约下一轮"入口已删等）
+
 1. **历史显式意志**（老数据才有）：那一轮当初被预约给谁，补判时沿用；
 2. **文件命中**：用户消息里出现某域 `file_domains` 的路径或文件名 → 交给它；
-   命中多个域（一句话跨两摊活）→ 交主 agent，由它挑**关联最大**的转出；
+   命中多个域（一句话跨两摊活）→ 交主 agent，由它挑**关联最大**的转出…；
 3. **粘滞**：都没命中时留在上一轮的视图里——同一摊活连着干是常态，
-   每轮重判只会让前缀反复断裂；
+   每轮重判只会让前缀反复断裂…；
 4. **兜底主 agent**：环境准备、纯讨论、跨域闲聊天然归它。
 
 ## 误路由是可以纠正的（不是一次判死的分类）
 
 路由准确率不必 99%：接手方发现"这不是我的活"时，用 `route_to` 在本回合内
-把它转给更相关方。只付一跳的代价——故规则宁可精，不必贪全。
-"""                                                            # 1–31
+把它转给更相关方…。只付一跳的代价——故规则宁可精，不必贪全。
+"""                                                            # 1–31（非逐字：12–15 引用块、19–21/23/29 括注已省略）
 ```
 
 **三个核心口径**：
@@ -189,7 +191,8 @@ def route(user_input: str, registry=None, *, sticky="", explicit="", file_hints=
     # 2. 文件命中
     hits = match_domains(user_input, entries, file_hints)         # 152
     if len(hits) == 1:                                            # 153
-        return {"view": str(entry["name"]), "reason": f"文件命中：{hits[0]}", "matched": hits}  # 154–159
+        entry = _find(entries, hits[0])                           # 154
+        return {"view": str(entry["name"]), "reason": f"文件命中：{hits[0]}", "matched": hits}  # 155–159
     if len(hits) > 1:                                             # 160
         # 多域命中不猜 → 交主 agent，由它挑关联最大的转出            # 161–164
         return {"view": MAIN_AGENT_ID, "reason": f"多域命中（…）→ 交主 agent…", "matched": hits}  # 165–171
@@ -218,11 +221,12 @@ def route(user_input: str, registry=None, *, sticky="", explicit="", file_hints=
 # §5 `responsibility_lines`（186–212）——全局职责表
 
 ```python
-def responsibility_lines(registry: Optional[Iterable[dict]]) -> list[str]:  # 186
+def responsibility_lines(registry: Optional[Iterable[dict]]) -> list[str]:  # 186（非逐字：192–196 渲染口径段省略）
     """全局职责表（注册表机械渲染，一行一条；零 LLM）。
 
     这是**跨 agent 的唯一公共信息**：路由只读它，主 agent 也只看得到它
     （隔离第一）。故它必须自足——id、名字、**具体文件**、一句话职责、状态。
+    …（192–196 渲染口径段省略，见下文要点）
     """
     lines: list[str] = []                                          # 198
     for entry in _entries(registry):                               # 199
@@ -263,7 +267,8 @@ def identity_card(name: str, registry: Optional[Iterable[dict]]) -> list[str]:  
     """
     if str(name) == MAIN_AGENT_ID:                                 # 222
         return [
-            f"[当前身份] {MAIN_AGENT_ID}（主agent）：**只做路由，不干活**。…"  # 228–250
+            …（224–227 注释省略：旧文案"路由器 + 兜底执行者"与现行机制相反）
+            f"[当前身份] {MAIN_AGENT_ID}（主agent）：**只做路由，不干活**。…"  # 228–250（非逐字）
         ]
 ```
 
@@ -284,6 +289,7 @@ def identity_card(name: str, registry: Optional[Iterable[dict]]) -> list[str]:  
     entry = _find(registry, name)                                  # 252
     if entry is None:                                              # 253
         return [f"[当前身份] {name}（注册表无此条目——请核对分域产物）"]  # 254
+    …（255–260 注释省略：归属读 `files` 口径，见下文要点）             # 255–260
     owned = [str(f) for f in (entry.get("files") or []) if str(f).strip()]  # 261
     if not owned:                                                  # 262
         owned = [str(f) for f in (entry.get("file_domains") or []) if str(f).strip()]  # 263
@@ -292,8 +298,9 @@ def identity_card(name: str, registry: Optional[Iterable[dict]]) -> list[str]:  
     if entry.get("goal"):                                          # 269
         lines.append(f"目标：{entry['goal']}")                      # 270
     lines.append(f"**你的文件**（这几个文件你能读写改删，别人的只读）：{fds}")  # 271
-    lines.append("上下文纪律：历史是**全体共享的一份**…按职责域分的只有**文件归属**…")  # 276–279
-    lines.append("**接活判据（只看交付物落在哪…）**：…")              # 281–292
+    …（272–275 注释省略：V4 上下文为全体共享一份，见下文要点）         # 272–275
+    lines.append("上下文纪律：历史是**全体共享的一份**…按职责域分的只有**文件归属**…")  # 276–279（非逐字）
+    lines.append("**接活判据（只看交付物落在哪…）**：…")              # 281–292（非逐字）
     return lines                                                   # 293
 ```
 

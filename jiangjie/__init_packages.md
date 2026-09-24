@@ -15,16 +15,16 @@
 ```python
 """Wovra：面向结构化、长时运行 AI 工作的运行时。"""
 
-from pathlib import Path                                            # 6
-from dotenv import load_dotenv                                      # 8
+from pathlib import Path                                            # 3
+from dotenv import load_dotenv                                      # 5
 
 # .env 必须在任何子模块导入前加载：工具层的 PROJECT_ROOT（工作区）
 # 等配置在导入期读取环境变量。llm.py 里的重复调用是无害幂等。
-_PACKAGE_ROOT = Path(__file__).resolve().parent.parent              # 13
-load_dotenv(dotenv_path=_PACKAGE_ROOT / ".env")                     # 14
+_PACKAGE_ROOT = Path(__file__).resolve().parent.parent              # 9
+load_dotenv(dotenv_path=_PACKAGE_ROOT / ".env")                     # 10
 ```
 
-**最关键的一行是 14**：`.env` 必须在任何子模块导入前加载——工具层的 `PROJECT_ROOT` 等配置在导入期
+**最关键的一行是 10**：`.env` 必须在任何子模块导入前加载——工具层的 `PROJECT_ROOT` 等配置在导入期
 读取环境变量。**`llm.py` 里的重复调用是无害幂等**（先 import 谁都会触发它，重复 load 无害）。
 
 ---
@@ -32,10 +32,10 @@ load_dotenv(dotenv_path=_PACKAGE_ROOT / ".env")                     # 14
 ## §2 `src/wovra/agent/__init__.py`——Agent 组装
 
 ```python
-from .core import _CoreMixin                                       # 9
-from .ledger import _LedgerMixin                                   # 10
-from .assembly import _AssemblyMixin                               # 11
-from .maintenance import _MaintenanceMixin                         # 12
+from .core import _CoreMixin                                       # 6
+from .ledger import _LedgerMixin                                   # 7
+from .assembly import _AssemblyMixin                               # 8
+from .maintenance import _MaintenanceMixin                         # 9
 ```
 
 **这是"四段 mixin 组装为同一个 Agent 类"的地方**：
@@ -48,7 +48,7 @@ CoreMixin（构造/轮生命周期/工具分发）
   = Agent
 ```
 
-**兼容再导出**（14–30）：`MODE_MANAGED`/`_runtime_reminder`/`_schema_of` 等 + 提示词/schema 常量
+**兼容再导出**（12–30）：`MODE_MANAGED`/`_runtime_reminder`/`_schema_of` 等 + 提示词/schema 常量
 （`_TODO_SCHEMA` 等）——拆分前是 agent 模块级名字，测试与脚本按 `from wovra.agent import …` 引用，
 保持原访问路径。
 
@@ -73,7 +73,7 @@ CoreMixin（构造/轮生命周期/工具分发）
 
 ```python
 from .main import (cmd_delete, cmd_list, cmd_maint, cmd_report, cmd_run, main)  # 13–20
-from .session import (_acquire_session_lock, _all_tasks, _child_summaries, …)  # 21–30
+from .session import (_acquire_session_lock, _all_tasks, _child_summaries, …)  # 21–33
 ```
 
 **`wovra.cli:main` 是 console_scripts 入口点**（pyproject）。五个模块的分工：
@@ -103,9 +103,9 @@ from .session import (_acquire_session_lock, _all_tasks, _child_summaries, …) 
 ## §6 `src/wovra/__main__.py`——`python -m wovra` 入口
 
 ```python
-from .cli import main                                              # ~4
-if __name__ == "__main__":                                         # ~6
-    main()                                                         # ~7
+from .cli import main                                              # 7
+if __name__ == "__main__":                                         # 9
+    main()                                                         # 10
 ```
 
 **`python -m wovra` 入口**：转给 `cli.main()`（与 `wovra` 命令同一入口）。

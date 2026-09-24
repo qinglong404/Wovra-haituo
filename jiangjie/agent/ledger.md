@@ -181,6 +181,8 @@ class _LedgerMixin:                                              # 25
         elif action == "drop_stage":                             # 268
             if not reason.strip(): return "drop_stage 需要 reason（作废原因…）"  # 271–272
             todo.setdefault("history", []).append({…})           # 273–279
+            if deferred:                                        # 280
+                self.task.apply_state_patch({"experiments": [f"[待人工验收·阶段作废遗留] {t}" for t in deferred]})  # 280–283
             todo["milestone"] = None                             # 284
             todo["steps"] = []                                   # 285
         elif action == "show":                                   # 286
@@ -218,6 +220,7 @@ class _LedgerMixin:                                              # 25
 - **结构闸门**（207–219）：判据用 `planned`（拆过工作项这件事）而非 `steps` 非空——后者在全部完成/
   作废后为空，会误伤正常验收。E/F 组实测 8 个阶段 0 次拆解：不加门模型会跳过拆解直接闷头做。
 - **人工验收两型**（112–115）：阻塞型 = 停轮等反馈；非阻塞型 = defer_check 挂起继续干。
+- **作废不搁置**（280–283）：drop_stage 作废时挂起项转 `experiments`（`[待人工验收·阶段作废遗留]`），不搁置。
 
 ---
 
@@ -235,8 +238,8 @@ class _LedgerMixin:                                              # 25
         r = self.current_round or {}                             # 310
         events = r.get("events") or []                           # 311
         event_id = str((events[-1] or {}).get("id") or "") if events else ""  # 312
-        return {"id": stage_id, "goal": goal, "evidence": evidence,  # 313–315
-                "round": int(r.get("seq") or 0), "event": event_id,  # 316–318
+        return {"id": stage_id, "goal": goal, "evidence": evidence,  # 313–316
+                "round": int(r.get("seq") or 0), "event": event_id,  # 317–318
                 "block": "", "at": datetime.now().isoformat(timespec="seconds")}  # 319–321
 ```
 
