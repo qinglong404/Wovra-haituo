@@ -636,6 +636,29 @@ def test_identity_tools_only_advertised_after_split(monkeypatch, tmp_path):
     assert post - pre == set(Agent._IDENTITY_TOOLS)                  # 只多出身份类
 
 
+def test_system_prompt_does_not_promise_disabled_mechanisms(monkeypatch):
+    """提示词不许把**已停用**的机制说成"运行时会给你的东西"（2026-09-24）。
+
+    踩过的实例：运行时通知那段把"文件地图"列为信封内容举例，而那份地图的注入
+    2026-09-22 起已整体停用（`core._inject_file_map_if_changed` 恒返回 False，
+    worklog §226）。模型于是在**等一个永远不来的信号**，还可能把"没收到"当成
+    自己漏看了——举例必须是当下真会来的东西。
+
+    这条钉的是不变式：**提示词里出现的基础设施名词，要么当下真的在用，要么就是
+    在说"它不在了"**。所以这里同时断言"文件地图"不出现在提示词正文里。
+    """
+    from wovra.cli.prompt import _system_prompt
+
+    for stage in ("pre", "post"):
+        text = _system_prompt("managed", stage)
+        assert "文件地图" not in text, (
+            f"分域{stage} 的提示词里仍有'文件地图'——该机制已停用，"
+            f"列在'运行时会给你'的举例里会让模型等一个不来的信号"
+        )
+        # 举例里仍要有真在用的东西（别把这条理解成"举例删空"）
+        assert "任务状态" in text, text[:200]
+
+
 def test_system_prompt_is_staged_for_the_split(monkeypatch):
     """提示词分期：分域前不写职责域/路由那套；分域后追加（用户口径）。"""
     from wovra.cli.prompt import _system_prompt

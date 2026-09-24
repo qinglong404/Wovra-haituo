@@ -242,8 +242,13 @@ def test_new_input_into_open_round_also_gets_a_fresh_budget(monkeypatch, tmp_pat
 
 
 def test_task_state_wrapped_in_runtime_reminder_envelope(monkeypatch):
-    """运行时通道（1.1）：任务状态/文件地图以 <runtime-reminder> 信封注入，
-    与用户发言语义分离——模型分得清"机制给的"和"用户要的"。"""
+    """运行时通道（1.1）：任务状态以 <runtime-reminder> 信封注入，
+    与用户发言语义分离——模型分得清"机制给的"和"用户要的"。
+
+    （原 docstring 写的是"任务状态/文件地图"，但**文件地图的注入 2026-09-22 起
+    已整体停用**（`core._inject_file_map_if_changed` 恒返回 False，worklog §226）——
+    这条测试验的自始至终只有任务状态，措辞一并订正，免得读的人以为地图还在。）
+    """
     task = Task.create(goal="分层回归")
     task.rounds = [_round(1, "第一轮", "答案一")]
     task.task_state["goal"] = "存档测试目标"
