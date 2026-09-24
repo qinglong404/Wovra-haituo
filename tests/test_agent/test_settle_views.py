@@ -302,3 +302,41 @@ def test_history_survives_cross_instance_save(monkeypatch):
     fresh = Task.load(task.id)
     assert any("结束：org=True" in str(e.get("detail")) for e in (fresh.history or [])), \
         "维护线程写的记录被轮的保存覆盖了（history 没并集合并）"
+
+
+def test_rebase_fills_missing_keys_but_keeps_deliberate_clears(monkeypatch):
+    """并集合并的两面（2026-09-24，外部评审查出后收窄判据）。
+
+    正面（**必须继续成立**）：我这边**压根没有**那个键 → 用盘上的补上。维护产物
+    （`pending_org`、`note_state`）就是这样活下来的。
+
+    反面（**原先做不到**）：我这边**故意置空**某个键（删除语义）→ 不许用盘上旧值
+    填回来。原判据把 `r.get(key) in (None, "", [], {})` 也算"我这边空"，于是字段级
+    删除**永远不可能生效**。提出人做了代码普查 + 真实 task.json 抽检证明那半个条件
+    纯冗余（维护产物写入点全是非空字面量、删字段走 `pop`），故收窄成 `key not in r`。
+    """
+    task = Task.create(goal="g")
+    task.rounds = [_round(1, "第一轮", "答案")]
+    task.save()
+
+    # B：轮实例**先**加载（它手上那份没有下面的维护产物）
+    other = Task.load(task.id)
+    round_agent = Agent(llm=_StubLLM(), tools=[], task=other)
+    assert "pending_org" not in round_agent.rounds[0]
+
+    # A：维护线程往这一轮上写产物（非空字典，键存在）并落盘
+    task.rounds[0]["pending_org"] = {"domains": ["维护域"]}
+    task.rounds[0]["note_state"] = "done"
+    task.save()
+
+    # B **故意删掉** `note_state`（先让它有，再置空 = 删除语义）
+    round_agent.rounds[0]["note_state"] = ""
+    round_agent._persist_rounds()
+
+    fresh = Task.load(task.id)
+    # 正面：缺失的键被盘上补上（维护产物活着）
+    assert fresh.rounds[0].get("pending_org") == {"domains": ["维护域"]}, \
+        "缺失的键没被并集填上——维护产物丢了"
+    # 反面：故意置空的**不许**被填回
+    assert fresh.rounds[0].get("note_state") == "", \
+        f"故意清空的字段被盘上旧值复活了：{fresh.rounds[0].get('note_state')!r}"

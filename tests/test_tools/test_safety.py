@@ -1013,6 +1013,38 @@ def test_junk_targets_from_text_fragments_are_rejected(workspace):
     assert safety.is_authorized(str(junk_path / "x.txt")) is False
 
 
+@pytest.mark.skipif(_os.name != "nt", reason="POSIX 上 /tmp 是真的，这条只测 Windows 的错位")
+def test_posix_style_target_is_rejected_not_rewritten_to_the_current_drive():
+    """Windows 上 `cd /tmp` 的目标不许被改写成 `C:\\tmp` 后写进授权清单。
+
+    `Path("/tmp").resolve()` 在 Windows 上补当前盘符得到 `C:\\tmp`——一个用户
+    **从没提过**的目录。原先授权门会拿它去弹窗（"是否授权访问 C:\\tmp？"），用户
+    答"是"就把这个不存在的路径写进了持久清单。修正后：目标**原样保留**给提示
+    （显示模型真正写下的 `/tmp`），且规范化时**直接驳回**（`/tmp` 在 Windows 上
+    没有对应物，授权了也落不到实处）。
+    """
+    from wovra import tools as tools_module
+
+    safety = tools_module.safety
+    # 提示里显示的是模型写下的原文，不是 `C:\tmp`
+    result = safety._command_escape_targets("cd /tmp && ls")
+    assert result is not None, "越界拦截必须仍然生效"
+    reason, targets = result
+    assert "工作区之外" in reason, reason
+    assert targets == ["/tmp"], f"目标被改写了：{targets}"
+
+    # 且它进不了授权清单
+    valid, rejected = safety._normalize_auth_targets(["/tmp"])
+    assert valid == [], f"/tmp 不该被接受为授权目标（会落成 C:\\tmp）：{valid}"
+    assert rejected == ["/tmp"], rejected
+    valid, _ = safety._normalize_auth_targets(["/tmp/some/deep/path"])
+    assert valid == [], valid
+    # 真 Windows 路径不受影响（用一个**不是工作区祖先**的界外目录）
+    outside = safety.workspace_root() / ".." / "wovra-other-proj" / "sub"
+    valid, _ = safety._normalize_auth_targets([str(outside)])
+    assert valid == [str(outside.resolve())], valid
+
+
 def test_text_with_slash_fragment_is_not_an_escape():
     """命令文本里的斜杠片段不该被当路径（worklog §70.8 的提取侧）。
 

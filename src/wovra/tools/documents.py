@@ -246,6 +246,19 @@ _PDF_STREAM_RE = re.compile(rb"stream\r?\n(.*?)\r?\nendstream", re.S)
 
 
 def _from_pdf(path: Path) -> tuple[str, str] | None:
+    """抽 PDF 的文本层（`path` 版入口；逻辑全在 `_pdf_text` 里）。"""
+    return _pdf_text(path.read_bytes())
+
+
+def pdf_text(raw: bytes) -> tuple[str, str] | None:
+    """抽 PDF 的文本层（**bytes 版**，`web_fetch` 用——它手里只有响应体）。
+
+    与 `_from_pdf` 同一实现，不复制第二份解析逻辑。
+    """
+    return _pdf_text(raw)
+
+
+def _pdf_text(raw: bytes) -> tuple[str, str] | None:
     """抽 PDF 的文本层。
 
     不做完整 PDF 解析（那要 xref/对象流/字体的全套），只做两件事：把
@@ -253,7 +266,6 @@ def _from_pdf(path: Path) -> tuple[str, str] | None:
     PDF（LaTeX/Word 导出、报告、论文）足够；扫描件或用了自定义 CID 编码
     的字体会解成噪声——所以下面有一道质量闸，不合格就当解不出。
     """
-    raw = path.read_bytes()
     chunks: list[str] = []
     for match in _PDF_STREAM_RE.finditer(raw):
         data = match.group(1)

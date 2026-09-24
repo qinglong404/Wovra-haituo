@@ -166,6 +166,33 @@ def _resume_command(task: Task) -> str:
         command += f" --mode {task.mode}"
     return command
 
+def maintenance_usage_detail(leftover: dict) -> str:
+    """维护账本 → 落账行的数字段（两个前端共用一份口径）。
+
+    **行的形态是给消费者的**（2026-09-24，外部评审查出）：`serve.parse_usage_row`
+    在缺 `prompt=` 时**直接返回 None**（把行当成不可解析的垃圾丢掉），`_USAGE_KEYS`
+    又只累加 prompt/cached/miss/completion。CLI 原先只写
+    `organization=1200 compaction=340`——`/stats` 一条都读不到，**维护成本在网页上
+    永远是死账**。这里统一按 token 类别摊开，并保留各用途明细供人看。
+    """
+    used = {
+        purpose: {k: int(v or 0) for k, v in (bucket or {}).items()
+                  if k in ("prompt", "cached", "miss", "completion")}
+        for purpose, bucket in (leftover or {}).items()
+        if isinstance(bucket, dict)
+    }
+    if not any(any(b.values()) for b in used.values()):
+        return ""
+    total = {k: sum(b.get(k, 0) for b in used.values())
+             for k in ("prompt", "cached", "miss", "completion")}
+    detail = " ".join(
+        f"{name}={b.get('prompt', 0):,}+{b.get('completion', 0):,}"
+        for name, b in used.items() if any(b.values())
+    )
+    return (f"prompt={total['prompt']:,} completion={total['completion']:,} "
+            f"total={total['prompt'] + total['completion']:,}（维护明细 {detail}）")
+
+
 def _record_leftover_maintenance(agent, task, note: str) -> None:
     """收尾期完成的整理/压缩成本补记。
 
@@ -176,14 +203,12 @@ def _record_leftover_maintenance(agent, task, note: str) -> None:
     # 遍历全部维护用途（2026-09-24 修，外部评审查出）：原先只判 organization /
     # compaction，**split 与 note 的收尾残留会被直接丢弃**——而 split 是全量材料
     # 重发、维护里最贵的一笔。
-    used = {
-        purpose: int((bucket or {}).get("total") or 0)
-        for purpose, bucket in (leftover or {}).items()
-        if isinstance(bucket, dict)
-    }
-    if any(used.values()):
-        detail = " ".join(f"{k}={v:,}" for k, v in used.items() if v)
-        task.record("usage", f"[{agent.context_mode}] {detail}（{note}）")
+    detail = maintenance_usage_detail(leftover)
+    if detail:
+        # **轮号写进行里**（与 serve 同口径）：`round_usage_map` 的口径①认 `round=n`，
+        # 没轮号的只能靠开轮时刻分桶——补记发生在轮收尾之后，分桶容易并进下一轮。
+        seq = int(getattr(agent, "turn_count", 0) or 0)
+        task.record("usage", f"[{agent.context_mode}] round={seq} {detail}（{note}）")
         task.save()
 
 def _child_summaries(parent_id: str) -> list[dict]:

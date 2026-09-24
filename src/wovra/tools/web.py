@@ -25,7 +25,7 @@ import urllib.request
 from html import unescape
 from pathlib import Path
 
-from . import abort, limits, safety
+from . import abort, documents as _documents, limits, safety
 
 
 # ---- 结果缓存（磁盘，output/cache/）-----------------------------------------
@@ -488,6 +488,26 @@ def web_fetch(url: str, max_chars: int = 0) -> str:
     except Exception as error:  # noqa: BLE001——网络错误回传给模型自行调整
         return f"抓取失败: {error!r}"
     text = _html_to_text(raw, ctype) if ("html" in ctype or not ctype) else _decode_body(raw, ctype)
+    # **二进制的响应不能当文本交给模型**（2026-09-24，外部评审查出）：此前非 HTML
+    # 一律走 `_decode_body`，于是 PDF 的 `%PDF-1.7\x00\x01…` 原始字节被当成"正文"
+    # 塞进上下文——模型拿到一片控制字符，只能照着编答案（正是 `_looks_like_text`
+    # 的注释说的那种更坏结果）。而本地 `read_file` 早就会抽 PDF 文本层
+    # （`documents.extract`），同一个 PDF 走网页就退化了。
+    # 这里按 Content-Type 分三路：PDF → 复用现成的文本层抽取器；图片/其余二进制
+    # → 说清"该用什么工具"而不是吐乱码。抽不出的 PDF（扫描件/中文 CID 编码）由
+    # `_looks_like_text` 的质量闸判掉，降级成明确提示。
+    if "pdf" in ctype or raw[:5] == b"%PDF-":
+        parsed = _documents.pdf_text(raw)
+        if parsed:
+            return _render_fetch(url, f"[{url}] {parsed[0]}", parsed[1], budget)
+        return (f"[{url}] 是 PDF，但抽不出文本层（多为扫描件、加密或自定义 CID 编码）。"
+                f"可用 run_command 调 pdftotext 兜底，或请用户提供文本/截图。")
+    if not ("html" in ctype or "text" in ctype or "xml" in ctype or "json" in ctype
+            or not ctype):
+        return (f"[{url}] 不是文本内容（Content-Type: {ctype or '未知'}，"
+                f"{len(raw):,} 字节二进制）。web_fetch 不返回二进制正文"
+                f"（那是乱码）。图片用 view_image 下载后再看，"
+                f"其它文件先下载到工作区再用 read_file。")
     # 渲染兜底（2026-09-16）：自己的抽取拿不到像样正文时（典型是 JS 渲染站、或正文全在
     # 脚本里），按顺序问两个外部服务要 Markdown——**TinyFish Fetch 优先**（免费、150
     # URL/分、能渲染 JS），没配或失败才落到 Firecrawl（按次计费）。这个顺序的意义就是把

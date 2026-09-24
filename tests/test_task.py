@@ -77,6 +77,42 @@ def test_create_and_save_load_roundtrip(monkeypatch, tmp_path):
     assert loaded.history[-1]["detail"] == "你好"
 
 
+@pytest.mark.parametrize("payload", [
+    "[1, 2]",          # 合法 JSON，但不是对象 → 原先抛 TypeError
+    '"just a string"',
+    "42",
+    '{"goal": ',       # 半截 JSON → JSONDecodeError
+])
+def test_load_raises_value_error_on_a_broken_file(monkeypatch, tmp_path, payload):
+    """坏文件必须给**调用方兜得住**的异常（2026-09-24，外部评审查出）。
+
+    各调用点兜的是 `(OSError, ValueError, json.JSONDecodeError)`。裸 `json.loads`
+    抛的 `JSONDecodeError` 恰好是 `ValueError` 子类，故半截 JSON 本来兜得住；
+    **漏的是"JSON 合法但不是对象"**——`set(data)` / `cls(**data)` 抛 `TypeError`，
+    不在任何 except 元组里，于是绕过 serve 全部 404 兜底、500 崩在聊天主路径。
+    现在统一成 `ValueError`（带路径），语义与"文件坏了"一致。
+    """
+    _use_tmp_root(monkeypatch, tmp_path)
+    tdir = tmp_path / "broken1"
+    tdir.mkdir(parents=True)
+    (tdir / "task.json").write_text(payload, encoding="utf-8")
+
+    with pytest.raises(ValueError) as info:
+        Task.load("broken1")
+    # 报错要指得出是哪个文件（排查靠它）
+    assert "broken1" in str(info.value), str(info.value)
+
+
+def test_load_rejects_a_file_that_is_not_utf8(monkeypatch, tmp_path):
+    """非 UTF-8 也走 `ValueError`（GBK 手改过的会话文件）。"""
+    _use_tmp_root(monkeypatch, tmp_path)
+    tdir = tmp_path / "broken2"
+    tdir.mkdir(parents=True)
+    (tdir / "task.json").write_bytes('{"goal": "中文目标"}'.encode("gbk"))
+    with pytest.raises(ValueError):
+        Task.load("broken2")
+
+
 def test_task_json_is_human_readable(monkeypatch, tmp_path):
     _use_tmp_root(monkeypatch, tmp_path)
     task = Task.create(goal="可读性检查")

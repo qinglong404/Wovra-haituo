@@ -833,6 +833,13 @@ def _extract_cd_targets(command: str) -> list[str]:
         elif raw.startswith("~"):
             expanded = os.path.expanduser(raw)
             resolved = Path(expanded).resolve()
+        elif raw.startswith("/") and os.name == "nt":
+            # **POSIX 风格路径在 Windows 上别"解析"**（2026-09-24 核实）：
+            # `Path("/tmp").resolve()` 会补当前盘符成 `C:\tmp`——用户从没提过的
+            # 目录。原样保留原文，好让授权门的提示里显示模型真正写下的东西
+            # （`_normalize_auth_targets` 会把这类目标驳回，见其 docstring）。
+            targets.append(raw)
+            continue
         elif raw.startswith("/"):
             resolved = Path(raw).resolve()
         else:
@@ -1387,14 +1394,25 @@ def _normalize_auth_targets(targets: list[str]) -> tuple[list[str], list[str]]:
     返回 (可用目标, 被驳回目标)。被驳回的进不了清单——`/t`、`/b` 这类
     开关碎片、`D:\\` 这类盘根、工作区的**祖先目录**（§70）以及形态不像
     路径的文本碎片（§70.8）都在此拦下。
+
+    **POSIX 风格绝对路径在 Windows 上直接驳回**（2026-09-24 核实）：模型常写
+    `cd /tmp`（它按 POSIX 习惯思考），而 `Path("/tmp").resolve()` 在 Windows 上
+    会补上当前盘符得到 `C:\\tmp`——用户**从没提过**这个目录。原先会拿它去弹窗
+    （"是否授权访问 C:\\tmp？"），用户答"是"就把一个不存在、也无人想访问的路径
+    写进了持久授权清单。这类目标一律驳回且不询问：反正 `/tmp` 在 Windows 上
+    没有对应物，授权了也落不到实处。
     """
     valid: list[str] = []
     rejected: list[str] = []
     for raw in targets:
+        text_raw = str(raw)
+        if os.name == "nt" and text_raw.startswith("/") and not text_raw.startswith("//"):
+            rejected.append(text_raw)
+            continue
         try:
-            resolved = Path(str(raw)).resolve()
+            resolved = Path(text_raw).resolve()
         except (OSError, ValueError):
-            rejected.append(str(raw))
+            rejected.append(text_raw)
             continue
         if _is_too_broad(resolved) or _is_junk_target(resolved):
             rejected.append(str(resolved))

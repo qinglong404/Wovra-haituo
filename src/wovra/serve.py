@@ -368,6 +368,28 @@ _SAFETY_OVERRIDE: dict[str, str] = {}
 _job_lock = threading.Lock()
 
 
+def _session_held_by_other_process(task_dir: Path) -> str:
+    """会话被别的进程持锁时返回一句人话，否则返回空串（2026-09-24 加）。
+
+    为什么单独成函数：`task.json` 的模块锁只护**进程内**，跨进程唯一的写保护
+    是 `.lock` 文件（`cli/session.py` 的 `_acquire_session_lock`）。删除路径一直
+    在查它，而 `/model`、`/safety`、`/undo` 这几条**写路径**全都没查——写操作
+    比删除还松（外部评审查出）。会话被 CLI 开着时，网页这边改模型/切模式会与
+    CLI 各写一份整文件，后写的盖掉先写的。
+    """
+    from .cli.session import _process_alive
+    lock = task_dir / ".lock"
+    if not lock.is_file():
+        return ""
+    try:
+        pid = int(lock.read_text(encoding="utf-8").strip() or 0)
+    except (OSError, ValueError):
+        pid = 0
+    if _process_alive(pid):
+        return f"会话被进程 {pid} 占用（CLI 还开着），先关闭再改"
+    return ""
+
+
 def _prune_jobs() -> None:
     """裁掉旧已完成作业，只保最近 `_JOBS_DONE_KEEP` 条（见上面常量处的说明）。
 
@@ -657,6 +679,31 @@ def _execute_turn(job_id: str, task_id: str, content: str) -> None:
                         flush(timeout=10.0)
                     except Exception:  # noqa: BLE001——清理失败不该改变轮的结局
                         pass
+                # **维护成本补记**（2026-09-24，外部评审查出）：serve **每轮新建一个
+                # agent**，而维护账本 `_maint_usage` 挂在**实例**上——后台维护线程花的钱
+                # 随实例一起被丢掉。同步路径由 `run()` 里 `close_round()` 之后的
+                # `_usage_record_and_drain()` 自动收走，**serve 这条路永远走不到那里**
+                # （`async_organization=True`，维护排在后台、晚于那次记账）。于是
+                # serve 的 `/stats` 只统计得到工作对话，维护那部分（分域一批就 ~29 万
+                # tok，一轮的量级）**完全不进账**。CLI 侧三条路径早就在补记，只有 serve 是零。
+                #
+                # 位置必须在 `flush_organization` **之后**：账本要等后台线程真写完才非空。
+                # 行的形态与 CLI 共用一份实现（`session.maintenance_usage_detail`）——
+                # 两边各拼一份就会漂移（CLI 原来那种只写 `split=…` 的行，消费者
+                # `parse_usage_row` 直接丢，账记了、页面上没有）。
+                try:
+                    from .cli.session import maintenance_usage_detail
+                    detail = maintenance_usage_detail(agent.drain_maintenance_usage())
+                    if detail:
+                        task.record(
+                            "usage",
+                            f"[{agent.context_mode}] round={int(job.get('round') or 0)} "
+                            f"context={int(getattr(agent, 'last_context_estimate', 0) or 0):,} "
+                            f"{detail}（后台维护成本，记账时轮已闭合）",
+                        )
+                        task.save()
+                except Exception:  # noqa: BLE001——补记失败不该改变轮的结局
+                    pass
                 _release_session_lock(task)
         job["status"] = "done"
         job["answer"] = answer
@@ -2210,6 +2257,14 @@ class _Handler(BaseHTTPRequestHandler):
         if mmo:
             # 会话级模型选择（2026-09-18 用户口径："聊天页面有模型选择以及思考强度选择"）。
             # 只改本会话的三个字段，落盘后**下一轮**生效（每轮重建 agent 时读它）。
+            #
+            # **写路径也要查锁**（2026-09-24，外部评审查出）：这里 `load → 改 → save`
+            # 写的是**整份** task.json，而跨进程唯一的写保护是 `.lock`。原先只有删除
+            # 路径查锁，写路径一条都不查——CLI 开着同一会话时，两边各写一份、后写的
+            # 盖掉先写的（CLI 那边可能刚写完一轮的产物）。
+            held = _session_held_by_other_process(self.tasks_root / mmo.group(1))
+            if held:
+                return self._json({"error": held}, 409)
             try:
                 task = task_module.Task.load(mmo.group(1))
             except (OSError, ValueError, json.JSONDecodeError):
@@ -2238,6 +2293,10 @@ class _Handler(BaseHTTPRequestHandler):
             mode = str(body.get("mode") or "")
             if mode not in ("approve", "auto"):
                 return self._json({"error": "mode 只能是 approve 或 auto"}, 400)
+            # 写路径查锁（同上，2026-09-24）：切模式写的也是整份 task.json。
+            held = _session_held_by_other_process(self.tasks_root / msf.group(1))
+            if held:
+                return self._json({"error": held}, 409)
             try:
                 task = task_module.Task.load(msf.group(1))
             except (OSError, ValueError, json.JSONDecodeError):
@@ -2353,7 +2412,6 @@ class _Handler(BaseHTTPRequestHandler):
         """删除会话目录的共享判定（单个与批量共用）；返回 (HTTP 码, 响应体)。"""
         import shutil
 
-        from .cli.session import _process_alive
         if not _ID_SAFE.match(task_id):
             return 404, {"error": "not found"}
         with _job_lock:
@@ -2365,14 +2423,9 @@ class _Handler(BaseHTTPRequestHandler):
         tdir = self.tasks_root / task_id
         if not tdir.is_dir():
             return 404, {"error": "session not found"}
-        lock = tdir / ".lock"
-        if lock.is_file():
-            try:
-                pid = int(lock.read_text(encoding="utf-8").strip() or 0)
-            except (OSError, ValueError):
-                pid = 0
-            if _process_alive(pid):
-                return 409, {"error": f"会话被进程 {pid} 占用（CLI 还开着），先关闭再删"}
+        held = _session_held_by_other_process(tdir)
+        if held:
+            return 409, {"error": held}
         shutil.rmtree(tdir, ignore_errors=True)
         with self.cache._lock:
             self.cache._cache.pop(task_id, None)
@@ -2432,6 +2485,10 @@ class _Handler(BaseHTTPRequestHandler):
                        for j in _JOBS.values())
         if busy or _TURN_GATE.locked():
             return self._json({"error": "轮正在运行，先终止再撤销"}, 409)
+        # 写路径查锁（同上，2026-09-24）：撤销要 pop 一轮再落盘，同样是整份写。
+        held = _session_held_by_other_process(self.tasks_root / task_id)
+        if held:
+            return self._json({"error": held}, 409)
         from .agent import MODE_MANAGED
         from .cli.prompt import _build_agent  # 懒导入：避免 cli↔serve 循环依赖
         try:

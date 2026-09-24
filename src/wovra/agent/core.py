@@ -1300,9 +1300,23 @@ class _CoreMixin:
             if d is None or d is r:
                 continue
             for key, value in d.items():
-                # **谁有取谁**：我这边空/缺的键，用别人的补上——维护产物
-                # （`pending_org` 等）就是这么活下来的；我这边有值的以我为准
-                if key not in r or r.get(key) in (None, "", [], {}):
+                # **谁有取谁**：我这边**压根没有**这个键的，用别人的补上——维护
+                # 产物（`pending_org`、`note_state` 等）就是这么活下来的。
+                #
+                # **判据收窄成 `key not in r`**（2026-09-24，外部评审查出）：
+                # 原条件还有半个 `or r.get(key) in (None, "", [], {})`，把"我这边
+                # 故意置空"也当成"我这边空"→ 用盘上旧值填回来，于是**字段级删除
+                # 永远不可能生效**。提出人做了代码普查 + 真实 task.json 抽检证明
+                # 那半个条件是**纯冗余**：维护产物的写入点全是非空字面量
+                # （`note_state="done"` 等），删字段处用的是 `pop`（键根本不存在，
+                # 走的就是 `key not in r`）；未触发时键**不存在**、从不写空壳。
+                # 收窄它零风险，且消掉这笔"置空即删除"永远实现不了的设计债。
+                #
+                # 已知未修（留着，别当漏洞重报）：**注册表条目**的删除会被
+                # `registry.backfill` 按轮的 `domains` 复活（`task.py` 的 `load`
+                # 每次都跑它）——那是存在性的正确来源（条目本就由轮数据派生），
+                # 要修得改 backfill 的存在性判据，不是这里。
+                if key not in r:
                     r[key] = value
         try:
             self.rounds.sort(key=lambda x: x.get("seq") or 0)

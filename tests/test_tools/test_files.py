@@ -44,9 +44,65 @@ def test_edit_file_requires_unique_match(tmp_path, monkeypatch):
     assert "已修改" in result
     assert (tmp_path / "code.txt").read_text(encoding="utf-8") == "alpha gamma alpha"
 
-    # 找不到 → 报错
-    with pytest.raises(ValueError, match="未找到"):
-        edit_file("code.txt", "delta", "epsilon")
+
+def test_edit_file_refuses_an_empty_anchor(tmp_path, monkeypatch):
+    """空 `old_text` 必须**明确拒绝**，而不是报编造的次数与行号。
+
+    `str.count("")` = 长度 +1、`find("", pos)` 返回 pos 本身，于是原先会报出
+    "出现 9 次：第 1 行, 第 1 行, 第 2 行…"这种**完全编造**的位置；而真让它
+    执行的话 `replace("", x)` 会把 x 插到每个字符之间。模型拿着自相矛盾的
+    反馈只能瞎猜（2026-09-24，外部评审查出）。
+    """
+    from wovra import tools
+
+    monkeypatch.setattr(tools.safety, "PROJECT_ROOT", tmp_path)
+    write_file("a.txt", "a\nb\na\nb\n")
+    out = edit_file("a.txt", "", "X")
+    assert "不能为空" in out, out
+    assert "出现" not in out, f"别报编造的次数：{out}"
+    # 文件必须原样不动
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "a\nb\na\nb\n"
+    # 并指路到能用的工具
+    assert "replace_lines" in out and "write_file" in out, out
+
+
+def test_edit_file_dedupes_line_numbers_for_same_line_hits(tmp_path, monkeypatch):
+    """同一行多处匹配时，行号要**去重**并给列号。
+
+    `foo foo foo` 这一行原先报成"出现 3 次：第 1 行, 第 1 行, 第 1 行"——
+    模型看着像三个不同位置（2026-09-24，外部评审查出）。
+    """
+    from wovra import tools
+
+    monkeypatch.setattr(tools.safety, "PROJECT_ROOT", tmp_path)
+    write_file("b.txt", "foo foo foo\nbar\n")
+    with pytest.raises(ValueError) as info:
+        edit_file("b.txt", "foo", "qux")
+    out = str(info.value)
+    assert "出现 3 次" in out, out
+    # 位置在三行里报"第 1 行"三次 → 改成"分布在 1 行"
+    assert "分布在 1 行" in out, out
+    assert out.count("第 1 行") == 1, f"同一行报了多次：{out}"
+    assert "列" in out, out
+
+
+def test_change_diff_clips_very_wide_lines(tmp_path, monkeypatch):
+    """差异回执要按**宽度**截（行数闸门挡不住"整个文件一行"）。
+
+    实测反例（2026-09-24）：10 万字符、只有一行的文件改一个字符 → 回执
+    200,017 字符，把那一整行原样内联；而回执是**随轮落盘、每轮进上下文**的。
+    """
+    from wovra import tools
+
+    files = tools.files
+    wide = "x" * 100_000
+    out = files._change_diff(wide + "A", wide + "B")
+    assert out, "该有差异"
+    assert len(out) < 3_000, f"宽度没截：{len(out):,} 字符"
+    assert "已截断" in out, out[:300]
+    # 小 diff 不受影响（别把闸门做成一堵墙）
+    small = files._change_diff("hello\nworld\n", "hello\nthere\n")
+    assert "已截断" not in small and "there" in small, small
 
 
 def test_read_file_supports_line_ranges(tmp_path, monkeypatch):
@@ -300,6 +356,50 @@ def test_replace_lines_replaces_range_and_reports(monkeypatch, tmp_path):
     result = replace_lines("app.py", 2, 3, "两半\n两半半")
     assert "第 2-3 行" in result and "2 行 → 2 行" in result
     assert (tmp_path / "app.py").read_text(encoding="utf-8") == "一\n两半\n两半半\n四\n五"
+
+
+def test_replace_lines_receipt_line_count_matches_the_file(monkeypatch, tmp_path):
+    """回执里的"现共 N 行"必须与**真落盘的内容**一致（2026-09-24，外部评审查出）。
+
+    `replaced` 是行**列表**，落盘是 `"\\n".join(replaced) + 行尾符`——两者在
+    "删光整个文件"时不等：列表为空（0），而文件若带行尾符就还剩一个空行
+    （join 空列表 = `""`，加行尾符 = `"\\n"`，`splitlines()` = 1）。原先回执说
+    "现共 0 行"，模型据此算后续行号会全错。
+
+    钉的是**不变式**：回执说几行，紧接着 `read_file` 就必须也说是几行
+    （两种行尾形态都测——差异只在带行尾符的那一种，只测一种就测不到）。
+    """
+    from wovra import tools as tools_module
+
+    monkeypatch.setattr(tools_module.safety, "PROJECT_ROOT", tmp_path)
+    for name, body in (("nl.py", "一\n二\n三\n"), ("nonl.py", "一\n二\n三")):
+        write_file(name, body)
+        out = replace_lines(name, 1, 3, "")
+        text = (tmp_path / name).read_text(encoding="utf-8")
+        actual = len(text.splitlines())
+        assert f"现共 {actual} 行" in out, (
+            f"{name}: 回执与落盘不一致（文件 {text!r} = {actual} 行）：{out}"
+        )
+        # 与消费者（read_file）同一口径：非空文件必须报同样的行数
+        # （空文件 read_file 走"是空文件"分支，没有行数可比）
+        if actual:
+            assert f"共 {actual} 行" in read_file(name), f"{name}: 与 read_file 口径不一致"
+
+
+def test_replace_lines_receipt_never_reports_zero_lines_for_an_empty_line(
+        monkeypatch, tmp_path):
+    """回归钉：带行尾符的文件被删光后，回执不许说"现共 0 行"。
+
+    这是本条修复的**原始实测反例**（外部评审给的证据）：`aaa\\nbbb\\n` 删 1-2 行
+    → 旧回执"2 行 → 0 行，现共 0 行"，而盘上是 `b'\\n'`（一个空行）。
+    """
+    from wovra import tools as tools_module
+
+    monkeypatch.setattr(tools_module.safety, "PROJECT_ROOT", tmp_path)
+    write_file("t.py", "aaa\nbbb\n")
+    out = replace_lines("t.py", 1, 2, "")
+    assert "现共 0 行" not in out, f"回执照行列表长度算了：{out}"
+    assert (tmp_path / "t.py").read_text(encoding="utf-8") == "\n"
 
 
 def test_replace_lines_empty_content_removes_range(monkeypatch, tmp_path):

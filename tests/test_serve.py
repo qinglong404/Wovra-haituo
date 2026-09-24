@@ -2185,3 +2185,162 @@ def test_execute_turn_prunes_jobs_on_exit(tmp_path, monkeypatch):
     finally:
         serve._JOBS.clear()
         serve._JOBS.update(saved)
+
+
+def test_execute_turn_records_background_maintenance_cost(tmp_path, monkeypatch):
+    """serve 回合收尾必须把**后台维护成本**补记进 history（2026-09-24）。
+
+    为什么需要这条：维护账本 `_maint_usage` 挂在 agent **实例**上，而 serve 每轮
+    新建 agent；同步路径由 `run()` 里 `close_round()` 之后的 `_usage_record_and_drain()`
+    自动收走，serve 因为 `async_organization=True` **永远走不到那里**。于是维护
+    （一批分域 ~29 万 tok）完全不进 `/stats`，CLI 三条路径都在补记、只有 serve 是零。
+
+    测的是**接线**：把 `finally` 里那段补记删掉，这条必须红。假 agent 直接给一个
+    非零账本，不真跑 LLM。
+    """
+    from wovra import task as task_module
+    from wovra.tools import safety as _safety
+    from pathlib import Path
+
+    tasks = tmp_path / "tasks"
+    (tasks / "s1").mkdir(parents=True)
+    (tmp_path / "ws").mkdir()
+    task = {"id": "s1", "goal": "g", "status": "in_progress",
+            "workspace": str(tmp_path / "ws"), "mode": "managed",
+            "registry": [{"id": "Main", "name": "主agent"}],
+            "rounds": [{"seq": 1, "end_state": "completed", "events": []}],
+            "history": []}
+    (tasks / "s1" / "task.json").write_text(
+        json.dumps(task, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tasks)
+
+    class _Agent:
+        """只把该打的桩打上：账本是给定值，`run` 立刻返回。"""
+
+        def __init__(self, t):
+            self.task = t
+            self.context_mode = "managed"
+            self.async_organization = True
+            self.current_round = {"seq": 1}
+            self.turn_count = 1
+            self.cancel_check = None
+            self.on_event = None
+            self.drained = False
+
+        def run(self, content, **kw):
+            return "干完了"
+
+        def drain_maintenance_usage(self):
+            self.drained = True
+            return {
+                "organization": {"prompt": 0, "completion": 0},
+                "split": {"prompt": 250_000, "completion": 40_142},
+                "note": {"prompt": 0, "completion": 0},
+            }
+
+        def flush_organization(self, timeout=0.0):
+            return True
+
+    agent_holder: list = []
+
+    def _build(t):
+        a = _Agent(t)
+        agent_holder.append(a)
+        return a
+
+    monkeypatch.setattr(serve, "_build_turn_agent", _build)
+    monkeypatch.setattr(_safety, "is_bound", lambda: True)
+    monkeypatch.setattr(_safety, "workspace_root",
+                        lambda: str(Path(task["workspace"]).resolve()))
+    # `_release_session_lock` 是 `_execute_turn` **函数内**导入的（`from .cli.session
+    # import ...`），模块上取不到，故不桩它——真实释放对本测试无害（锁路径在
+    # `TASKS_ROOT` 重定向下指向 tmp）。
+
+    saved = dict(serve._JOBS)
+    try:
+        serve._JOBS.clear()
+        serve._JOBS["j1"] = {"job_id": "j1", "task_id": "s1",
+                             "status": "queued", "live": []}
+        serve._execute_turn("j1", "s1", "干活")
+    finally:
+        serve._JOBS.clear()
+        serve._JOBS.update(saved)
+
+    assert agent_holder and agent_holder[0].drained, \
+        "收尾没调 drain_maintenance_usage()——检查 finally 里的补记段"
+    fresh = task_module.Task.load("s1")
+    rows = [h for h in (fresh.history or []) if h.get("kind") == "usage"]
+    maint = [h for h in rows if "后台维护成本" in str(h.get("detail") or "")]
+    assert maint, f"维护成本没落账（history 里的 usage 行：{rows}）"
+    detail = str(maint[0]["detail"])
+    assert "prompt=250,000" in detail, detail
+    # 轮号必须写进行里（`round_usage_map` 的口径①认它）——serve 每轮新 agent，
+    # 不写轮号这行会归错轮甚至并进末轮。
+    assert "round=1" in detail, f"缺轮号，会归错轮：{detail}"
+    # **行必须能被消费者解析**（本条测试当场抓到过反例）：`parse_usage_row` 在缺
+    # `prompt=` 时直接返回 None，只写 `split=…` 的补记行会被整条丢掉——账记了、
+    # 页面上没有，与漏记一个样。故这里断言解析得出数字，而不只是断言行存在。
+    parsed = serve.parse_usage_row(detail)
+    assert parsed is not None, f"落账行解析不出来（消费者会丢它）：{detail}"
+    assert parsed["prompt"] == 250_000, parsed
+    assert parsed["completion"] == 40_142, parsed
+    assert parsed["round"] == 1, parsed
+    # 并断言它真能进 `/stats` 的那张表（端到端，而不是只测解析器）
+    agg = serve.round_usage_map({"rounds": fresh.rounds, "history": fresh.history})
+    assert agg.get(1, {}).get("prompt", 0) >= 250_000, agg
+
+
+def test_cli_leftover_row_is_readable_by_the_consumer(tmp_path, monkeypatch):
+    """CLI 的维护补记行也必须能被 `serve.parse_usage_row` 解析（2026-09-24）。
+
+    CLI 早就在补记（`cli/session.py` 的 `_record_leftover_maintenance`，三处调用），
+    但它写的行只有 `organization=1200 compaction=340`——消费者在缺 `prompt=` 时
+    **直接返回 None**，于是 CLI 的维护成本在网页 `/stats` 上**一条都读不到**
+    （外部评审实测：`CLI_leftover -> None`）。这条钉住"两个前端一份口径"。
+    """
+    from wovra import task as task_module
+    from wovra.cli.session import _record_leftover_maintenance, maintenance_usage_detail
+
+    detail = maintenance_usage_detail({
+        "organization": {"prompt": 0, "completion": 0},
+        "split": {"prompt": 250_000, "completion": 40_142},
+        "note": {"prompt": 1_200, "completion": 300},
+    })
+    # 数字按 token 类别摊开（消费者只累加这几个键），明细仍保留给人看
+    assert "prompt=251,200" in detail, detail
+    assert "completion=40,442" in detail, detail
+    assert "split=250,000+40,142" in detail, detail
+    parsed = serve.parse_usage_row(f"[managed] round=7 context=0 {detail}（会话退出收尾补记）")
+    assert parsed is not None, f"CLI 的补记行消费者读不到：{detail}"
+    assert parsed["prompt"] == 251_200 and parsed["round"] == 7, parsed
+
+    # 空账本不写噪音行
+    assert maintenance_usage_detail({}) == ""
+    assert maintenance_usage_detail({"split": {"prompt": 0, "completion": 0}}) == ""
+
+    # 端到端：真的调一次记录函数，确认落进 history 且带轮号
+    tasks = tmp_path / "tasks"
+    (tasks / "s9").mkdir(parents=True)
+    monkeypatch.setattr(task_module, "TASKS_ROOT", tasks)
+    task = task_module.Task.create(goal="g")
+    task.id = "s9"
+    (tasks / "s9" / "task.json").write_text(
+        json.dumps({"id": "s9", "goal": "g", "workspace": "", "mode": "managed",
+                    "registry": [], "rounds": [], "history": []}, ensure_ascii=False),
+        encoding="utf-8")
+    task = task_module.Task.load("s9")
+
+    class _Agent:
+        context_mode = "managed"
+        turn_count = 3
+
+        def drain_maintenance_usage(self):
+            return {"split": {"prompt": 900, "completion": 100}}
+
+    _record_leftover_maintenance(_Agent(), task, "会话退出收尾补记")
+    fresh = task_module.Task.load("s9")
+    rows = [h for h in (fresh.history or [])
+            if h.get("kind") == "usage" and "收尾补记" in str(h.get("detail"))]
+    assert rows, f"没落账：{fresh.history}"
+    assert "round=3" in rows[0]["detail"], rows[0]["detail"]
+    assert serve.parse_usage_row(rows[0]["detail"]) is not None, rows[0]["detail"]

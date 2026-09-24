@@ -758,7 +758,27 @@ class Task:
         from .blocks import migrate as migrate_module
 
         path = TASKS_ROOT / task_id / "task.json"
-        data = json.loads(path.read_text(encoding="utf-8"))
+        # **坏文件要给"调用方兜得住"的异常**（2026-09-24，外部评审查出）：
+        # 各调用点兜的是 `(OSError, ValueError, json.JSONDecodeError)`（serve 有 8 处），
+        # 而裸 `json.loads` 抛的 `JSONDecodeError` 恰好是 `ValueError` 子类——单看
+        # 半截 JSON 是兜得住的。**漏的是"JSON 合法但不是对象"**（`[1,2]`、`"x"`、
+        # `42`）：那种东西让下面的 `set(data)` / `cls(**data)` 抛 `TypeError`，
+        # **不在任何 except 元组里** → 绕过 serve 全部 404 兜底，直接 500 崩在
+        # 聊天主路径（`serve.py` 那个 `Task.load` 与 `cli/session.py:_load_task`）。
+        # 这里统一转成 `ValueError` 并带上路径，语义与"文件坏了"一致、调用方都认得。
+        try:
+            raw_text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as error:
+            raise ValueError(f"会话文件不是 UTF-8 文本（{path}）：{error}") from error
+        try:
+            data = json.loads(raw_text)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"会话文件不是合法 JSON（{path}）：{error}") from error
+        if not isinstance(data, dict):
+            raise ValueError(
+                f"会话文件顶层不是对象（{path}，实际 {type(data).__name__}）"
+                f"——文件可能被外部工具改写或写坏了"
+            )
         try:
             st = path.stat()
             loaded_sig = (st.st_mtime_ns, st.st_size)

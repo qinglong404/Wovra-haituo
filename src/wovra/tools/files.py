@@ -988,6 +988,23 @@ def _closest_anchor_hint(text: str, old_text: str,
     return best
 
 
+def _clip_diff_lines(diff: list[str], max_width: int = 400) -> list[str]:
+    """按**宽度**压每一行差异（2026-09-24，外部评审查出）。
+
+    为什么必须有宽度上限：`max_lines` 只封**行数**，对"一整个文件就是一行"的
+    文件（压缩过的 JSON/JS、base64、单行长 CSV——实测 10 万字符一行）完全无效
+    ——`diff[:20]` 照样把那 10 万字符**整行**塞进回执，而回执是随轮落盘、
+    每轮进上下文的。行数闸门看着在防，实际那道墙对这类文件是空的。
+    """
+    out = []
+    for line in diff:
+        if len(line) > max_width:
+            out.append(line[:max_width] + f"…（本行共 {len(line):,} 字符，已截断）")
+        else:
+            out.append(line)
+    return out
+
+
 def _mini_diff(provided: str, actual: str, max_lines: int = 24) -> str:
     """「你提供的 vs 文件实际」的最小差异展示（edit_file 未命中时反馈）。
 
@@ -1002,6 +1019,7 @@ def _mini_diff(provided: str, actual: str, max_lines: int = 24) -> str:
     ))
     if not diff:
         return "（两者逐字符相同——请检查不可见空白：全角空格、行尾空格、\\r\\n 行尾）"
+    diff = _clip_diff_lines(diff)
     if len(diff) > max_lines:
         diff = diff[:max_lines] + [f"…（差异过长，只显示前 {max_lines} 行）"]
     return "\n".join(diff)
@@ -1017,6 +1035,7 @@ def _change_diff(before: str, after: str, max_lines: int = 20) -> str:
     省掉一整次 read_file 往返（也省了那一份文件的 token）。
 
     只回**变动行**（隔离上下文 0），超长截断并给行数——回执不是重读。
+    **宽度也要截**（见 `_clip_diff_lines`）：行数闸门挡不住"整个文件一行"。
     """
     import difflib
 
@@ -1026,6 +1045,7 @@ def _change_diff(before: str, after: str, max_lines: int = 20) -> str:
     )][2:]  # 去掉 ---/+++ 两行头，省 token（路径已在回执正文里）
     if not diff:
         return ""
+    diff = _clip_diff_lines(diff)
     if len(diff) > max_lines:
         diff = diff[:max_lines] + [f"…（改动共 {len(diff)} 行差异，只显示前 {max_lines} 行）"]
     return "\n".join(diff)
@@ -1074,6 +1094,16 @@ def edit_file(path: str, old_text: str, new_text: str,
             f"先用 glob_files 确认文件的实际位置——注意 path 参数应只含路径本身。"
         )
     text = target.read_text(encoding="utf-8")
+    # **空锚点必须先挡**（2026-09-24，外部评审查出）：`str.count("")` = 长度 +1、
+    # `find("", pos)` 会返回 pos 本身，于是 `old_text=""` 时会报出"出现 9 次：
+    # 第 1 行, 第 1 行, 第 2 行…"这种**完全编造**的次数与行号，而 `replace("", x)`
+    # 会把 x 插到每个字符之间。模型收到的是自相矛盾的反馈，只能瞎猜。
+    if not old_text:
+        return (
+            f"old_text 不能为空——edit_file 按**精确文本**定位，空字符串没有位置可言。"
+            f"要整段替换请用 replace_lines({path!r}, start_line, end_line, new_content)，"
+            f"要重写整个文件请用 write_file。"
+        )
     count = text.count(old_text)
     if count == 0:
         message = f"{path} 中未找到待替换文本（你提供的前 80 字符: {old_text[:80]!r}）"
@@ -1088,14 +1118,24 @@ def edit_file(path: str, old_text: str, new_text: str,
             )
         raise ValueError(message)
     if count > 1 and not replace_all:
-        positions, pos = [], text.find(old_text)
-        while pos != -1 and len(positions) < 10:
-            positions.append(text.count("\n", 0, pos) + 1)
+        # 行号**去重**（2026-09-24，外部评审查出）：同一行上有两处匹配时，原先
+        # 逐处报行号 → "出现 3 次：第 1 行, 第 1 行, 第 1 行"（`foo foo foo` 实测）。
+        # 模型看着像三个不同位置，实际是同一行——去重后可读，并给出**列**帮助消歧。
+        spots: list[tuple[int, int]] = []
+        seen: set[int] = set()
+        pos = text.find(old_text)
+        while pos != -1 and len(spots) < 10:
+            line_no = text.count("\n", 0, pos) + 1
+            if line_no not in seen:
+                seen.add(line_no)
+                spots.append((line_no, pos - (text.rfind("\n", 0, pos) + 1) + 1))
             pos = text.find(old_text, pos + 1)
-        where = ", ".join(f"第 {n} 行" for n in positions)
-        more = f"（另有 {count - len(positions)} 处未列出）" if count > len(positions) else ""
+        where = ", ".join(f"第 {n} 行第 {c} 列" for n, c in spots)
+        lines_hit = len(spots)
+        more = (f"（另在其它位置还有 {count - len(spots)} 处未列出）"
+                if count > len(spots) else "")
         raise ValueError(
-            f"{path} 中待替换文本出现 {count} 次：{where}{more}。"
+            f"{path} 中待替换文本出现 {count} 次，分布在 {lines_hit} 行：{where}{more}。"
             f"扩大上下文消歧，或加 replace_all=True 全部替换"
         )
     line_no = text.count("\n", 0, text.find(old_text)) + 1
@@ -1205,6 +1245,14 @@ def replace_lines(path: str, start_line: int, end_line: int, new_content: str) -
         more = f"\n  …（共 {len(deleted)} 行）" if len(deleted) > 20 else ""
         warn = (f"\n⚠ 这个区间里有 {len(deleted)} 行非空内容没出现在 new_content 里"
                 f"（若不是本意，用 restore_file 回滚）：\n{shown}{more}")
+    # **回执里的"现共 N 行"要照着真落盘的内容算**（2026-09-24，外部评审查出）：
+    # `replaced` 是行**列表**，而落盘是 `"\n".join(replaced) + 行尾符`——
+    # `new_content=""` 时 `new_lines=[]`，列表长度 0，可文件里还剩一个空行
+    # （join 空列表 = `""`，加行尾符 = `"\n"`）。回执于是说"现共 0 行"，
+    # 模型据此算后续行号会全错。**按 `read_file` 的同一口径数**（`splitlines`），
+    # 两边一致才不会出现"回执说 3 行、下次读却说 4 行"。
+    written = "\n".join(replaced) + ("\n" if trailing else "")
+    written_lines = len(written.splitlines())
     return (f"已替换 {path} 第 {start_line}-{end_line} 行"
-            f"（{end_line - start_line + 1} 行 → {len(new_lines)} 行，现共 {len(replaced)} 行）"
+            f"（{end_line - start_line + 1} 行 → {len(new_lines)} 行，现共 {written_lines} 行）"
             f"\n改动：\n{_change_diff(old_block, new_content)}{warn}")

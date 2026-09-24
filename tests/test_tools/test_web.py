@@ -485,6 +485,76 @@ def test_web_fetch_falls_back_to_firecrawl_instead_of_a_blank_page(monkeypatch, 
     assert "无文本内容" in out
 
 
+def test_web_fetch_never_hands_binary_bodies_to_the_model(monkeypatch, tmp_path):
+    """非文本响应的正文**不许**当字符串塞进上下文（2026-09-24 修）。
+
+    原先非 HTML 一律走 `_decode_body`：PDF 的 `%PDF-1.7\\x00\\x01…` 原始字节
+    成了"正文"，模型拿到一片控制字符只能照着编答案；zip/图片同理。而同一个
+    PDF 走本地 `read_file` 是会抽文本层的（`documents.extract`）——网页这条路
+    退化了。现在分三路：PDF → 复用现成抽取器；图片/二进制 → 明说该怎么拿；
+    能抽文本层的 PDF → 返回的是**文本**，不是字节。
+    """
+    import zlib
+
+    from wovra import tools as tools_module
+
+    web = tools_module.web
+    monkeypatch.setattr(tools_module.safety, "_audit", lambda detail: None)
+    monkeypatch.setattr(tools_module.safety, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(web, "_assert_public_url", lambda url: None)
+    monkeypatch.setattr(web, "_llms_txt_url", lambda url: None)
+    monkeypatch.setattr(web, "_fetch_with_accept", lambda u, timeout=30: None)
+    monkeypatch.setattr(web, "_tinyfish_fetch", lambda url: None)
+    monkeypatch.setattr(web, "_firecrawl_markdown", lambda url: None)
+
+    # ① 有文本层的 PDF：返回抽出来的文字，不是 %PDF 字节
+    # 用 ASCII 正文（PDF 文本层是 latin-1 解出来的；中文字节会被
+    # `_looks_like_text` 的质量闸判掉——那是**正确**行为，见 ⑤）
+    plain = "Wovra is a long-running AI work runtime document. " * 20
+    stream = b"BT /F1 12 Tf (" + plain.encode() + b") Tj ET"
+    pdf = (b"%PDF-1.7\n1 0 obj\n<< /Length 1 >>\nstream\n"
+           + zlib.compress(stream) + b"\nendstream\nendobj\n%%EOF")
+    monkeypatch.setattr(web, "_open_url",
+                        lambda url, timeout=30, max_hops=5: (_FakeResp(pdf, "application/pdf"), None))
+    out = web.web_fetch("https://docs.example.com/paper.pdf")
+    assert "%PDF" not in out, f"把 PDF 原始字节当文本返回了：{out[:120]!r}"
+    assert "PDF（文本层）" in out, out[:200]
+    assert "long-running AI work runtime" in out, out[:200]
+
+    # ② 抽不出文本层的 PDF（扫描件）：明说，不吐乱码
+    monkeypatch.setattr(web, "_open_url",
+                        lambda url, timeout=30, max_hops=5: (_FakeResp(b"%PDF-1.7\n\x00\x01\x02", "application/pdf"), None))
+    out = web.web_fetch("https://docs.example.com/scan.pdf")
+    assert "抽不出文本层" in out and "%PDF" not in out, out[:200]
+
+    # ③ 图片/其余二进制：明确拒绝，并指出该用什么工具
+    monkeypatch.setattr(web, "_open_url",
+                        lambda url, timeout=30, max_hops=5: (_FakeResp(b"\x89PNG\r\n\x1a\n\x00\x00", "image/png"), None))
+    out = web.web_fetch("https://img.example.com/a.png")
+    assert "不是文本内容" in out, out[:200]
+    assert "view_image" in out, out[:200]
+    assert "\x89PNG" not in out, "二进制字节漏进正文了"
+
+    # ④ 真是文本的仍照旧走（别把护栏做成一堵墙）
+    monkeypatch.setattr(web, "_open_url",
+                        lambda url, timeout=30, max_hops=5: (_FakeResp("普通文本正文".encode(), "text/plain"), None))
+    out = web.web_fetch("https://x.example.com/a.txt")
+    assert "普通文本正文" in out, out[:200]
+
+    # ⑤ 中文 PDF：PDF 的文本层是 latin-1 域，中文字节解出来是乱码 → 质量闸
+    # 正确判"抽不出"（**宁缺毋滥**：给模型一片乱码比说"读不出"更坏，模型会
+    # 照着编答案）。这里钉住"降级成明确提示"而不是"吐乱码"。
+    cn = "这是一份中文说明文档，讲的是长时工作运行的设计。 " * 12
+    cn_stream = b"BT /F1 12 Tf (" + cn.encode("utf-8") + b") Tj ET"
+    cn_pdf = (b"%PDF-1.7\n1 0 obj\n<< /Length 1 >>\nstream\n"
+              + zlib.compress(cn_stream) + b"\nendstream\nendobj\n%%EOF")
+    monkeypatch.setattr(web, "_open_url",
+                        lambda url, timeout=30, max_hops=5: (_FakeResp(cn_pdf, "application/pdf"), None))
+    out = web.web_fetch("https://docs.example.com/cn.pdf")
+    assert "抽不出文本层" in out, out[:200]
+    assert "pdftotext" in out, out[:200]
+
+
 def test_firecrawl_markdown_returns_none_without_key(monkeypatch):
     """没配 Firecrawl 时静默降级（返回 None），不抛、不发请求。"""
     from wovra import tools as tools_module
