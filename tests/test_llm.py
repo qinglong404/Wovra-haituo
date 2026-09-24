@@ -11,7 +11,12 @@ try:
 except ImportError:  # pragma: no cover——直接 pip 装的环境用的是原版 httpx
     import httpx
 
-from wovra.llm import LLM, LLMConfigError, _normalize_proxy_schemes
+from wovra.llm import (
+    LLM,
+    LLMConfigError,
+    _normalize_proxy_schemes,
+    _strip_ipv6_from_no_proxy,
+)
 
 
 def test_socks_scheme_is_normalized(monkeypatch):
@@ -38,6 +43,49 @@ def test_standard_schemes_are_untouched(monkeypatch):
 
     assert os.environ["ALL_PROXY"] == "http://127.0.0.1:7890"
     assert os.environ["HTTPS_PROXY"] == "socks5://127.0.0.1:7897"
+
+
+def test_no_proxy_ipv6_entries_are_stripped(monkeypatch):
+    # httpx2 把 no_proxy 每项当 URL pattern 解析，[::1] 会被拆成端口直接抛
+    # InvalidURL；裸 ::1 同理。IPv4、CIDR 段、域名、localhost 必须保留。
+    import os
+
+    monkeypatch.setenv(
+        "NO_PROXY",
+        "localhost,127.0.0.1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,::1,[::1],"
+        "2001:db8::1,example.com",
+    )
+    monkeypatch.setenv(
+        "no_proxy",
+        "127.0.0.1,::1,[::1],192.168.0.0/16,localhost",
+    )
+
+    _strip_ipv6_from_no_proxy()
+
+    assert os.environ["NO_PROXY"] == (
+        "localhost,127.0.0.1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,example.com"
+    )
+    assert os.environ["no_proxy"] == "127.0.0.1,192.168.0.0/16,localhost"
+
+
+def test_no_proxy_missing_or_empty_is_ok(monkeypatch):
+    import os
+
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    _strip_ipv6_from_no_proxy()  # 不抛异常即可
+
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,::1")
+    _strip_ipv6_from_no_proxy()
+    assert os.environ["NO_PROXY"] == "127.0.0.1"
+
+
+def test_no_proxy_all_ipv6_is_removed(monkeypatch):
+    import os
+
+    monkeypatch.setenv("NO_PROXY", "::1,[::1]")
+    _strip_ipv6_from_no_proxy()
+    assert "NO_PROXY" not in os.environ
 
 
 # ---- 配置类错误的友好翻译 ----------------------------------------------------

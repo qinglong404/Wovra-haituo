@@ -5,6 +5,7 @@
 现有能力" 思路的一部分——模型调用是最基础的底层能力。
 """
 
+import ipaddress
 import os
 from pathlib import Path
 from typing import Any, Optional
@@ -29,6 +30,36 @@ class LLMStreamError(RuntimeError):
     """
 
 
+def _strip_ipv6_from_no_proxy() -> None:
+    """剔除 no_proxy/NO_PROXY 里的纯 IPv6 条目（含裸 `::1` 与方括号 `[::1]`）。
+
+    某些环境（沙箱/CI）的 no_proxy 含 IPv6 条目。httpx2 启动时把每项当
+    URL pattern 解析，`[::1]` 被拆成端口 `1]` 直接抛 InvalidURL 导致
+    wovra 启动即崩。这里在导入期把它清掉：IPv6 单地址走 ipaddress 判定
+    （`[..]` 先剥括号）；CIDR 段、IPv4、域名与 localhost 原样保留。
+    """
+    for name in ("NO_PROXY", "no_proxy"):
+        value = os.environ.get(name)
+        if not value:
+            continue
+        kept = []
+        for item in value.split(","):
+            item = item.strip()
+            if not item:
+                continue
+            probe = item[1:-1] if item.startswith("[") and item.endswith("]") else item
+            try:
+                if ipaddress.ip_address(probe).version == 6:
+                    continue
+            except ValueError:
+                pass  # 不是 IP（CIDR 段/域名/localhost），保留
+            kept.append(item)
+        if not kept:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = ",".join(kept)
+
+
 def _normalize_proxy_schemes() -> None:
     """把 httpx 不认识的 `socks://` 代理协议名改写为 `socks5://`。
 
@@ -49,6 +80,7 @@ def _normalize_proxy_schemes() -> None:
 
 
 _normalize_proxy_schemes()
+_strip_ipv6_from_no_proxy()
 
 # .env 约定放在项目根目录（本文件位于 src/wovra/，向上三级即根目录）。
 # 包被安装到别处时该路径不存在，load_dotenv 会静默跳过，不影响运行；
