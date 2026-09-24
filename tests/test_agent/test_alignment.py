@@ -240,3 +240,32 @@ def test_user_interjection_at_or_broadcast(tmp_path, monkeypatch):
     agent._deliver_user_input("两边都注意一下接口别改")
     assert any("接口" in it["message"] for it in front["inbox"])
     assert tools["inbox"] == []
+
+
+def test_over_limit_threads_report_the_dropped_count(tmp_path, monkeypatch):
+    """排队超过 8 条时**要报出丢了几条**（2026-09-24，外部评审查出）。
+
+    原先 `pending[-8:]` 只渲染最后 8 条、紧接着把整个 inbox 清空——**被挤掉的
+    那些永久消失**且不留痕迹（实测 12 条排队 → 只交付 8 条、inbox 归零、无提示）。
+    这与"别的域给你捎的话"的语义直接冲突：捎到了却被静默吞掉，收发双方都以为
+    对方知道了。现在至少让人知道自己漏了话。
+    """
+    task = _split_task(tmp_path, monkeypatch)
+    agent = _agent(task, "工具层")
+    for i in range(12):
+        agent.join_with(agent="前端", task=f"第{i}条")
+
+    lines = agent._take_thread_lines("前端")
+    body = "\n".join(lines)
+    assert "[传话]" in body
+    # 最后 8 条照常交付
+    assert "第11条" in body and "第4条" in body, body
+    # 被挤掉的 4 条要报出来（不是静默消失）
+    assert "4 条" in body and "未交付" in body, body
+    assert "第0条" not in body, "只显示 8 条这个上限本身没变"
+
+    # 不足 8 条时不该出现这句噪声
+    agent.join_with(agent="前端", task="单独一条")
+    body2 = "\n".join(agent._take_thread_lines("前端"))
+    assert "未交付" not in body2, body2
+    assert "单独一条" in body2

@@ -437,6 +437,17 @@ class _AssemblyMixin:
             return []
         entry["inbox"] = []
         out = ["[传话]（别人交给你的消息，只看到内容、看不到对方的历史）"]
+        # **丢的条目要说出来**（2026-09-24，外部评审查出）：原先 `pending[-8:]`
+        # 只渲染最后 8 条、紧接着把整个 inbox 清空——**被挤掉的那些永久消失**，
+        # 而且不留任何痕迹（实测 12 条排队 → 只交付 8 条、inbox 归零、无提示）。
+        # 与"别的域给你捎的话"这件事的语义直接冲突：捎到了却被静默吞掉，收发双方
+        # 都以为对方知道。现在报出"还有 N 条没交付"（至少让人知道自己漏了话）。
+        dropped = len(pending) - 8
+        if dropped > 0:
+            out.append(
+                f"（…另有 {dropped} 条**未交付**：一次最多显示 8 条，"
+                f"先来的被挤掉了。发信方若要确保送达，请重发或写进你的职责域。）"
+            )
         for item in pending[-8:]:
             out.append(f"- 来自 {item.get('from') or '?'}：{item.get('message') or ''}")
         return out
@@ -534,7 +545,14 @@ class _AssemblyMixin:
             if str(r.get("note_state") or "") == "done":
                 msgs.extend(note_module.folded_messages(r))
                 continue
-            for e in r.get("events") or []:    # 没产物：按原文进（fail-safe）
+            # **没产物：按原文进**（fail-safe，刻意取舍）：交付一段错的摘要比多占
+            # 一些 token 危险得多，故这里宁可全量回放别人的轮原文。
+            #
+            # 代价要说清楚（2026-09-24 注明）：这条路的语义是"这条线**没整理成功**"
+            # （结算失败/超时），于是**域隔离在这一轮上是失效的**——A 域会读到 B 域
+            # 的完整工具原文。属已知代价、不是漏判；真正该修的是"为什么没产物"
+            # （`_note_failed` 已有留痕，用 `wovra maint` 查）。
+            for e in r.get("events") or []:
                 msgs.append(e.get("message") or {})
         return msgs
 
