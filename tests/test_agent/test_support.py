@@ -199,3 +199,56 @@ def test_foreign_tool_calls_recorded(monkeypatch, tmp_path):
     assert Agent._foreign_tool_calls(
         [{"name": "submit_domains"}], "submit_domains"
     ) == []
+
+
+def test_limit_knobs_honour_the_panel_floor(monkeypatch):
+    """限额旋钮要兑现配置面板承诺的下限（2026-09-24，外部评审查出）。
+
+    面板的 `settings.SPECS` 给这些旋钮写了 `lo`，但那只是**面板侧的校验**——直接
+    改 `.env`/环境变量能绕过。绕过后不是报错而是**静默改变行为**：实测
+    `WOVRA_MAX_TURNS=0` → 主循环 `while 0 < 0` 一步都不跑，用户只看到"没反应"；
+    `WOVRA_IMAGE_VIEWS_MAX=0` → 所有看图调用被硬拒。
+
+    处置：低于下限按**默认值**处理（与"值非法"同一处置——`=abc` 本来就是这个
+    行为，用户能理解）。
+    """
+    from wovra.agent import support as S
+
+    # 有正下限的：0 / 负数都退回默认
+    for name, fn, default in (
+        ("WOVRA_MAX_TURNS", S.max_turns, 200),
+        ("WOVRA_IMAGE_VIEWS_MAX", S.image_view_hard, 12),
+        ("WOVRA_IMAGE_VIEWS", S.image_view_soft, 6),
+        ("WOVRA_FOLD_KEEP_ROUNDS", S.fold_keep_rounds, 50),
+        ("WOVRA_STATE_BUDGET", S.state_render_budget, 8000),
+        ("WOVRA_CONTEXT_LIMIT", S.context_limit, 1000000),
+    ):
+        for bad in ("0", "-1", "-999"):
+            monkeypatch.setenv(name, bad)
+            assert fn() == default, f"{name}={bad} 没退回默认：{fn()}"
+        # 合法值照旧生效（别把旋钮做成一堵墙）
+        monkeypatch.setenv(name, str(default + 1))
+        assert fn() == default + 1, f"{name} 合法值没生效"
+
+
+def test_zero_means_off_knobs_can_still_be_set_to_zero(monkeypatch):
+    """`lo=0` 的旋钮**必须仍能设 0**——它们的语义是"关掉"，不是"非法"。
+
+    这条是上一条的反向保险：给所有限额一律加下限会把这些"0 = 关"的开关做坏
+    （`WOVRA_REPEAT_SOFT=0` 表示不提示、`WOVRA_TURN_TIMEOUT=0` 表示不限时、
+    `WOVRA_ROUTE_HOPS=0` 表示不许转交——都是有意义的值）。
+    """
+    from wovra.agent import support as S
+
+    monkeypatch.setenv("WOVRA_REPEAT_SOFT", "0")
+    assert S.repeat_soft() == 0
+    monkeypatch.setenv("WOVRA_TOOL_FAIL_LIMIT", "0")
+    assert S.tool_fail_limit() == 0
+    monkeypatch.setenv("WOVRA_TURN_TIMEOUT", "0")
+    assert S.turn_timeout() == 0.0
+    monkeypatch.setenv("WOVRA_TURN_TOKEN_BUDGET", "0")
+    assert S.turn_token_budget() == 0
+    monkeypatch.setenv("WOVRA_ROUTE_HOPS", "0")
+    assert S.max_route_hops() == 0
+    monkeypatch.setenv("WOVRA_ORG_GRACE_ROUNDS", "0")
+    assert S.org_grace_rounds() == 0

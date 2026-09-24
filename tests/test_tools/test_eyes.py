@@ -616,3 +616,32 @@ def test_eye_image_message_annotates_skipped_image(eye_root, monkeypatch):
     text = message["content"][0]["text"]
     assert "未注入" in text and "big.png" in text and "3000" in text
     assert "区域" in text                                  # 引导范围截取
+
+
+def test_image_suffix_tables_agree_across_modules():
+    """图片后缀表**不许各写一份**（2026-09-24，外部评审查出漂移）。
+
+    踩过的实例：`eyes._IMAGE_SUFFIXES` 少写了 `.tif/.tiff`，而
+    `attachments.is_image` 与 `documents._IMAGE_SUFFIXES` 都认那两种——于是同一个
+    `.tiff` 被判"是图片"（附件路径按图注入），却在 `view_image` 里被拒
+    （"不是支持的图片格式"）。**同一个东西两条判据给出互相矛盾的答案**，
+    模型只能瞎猜。
+
+    现在 `eyes` 直接取 `documents` 那份，并在导入期自检 `_MIME` 覆盖它。
+    这条钉住"三处一致"这个不变式（谁再抄一份就会红）。
+    """
+    from wovra import attachments
+    from wovra.tools import documents, eyes
+
+    sets = {
+        "eyes": set(eyes._IMAGE_SUFFIXES),
+        "documents": set(documents._IMAGE_SUFFIXES),
+        "attachments": set(attachments._IMAGE_SUFFIXES),
+    }
+    assert len(set(map(frozenset, sets.values()))) == 1, f"三处不一致：{sets}"
+    # 且 MIME 映射覆盖全部后缀（缺了会在投递时静默失败）
+    assert not (sets["eyes"] - set(eyes._MIME)), sets["eyes"] - set(eyes._MIME)
+    assert eyes._MIME[".tiff"] == "image/tiff"
+    # 常见的那几种必须都在（防止有人"合并"时把集合改小）
+    for suffix in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"):
+        assert suffix in sets["eyes"], f"{suffix} 从图片后缀里掉了"

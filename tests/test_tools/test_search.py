@@ -224,3 +224,31 @@ def test_glob_no_match_keeps_hidden_switch_hint(monkeypatch, tmp_path):
     result = glob_files("*.rs")
 
     assert "无匹配文件" in result and "include_hidden" in result
+
+
+def test_oversized_files_are_reported_not_silently_skipped(tmp_path, monkeypatch):
+    """超大文件被跳过时**必须说出来**（2026-09-24，外部评审查出）。
+
+    原先 `search_files` 对超 `_SEARCH_MAX_BYTES`（8MB）的文件直接 `continue`、
+    一个字不提——模型搜不到就以为"文件里没有"，真实原因却是"这个文件压根没被
+    搜"。这比慢一点危险得多：它会得出**错误结论**。同函数的
+    `_search_no_match_hint` 对另两种跳法（噪声目录、glob 过滤）都做了归因。
+    """
+    from wovra import tools as tools_module
+
+    monkeypatch.setattr(tools_module.safety, "PROJECT_ROOT", tmp_path)
+    (tmp_path / "small.txt").write_text("NEEDLE 在这里\n", encoding="utf-8")
+    (tmp_path / "huge.txt").write_text("x" * 9_000_000, encoding="utf-8")
+
+    from wovra.tools import search_files
+
+    hit = search_files("NEEDLE", directory=".")
+    assert "NEEDLE" in hit
+    assert "未被搜索" in hit, f"跳过大文件没说：{hit[:300]}"
+    assert "huge.txt" in hit and "9.0MB" in hit, hit[:300]
+    # 关键：明确告诉模型"别据此刻断文件里没有"
+    assert "别据此判断" in hit, hit[:400]
+
+    # 零命中时同样要说（否则模型会断定"搜遍了都没有"）
+    miss = search_files("NOTHING_AT_ALL", directory=".")
+    assert "无匹配" in miss and "未被搜索" in miss, miss[:300]

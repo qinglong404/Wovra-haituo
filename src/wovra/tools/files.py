@@ -382,6 +382,7 @@ def search_files(pattern: str, directory: str = ".", glob: str = "*",
     if not root.exists():
         return f"directory 不存在: {directory}（解析为 {root}）。先确认目录路径。"
     matches: list[str] = []
+    skipped_big: list[tuple[str, int]] = []   # 被体积上限跳过的文件（见循环内注释）
     # 行间时间预算（2026-09-24）：pattern 来自模型，`re` 对灾难性回溯没有上限。
     # 见 `_regex_budget` 与 read_file 里那段说明——**挡得住"多行累加很慢"，
     # 挡不住"单行本身就炸"**（进程内没法中断 `re`，别夸大）。
@@ -393,7 +394,17 @@ def search_files(pattern: str, directory: str = ".", glob: str = "*",
         # 超大文件上限（2026-09-12 由 1MB 放宽到 8MB）：超限落盘的 spill
         # 文件动辄几 MB，原阈值把它挡在搜索之外——而定位恰恰是大输出最
         # 需要的操作。文本 8MB 正则扫描成本可接受，真卡住还有超时兜底。
-        if path.stat().st_size > _SEARCH_MAX_BYTES:
+        #
+        # **跳过要计数**（2026-09-24，外部评审查出）：原先直接 `continue`，
+        # 结果里**一个字都不提**——模型搜不到就以为"文件里没有"，而真实原因是
+        # "这个文件压根没被搜"。同一个函数的 `_search_no_match_hint` 对另两种
+        # 跳法（噪声目录、glob 过滤）都做了归因，唯独漏了这条。
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if size > _SEARCH_MAX_BYTES:
+            skipped_big.append((_display_rel(path).as_posix(), size))
             continue
         try:
             text = path.read_text(encoding="utf-8")
@@ -429,10 +440,11 @@ def search_files(pattern: str, directory: str = ".", glob: str = "*",
             f"字符类），或缩小范围（directory/glob）。已找到的命中在下面。\n"
             + "\n".join(matches[:limits.list_limit(_SEARCH_MAX_MATCHES)])
         )
+    big_note = _skipped_big_note(skipped_big)
     if not matches:
         return (
             f"无匹配：pattern={pattern!r}, directory={directory!r}, glob={glob!r}"
-            f"{_search_no_match_hint(root, glob, regex)}"
+            f"{_search_no_match_hint(root, glob, regex)}{big_note}"
         )
     cap = limits.list_limit(_SEARCH_MAX_MATCHES)
     if len(matches) > cap:
@@ -454,8 +466,30 @@ def search_files(pattern: str, directory: str = ".", glob: str = "*",
         # 注：默认上限 20 万字符**偏大**（200 条命中 × 每行上百字符 ≈ 4.3 万，仍在
         # 线下、不会触发截断）。那是**阈值**问题、不是这段的缺陷，没顺手改（调小它会
         # 影响所有工具、属于独立决策）。
-        return limits.clip("\n".join(matches[:cap]) + note, "search")
-    return limits.clip("\n".join(matches), "search")
+        return limits.clip("\n".join(matches[:cap]) + note + big_note, "search")
+    return limits.clip("\n".join(matches) + big_note, "search")
+
+
+def _skipped_big_note(skipped: list[tuple[str, int]]) -> str:
+    """被体积上限跳过的文件 → 一句归因（空列表返回空串）。
+
+    **为什么必须说**（2026-09-24，外部评审查出）：`search_files` 对超
+    `_SEARCH_MAX_BYTES`（8MB）的文件原先直接跳过、一个字不提——模型搜不到就
+    以为"文件里没有"，真实原因却是"这个文件压根没被搜"。这比慢一点危险得多：
+    它会得出**错误结论**。同函数的 `_search_no_match_hint` 对另两种跳法
+    （噪声目录、glob 过滤）都做了归因，这条补齐后三种一致。
+    """
+    if not skipped:
+        return ""
+    shown = "、".join(f"{p}（{n / 1_000_000:.1f}MB）" for p, n in skipped[:5])
+    more = f" 等 {len(skipped)} 个" if len(skipped) > 5 else ""
+    return (
+        f"\n注意：有 {len(skipped)} 个文件因**超过体积上限**"
+        f"（{_SEARCH_MAX_BYTES / 1_000_000:.0f}MB）未被搜索：{shown}{more}"
+        f"——上面的结果里不含它们的内容，别据此判断'文件里没有'。"
+        f"要搜它们请指定 directory 到其所在目录（同样的上限仍在），"
+        f"或先 read_file 按行取窗口。"
+    )
 
 
 def _noise_breakdown(paths: list[Path], root_scope: Path, lead: str):

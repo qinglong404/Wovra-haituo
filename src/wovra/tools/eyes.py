@@ -35,7 +35,7 @@ import time
 import zlib
 from pathlib import Path
 
-from . import safety
+from . import documents, safety
 
 # view_image 结果里的引用标记：装配期按它找图并展开成 image parts。
 # 格式固定（`【图片】path=<工作区内相对路径>`），正则与装配端共用一处定义。
@@ -98,12 +98,38 @@ def shot_max_side() -> int:
     """截图每边的夹取上限（现读环境，与服务端硬上限同一个值）。"""
     return image_hard_max_side()
 
-_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+# **不要在这里另写一份图片后缀表**（2026-09-24，外部评审查出漂移）：
+# 原先这里写 `{.png,.jpg,.jpeg,.webp,.gif,.bmp}`（**缺 .tif/.tiff**），而
+# `attachments.is_image` 与 `documents._IMAGE_SUFFIXES` 都认那两种——于是
+# `.tiff` 文件被判成"是图片"（附件路径按图注入），却在 `view_image` 里被拒
+# （"不是支持的图片格式"）。同一次操作两条判据给出**互相矛盾**的答案。
+# 现在直接取 `documents` 那份（同一份定义的单一来源）。
+_IMAGE_SUFFIXES = set(documents._IMAGE_SUFFIXES)
 
+# 后缀 → MIME。**键集必须与 `_IMAGE_SUFFIXES` 一致**——它是派生的，不是第二张
+# 独立表（原先两表各写一份，改一处必漂）。这里显式包含 tif/tiff。
 _MIME = {
     ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
     ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp",
+    ".tif": "image/tiff", ".tiff": "image/tiff",
 }
+
+
+def _assert_image_tables_agree() -> None:
+    """导入期自检：`_MIME` 的键集必须覆盖 `_IMAGE_SUFFIXES`（否则静默拒图）。
+
+    两表靠人同步过一次就漂过（缺 tif/tiff 那次），故让不一致**当场炸**在导入期，
+    而不是等到某个 `.tiff` 被拒、模型拿到矛盾的信号才被发现。
+    """
+    missing = _IMAGE_SUFFIXES - set(_MIME)
+    if missing:
+        raise RuntimeError(
+            f"eyes: _MIME 缺这些后缀的映射 {sorted(missing)}——"
+            f"`_IMAGE_SUFFIXES` 认它是图片，投递时会因取不到 MIME 而失败"
+        )
+
+
+_assert_image_tables_agree()
 
 
 def shots_dir() -> Path:

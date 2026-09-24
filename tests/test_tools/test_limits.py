@@ -122,3 +122,20 @@ def test_spill_names_are_distinguishable(monkeypatch, tmp_path, name):
     monkeypatch.setattr(safety, "PROJECT_ROOT", tmp_path)
     limits.spill("x" * 10, name)
     assert len(list((tmp_path / "output" / "spill").glob(f"*{name}*.txt"))) == 1
+
+
+def test_all_overflow_notes_name_the_knob(monkeypatch):
+    """三条超限提示**都要提旋钮名**（2026-09-24，外部评审查出）。
+
+    `search_files`/`glob_files` 的提示一直写着 `WOVRA_OUTPUT_LIMIT`，而
+    `limits._overflow_note` 的三个分支（含 `read_file` 最常撞的那条）**一个都
+    没提**。撞线者不知道该旋钮存在，就只能绕着走——而正确答案常常是
+    "这条确实是我要的，把上限调大"。
+    """
+    from wovra.tools import limits
+
+    big = "y" * 250_000          # 超过默认 200000
+    for kwargs in ({}, {"source": "a.txt"}, {"source": None}):
+        note = limits.clip(big, "read-x", **kwargs)
+        assert "WOVRA_OUTPUT_LIMIT" in note, f"{kwargs} 没提旋钮名：{note[-200:]}"
+        assert "原文共" in note, "体量还是要说的"

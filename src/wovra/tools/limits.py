@@ -131,22 +131,28 @@ def _overflow_note(text: str, preview_n: int, saved: str | None,
 
     2026-09-12 强化（用户口径）：大输出可以不全加载，但必须能**快速定位**
     到要的那一段，且永远不丢信息。故提示里直接给出定位用法（pattern=）。
+
+    **三个分支都要提旋钮名**（2026-09-24，外部评审查出）：`search_files` /
+    `glob_files` 的提示里写着 `WOVRA_OUTPUT_LIMIT`，而这个函数——包括
+    `read_file` 最常撞的那条——**一个都没提**。模型/用户撞线后不知道该旋钮存在，
+    就只能绕着走（而正确答案常常是"这条确实是你要的，把上限调大"）。
     """
     lines = text.count("\n") + 1
     size = f"原文共 {len(text):,} 字符 / {lines:,} 行"
+    knob = "（上限由 WOVRA_OUTPUT_LIMIT 控制，可调大）"
     if source:
         return (
             f"…（{size}；此处只内联开头 {preview_n:,} 字符。完整内容仍在原文件 "
             f"{source}：用 read_file('{source}', pattern='关键词') 定位，"
-            f"或按 start_line/num_lines 取任意区间。）"
+            f"或按 start_line/num_lines 取任意区间。）{knob}"
         )
     if saved:
         return (
             f"…（{size}；此处只内联开头 {preview_n:,} 字符。完整内容已落盘 "
             f"{saved}：用 read_file('{saved}', pattern='关键词') 定位，"
-            f"或按 start_line/num_lines 取任意区间；也可让命令只输出关键部分。）"
+            f"或按 start_line/num_lines 取任意区间；也可让命令只输出关键部分。）{knob}"
         )
     return (
         f"…（{size}；此处只内联开头 {preview_n:,} 字符。落盘失败，"
-        f"请缩小范围重跑或让命令只输出关键部分。）"
+        f"请缩小范围重跑或让命令只输出关键部分。）{knob}"
     )

@@ -60,37 +60,51 @@ def _split_retry_limit() -> int:
     现在允许重试、但封顶：既不是"一失败就永久放弃"，也不是"失败就无限重烧"
     （系统性失败如 prompt 超长会一直失败，那样必须有止损）。
     """
-    return _env_int("WOVRA_SPLIT_RETRY_LIMIT", 3)
+    return _env_int("WOVRA_SPLIT_RETRY_LIMIT", 3, lo=1)
 
 
-def _env_int(name: str, default: int) -> int:
+def _env_int(name: str, default: int, lo: int | None = None) -> int:
     """调用期读环境变量（非法值退回默认）——`WOVRA_*` 一律走这几个读取器。
 
     现读而不是 import 期快照：前端"配置"面板改完写进 `.env` 并同步进运行中
     进程的环境，**下一轮**（新建 Agent / 下一次触发判定）就该用新值。
+
+    **`lo` 是配置面板承诺的下限**（2026-09-24，外部评审查出）：面板的
+    `settings.SPECS` 给这些旋钮写了 `lo=1`，但那只是**面板侧的校验**——直接改
+    `.env` 或环境变量能绕过它。绕过之后的后果不是报错而是**静默改变行为**：
+    实测 `WOVRA_MAX_TURNS=0` → 主循环 `while 0 < 0` 一步都不跑，用户只看到
+    "没反应"；`WOVRA_IMAGE_VIEWS_MAX=0` → 所有看图调用被硬拒。传 `lo` 就在
+    读取处兑现面板的口径（低于下限按**默认值**处理，与"值非法"同一处置——
+    是 `WOVRA_MAX_TURNS=abc` 已有的行为，用户能理解）。
     """
     raw = (os.environ.get(name) or "").strip()
     if not raw:
         return default
     try:
-        return int(float(raw))
+        value = int(float(raw))
     except ValueError:
         return default
+    if lo is not None and value < lo:
+        return default
+    return value
 
 
-def _env_float(name: str, default: float) -> float:
+def _env_float(name: str, default: float, lo: float | None = None) -> float:
     raw = (os.environ.get(name) or "").strip()
     if not raw:
         return default
     try:
-        return float(raw)
+        value = float(raw)
     except ValueError:
         return default
+    if lo is not None and value < lo:
+        return default
+    return value
 
 
 def context_limit() -> int:
     """该 agent 的模型上下文窗口（tok）。"""
-    return _env_int("WOVRA_CONTEXT_LIMIT", 1000000)
+    return _env_int("WOVRA_CONTEXT_LIMIT", 1000000, lo=1000)
 
 
 def compress_threshold() -> float:
@@ -100,12 +114,12 @@ def compress_threshold() -> float:
     `assembly.py` 原先写死 `* 0.9`，三处文档也都写 90%，只有这个默认值是 0.8
     的孤立错值。不改就等于顺手收紧紧急折叠的触发点（行为变更）。
     """
-    return _env_float("WOVRA_COMPRESS_THRESHOLD", 0.9)
+    return _env_float("WOVRA_COMPRESS_THRESHOLD", 0.9, lo=0.05)
 
 
 def org_watermark() -> int:
     """整理水位（tok）：到线触发结算/分域/折档。"""
-    return _env_int("WOVRA_ORG_WATERMARK", 100000)
+    return _env_int("WOVRA_ORG_WATERMARK", 100000, lo=1000)
 
 
 def org_grace_rounds() -> int:
@@ -120,12 +134,12 @@ def org_cooldown_rounds() -> int:
 
 def note_timeout() -> float:
     """一批结算的硬上限（秒）；超时按失败处理、只留痕。"""
-    return _env_float("WOVRA_NOTE_TIMEOUT", 180)
+    return _env_float("WOVRA_NOTE_TIMEOUT", 180, lo=1)
 
 
 def note_batch_max() -> int:
     """一批结算最多写多少轮的产物（超了切几次调用）。"""
-    return _env_int("WOVRA_NOTE_BATCH_MAX", 12)
+    return _env_int("WOVRA_NOTE_BATCH_MAX", 12, lo=1)
 
 
 def fold_keep_rounds() -> int:
@@ -133,12 +147,12 @@ def fold_keep_rounds() -> int:
 
     用户口径（2026-09-22）："折叠时机是公共上下文内容达到 40%，只保留近 50 轮数据。"
     """
-    return _env_int("WOVRA_FOLD_KEEP_ROUNDS", 50)
+    return _env_int("WOVRA_FOLD_KEEP_ROUNDS", 50, lo=5)
 
 
 def org_maint_timeout() -> float:
     """整理/分域那一路的硬上限（秒）。"""
-    return _env_float("WOVRA_MAINT_TIMEOUT", 900)
+    return _env_float("WOVRA_MAINT_TIMEOUT", 900, lo=1)
 
 
 def max_route_hops() -> int:
@@ -148,22 +162,22 @@ def max_route_hops() -> int:
 
 def image_view_soft() -> int:
     """看图软线（本回合 view_image 次数）：到线把"该收敛了"写进工具结果。"""
-    return _env_int("WOVRA_IMAGE_VIEWS", 6)
+    return _env_int("WOVRA_IMAGE_VIEWS", 6, lo=1)
 
 
 def image_view_hard() -> int:
     """看图硬线：到线拒绝本次调用（不注入新图）。"""
-    return _env_int("WOVRA_IMAGE_VIEWS_MAX", 12)
+    return _env_int("WOVRA_IMAGE_VIEWS_MAX", 12, lo=1)
 
 
 def state_render_budget() -> int:
     """任务状态渲染的字符预算（每轮都进上下文的那一段）。"""
-    return _env_int("WOVRA_STATE_BUDGET", 8000)
+    return _env_int("WOVRA_STATE_BUDGET", 8000, lo=100)
 
 
 def max_turns() -> int:
     """一个用户回合内的最大步数。"""
-    return _env_int("WOVRA_MAX_TURNS", 200)
+    return _env_int("WOVRA_MAX_TURNS", 200, lo=1)
 
 
 def repeat_soft() -> int:
