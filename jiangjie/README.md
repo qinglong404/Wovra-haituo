@@ -89,7 +89,7 @@
 | E1 | `src/wovra/agent/prompts.py`（589 行） | `jiangjie/agent/prompts.md` | ⬜ | 模型可见提示词与工具 schema（纯数据） |
 | E2 | `src/wovra/agent/support.py`（265 行） | `jiangjie/agent/support.md` | ⬜ | 运行常量、`_EnvSetting`、`_runtime_reminder` |
 | E3 | `src/wovra/routing.py`（293 行） | `jiangjie/routing.md` | ✅ | 路由规则、身份卡、职责表 |
-| E4 | `src/wovra/views.py`（1380 行） | `jiangjie/views.md` | ⬜ | 域树材料、执行者索引、账本派生 |
+| E4 | `src/wovra/views.py`（1380 行） | `jiangjie/views.md` | ✅ | 域树材料、执行者索引、账本派生 |
 
 ### 阶段 F · 模型 / 配置
 
@@ -155,7 +155,7 @@
 | 1 | 3 | `task` `registry` `note` | ✅ 已完成 |
 | 2 | 3 | `core` `ledger` `routing` | ✅ 已完成 |
 | 3 | 1 | `maintenance`（拆多篇） | ✅ 已完成 |
-| 4 | 4 | `views` `serve` `ui` `observed` | ⬜ |
+| 4 | 4 | `views` `serve` `ui` `observed` | 🔄 进行中（views 完成） |
 | 5 | 6 | `llm` `providers` `settings` `tokens` `envfile` `attachments` | ⬜ |
 | 6 | 12 | `tools/*` | ⬜ |
 | 7 | 10 | `cli/*` + `blocks/*` | ⬜ |
