@@ -649,22 +649,11 @@ def _execute_turn(job_id: str, task_id: str, content: str) -> None:
                         # **失败轮也能续跑**（2026-09-21 修）：轮因异常（多为
                         # ReadTimeout/断网）收成 `failed` 时，它的事件与花费都在、
                         # 只是缺一个最终回答——用户点「继续」就是要接着干。
-                        # `resume()` 只认 open 轮，故先把 failed 转回 open
-                        # （`fail_reason` 留着当痕迹；轮内事件一字不动）。
-                        _last = (agent.rounds or [None])[-1] if agent.rounds else None
-                        if isinstance(_last, dict) and str(
-                                _last.get("end_state") or "") == "failed":
-                            _last["end_state"] = "open"
-                            if agent.task is not None:
-                                agent.task.record(
-                                    "resume",
-                                    f"R{_last.get('seq')} 由失败态转为可续跑"
-                                    f"（原失败原因：{str(_last.get('fail_reason') or '')[:120]}）",
-                                )
-                            try:
-                                agent._persist_rounds()
-                            except Exception:  # noqa: BLE001——落盘失败不该挡住续跑
-                                pass
+                        # 转法与判据走 `session` 的**共用实现**（2026-09-24 收拢）：
+                        # 原先 CLI 与 serve 各写一段，结果漂移成"网页能续、CLI 说
+                        # 没有可继续的开放轮"。见 `revive_failed_round` 的 docstring。
+                        from .cli.session import revive_failed_round
+                        revive_failed_round(agent)
                         answer = agent.resume(
                             on_thinking=lambda d: _live({"k": "think", "s": d}),
                             on_answer_delta=lambda d: _live({"k": "ans", "s": d}),

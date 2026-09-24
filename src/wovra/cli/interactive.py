@@ -15,7 +15,7 @@ from ..tools import (
 )
 
 from .prompt import _build_agent, _prompt_stage, _system_prompt
-from .session import _acquire_session_lock, _child_summaries, _load_task, _record_leftover_maintenance, _release_session_lock, _resolve_mode, _resume_command
+from .session import _acquire_session_lock, _child_summaries, _load_task, _record_leftover_maintenance, _release_session_lock, _resolve_mode, _resume_command, has_open_round, revive_failed_round
 from .render import _drain_status, _replay_history, _run_turn
 
 def _flush_stdin() -> None:
@@ -246,11 +246,15 @@ def cmd_chat(args: argparse.Namespace) -> None:
                     continue
                 if body in ("c", "continue"):
                     # \继续：步数超限/中断后的标准恢复方式——没有新信息
-                    # 就不该造一条"继续"用户消息，本地直接续上开放轮
-                    has_open = agent.rounds and agent.rounds[-1].get(
-                        "end_state"
-                    ) in ("", "open")
-                    if not has_open:
+                    # 就不该造一条"继续"用户消息，本地直接续上开放轮。
+                    #
+                    # **失败轮也能续跑**（2026-09-24）：轮因异常收成 `failed` 时
+                    # 事件与花费都在、只缺最终回答，用户敲 `\c` 就是要接着干。
+                    # 判据与转法都走 `session` 里的共用实现——原先 CLI 与 serve
+                    # 各写一段，正是它们漂移的原因（网页能续、CLI 说"没有可继续的
+                    # 开放轮"）。详见 `revive_failed_round` 的 docstring。
+                    revive_failed_round(agent)
+                    if not has_open_round(agent):
                         print(ui.info("没有可继续的开放轮。"))
                         continue
                     try:

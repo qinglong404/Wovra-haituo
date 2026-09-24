@@ -150,6 +150,58 @@ def test_read_file_locates_with_pattern(tmp_path, monkeypatch):
     assert "第1行" in full and "第500行" in full
 
 
+def test_pattern_search_has_a_wall_clock_budget(tmp_path, monkeypatch):
+    """带 pattern 的搜索要有**行间时间预算**（2026-09-24）。
+
+    pattern 来自模型，而 `re` 对灾难性回溯没有上限——实测 `(a+)+$` 每加两个字符
+    翻两番（n=24 → 0.85s、n=30 → **77s**），一次工具调用能把运行时冻住。
+    这条把预算调到 1 秒，验证"多行累加"这种慢法会被截断成一条可行动的提示，
+    而不是无限跑下去。
+
+    **注意它测的是哪一种慢**：`re` 一旦进去就没有取消点（回溯还占着 GIL，实测
+    `Event.wait(0.5)` 要等 74.79s 才返回），所以"**单行**本身就炸"这条进程内
+    挡不住。这里造的是"很多行各 0.2 秒"——行间检查能救的那种。
+    """
+    import os as _os
+
+    from wovra import tools
+
+    monkeypatch.setattr(tools.safety, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setenv("WOVRA_REGEX_BUDGET", "1")
+    # 每行都让 (a+)+$ 回溯约 0.2 秒；50 行累加远超 1 秒预算
+    (tmp_path / "slow.txt").write_text(
+        "\n".join("a" * 22 + "!" for _ in range(50)), encoding="utf-8")
+
+    out = read_file("slow.txt", pattern=r"(a+)+$")
+    assert "秒仍未跑完" in out, f"预算没生效，跑完了：{out[:200]}"
+    # 提示要**可行动**：说清是灾难性回溯、给出换模式的方向
+    assert "灾难性回溯" in out, out[:300]
+    assert "避免嵌套量词" in out, out[:300]
+
+    # 正常模式完全不受影响（预算在正常情形下永远碰不到）
+    (tmp_path / "ok.txt").write_text("def foo():\n    pass\n", encoding="utf-8")
+    ok = read_file("ok.txt", pattern=r"def\s+\w+")
+    assert "def foo" in ok and "秒仍未跑完" not in ok, ok
+
+
+def test_search_files_pattern_has_a_wall_clock_budget(tmp_path, monkeypatch):
+    """search_files 的 pattern 搜索同样受预算保护（同上）。"""
+    from wovra import tools
+
+    monkeypatch.setattr(tools.safety, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setenv("WOVRA_REGEX_BUDGET", "1")
+    (tmp_path / "slow.txt").write_text(
+        "\n".join("a" * 22 + "!" for _ in range(50)), encoding="utf-8")
+
+    from wovra.tools import search_files
+    out = search_files(r"(a+)+$", directory=".")
+    assert "秒仍未跑完" in out, f"预算没生效：{out[:200]}"
+    assert "灾难性回溯" in out, out[:300]
+    # 正常搜索照旧
+    (tmp_path / "ok.txt").write_text("TODO: 记一下\n", encoding="utf-8")
+    assert "TODO" in search_files("TODO", directory=".")
+
+
 def test_read_file_pattern_context_merges_into_spans(tmp_path, monkeypatch):
     """pattern 的返回是**行数范围**：相邻/重叠窗口并成一段，context 一并给上下文。
 

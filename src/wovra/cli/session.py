@@ -193,6 +193,51 @@ def maintenance_usage_detail(leftover: dict) -> str:
             f"total={total['prompt'] + total['completion']:,}（维护明细 {detail}）")
 
 
+def revive_failed_round(agent) -> bool:
+    """把末轮的 `failed` 转回 `open`，好让续跑能用；返回是否转过。
+
+    **为什么要抽出来**（2026-09-24，外部评审查出两个前端分叉）：轮因异常
+    （ReadTimeout/断网等）收成 `failed` 时，**事件与花费都在、只缺一个最终回答**
+    ——用户点「继续」就是要接着干。serve 侧 2026-09-21 就修了这条，CLI 的 `\\c`
+    一直只认 `""`/`open`：**同一份磁盘状态，网页给"▶ 续跑"、CLI 说"没有可继续的
+    开放轮"**，用户只能另起一轮、丢掉原轮上下文。
+
+    现在两侧共用这一份实现（原先各写一段，正是它们漂移的原因）。
+    转法是：`end_state` 改回 `open`，`fail_reason` **留着当痕迹**，轮内事件一字
+    不动——`resume()` 只认 open 轮，故必须先转。落盘失败不上抛（不该挡住续跑）。
+    """
+    rounds = getattr(agent, "rounds", None) or []
+    last_round = rounds[-1] if rounds else None
+    if not isinstance(last_round, dict):
+        return False
+    if str(last_round.get("end_state") or "") != "failed":
+        return False
+    last_round["end_state"] = "open"
+    task = getattr(agent, "task", None)
+    if task is not None:
+        try:
+            task.record(
+                "resume",
+                f"R{last_round.get('seq')} 由失败态转为可续跑"
+                f"（原失败原因：{str(last_round.get('fail_reason') or '')[:120]}）",
+            )
+        except Exception:  # noqa: BLE001——留痕失败不该挡住续跑
+            pass
+    try:
+        agent._persist_rounds()
+    except Exception:  # noqa: BLE001——落盘失败不该挡住续跑
+        pass
+    return True
+
+
+def has_open_round(agent) -> bool:
+    """末轮是否可续跑（`""` 或 `open`）。两个前端的续跑前置条件共用这一条。"""
+    rounds = getattr(agent, "rounds", None) or []
+    if not rounds:
+        return False
+    return str(rounds[-1].get("end_state") or "") in ("", "open")
+
+
 def _record_leftover_maintenance(agent, task, note: str) -> None:
     """收尾期完成的整理/压缩成本补记。
 

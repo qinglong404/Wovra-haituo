@@ -386,3 +386,36 @@ def test_workspace_binds_when_dir_is_usable(tmp_path, monkeypatch):
     assert safety_module.is_bound()
     assert safety_module.workspace_root() == tmp_path.resolve()
     assert not task.__dict__.get("_workspace_bind_failed")
+
+
+def test_fs_root_workspace_is_rejected_by_the_cli_too(tmp_path, monkeypatch):
+    """CLI 也要拒**盘根/文件系统根**当工作区（2026-09-24，外部评审查出）。
+
+    serve 建会话时一直查 `_is_fs_root`（返回 400），CLI 这条**从没查过**——
+    `D:\\` 会被当工作区正常绑上，等于**把整块盘划成界内**：此后什么都不算越界、
+    也就永不触发授权门（正是 2026-09-18 那次报障的同一个机理）。这里与 serve
+    对齐：拒绑 + 留 `_workspace_bind_failed`，由干活入口拒绝开工。
+
+    判据用 `_is_fs_root`（跨平台），故构造一个它认的路径——Windows 上是盘根，
+    POSIX 上是 `/`。用 monkeypatch 造，避免依赖真实盘符。
+    """
+    from wovra.cli.prompt import _build_agent
+    from wovra.tools import safety as safety_module
+
+    safety_module.unbind_workspace()
+    monkeypatch.setattr(safety_module, "_is_fs_root", lambda p: True)  # 等价于给了盘根
+    task = Task.create(goal="盘根")
+    task.workspace = str(tmp_path)          # 目录真实存在，只有"是根"这一条判它
+
+    _build_agent(task)
+
+    assert not safety_module.is_bound(), "盘根不该被绑成工作区（那等于关掉授权门）"
+    assert task.__dict__.get("_workspace_bind_failed"), \
+        "拒绑要留标记，否则起轮那道闸门不知道要拒绝"
+    # 审计里要能看出是"根"而不是"不可用"——两者处置相同但原因不同
+    recorded: list = []
+    monkeypatch.setattr(safety_module, "_audit", recorded.append)
+    task2 = Task.create(goal="盘根2")
+    task2.workspace = str(tmp_path)
+    _build_agent(task2)
+    assert any("文件系统根" in r or "盘根" in r for r in recorded), recorded

@@ -307,16 +307,31 @@ def _build_agent(task: Task, mode: str = MODE_MANAGED, async_organization: bool 
     * 目录**可用** → 正常绑；
     * 目录**不可用** → **不绑**（宁可让工具报"越界/不存在"，也不落到启动目录），
       并在审计里**响亮留痕**；真正要干活的入口（serve 起轮）会据此**拒绝开工**。
+    * **盘根/文件系统根要拒**（2026-09-24，外部评审查出：与 serve 分叉）：
+      serve 建会话时查 `_is_fs_root` 并返回 400，CLI 这条**一直没查**——`D:\\`
+      会被当工作区正常绑上（等于把整块盘划成界内，此后什么都不越界、也不问授权）。
+      这里改成与 serve 同一条判据：拒绝绑定 + 记 `_workspace_bind_failed`，
+      由干活入口报错。
     """
     workspace = str(getattr(task, "workspace", "") or "").strip()
     if workspace:
-        if Path(workspace).is_dir():
+        try:
+            _ws_path = Path(workspace)
+            _ws_root = _ws_path.resolve() if _ws_path.is_dir() else None
+        except OSError:
+            _ws_root = None
+        if _ws_root is not None and not safety_module._is_fs_root(_ws_root):
             safety_module.bind_workspace(workspace)
         else:
             safety_module.unbind_workspace()
+            _why = (
+                "是文件系统根/盘根（等于把整块盘划成界内，此后不再有越界授权这回事）"
+                if _ws_root is not None
+                else "不可用"
+            )
             try:
                 safety_module._audit(
-                    "[工作区][拒绝兜底] 会话声明的工作目录不可用：" + workspace
+                    "[工作区][拒绝兜底] 会话声明的工作目录" + _why + "：" + workspace
                     + "——不绑到进程启动目录（否则会读到运行器自己的仓库且不问授权）"
                 )
             except Exception:  # noqa: BLE001——留痕失败不影响构造

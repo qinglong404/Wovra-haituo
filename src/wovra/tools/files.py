@@ -50,6 +50,24 @@ _GLOB_MAX_FILES = 1_000
 # 搜索时单文件大小上限（原 1MB；2026-09-12 放宽，见 search_files 内注释）
 _SEARCH_MAX_BYTES = 8_000_000
 
+# 带 pattern 的搜索的**行间时间预算**（秒，2026-09-24 加）。
+# 见 `_regex_budget` 与 read_file 里那段注释：pattern 来自模型，而 `re` 对灾难性
+# 回溯没有上限。默认 5 秒——正常模式扫几十万行远在线下。
+_REGEX_BUDGET = 5.0
+
+
+def _regex_budget() -> float:
+    """带 pattern 搜索的行间时间预算（秒）。`WOVRA_REGEX_BUDGET` 可调，0 = 不限。"""
+    raw = (os.environ.get("WOVRA_REGEX_BUDGET") or "").strip()
+    if raw:
+        try:
+            value = float(raw)
+        except ValueError:
+            return _REGEX_BUDGET
+        if value >= 0:
+            return value
+    return _REGEX_BUDGET
+
 
 def _walk(root: Path, glob: str, symlinks: str = _SYMLINK_IN_ROOT, skip_noise: bool = True):
     """安全遍历 root 下匹配 glob 的文件——逐项校验，越界即跳过。
@@ -250,7 +268,31 @@ def read_file(path: str, start_line: int = 1, num_lines: int = 200,
             regex = re.compile(pattern)
         except re.error as error:
             return f"正则表达式无效: {error}（pattern={pattern!r}）"
-        hits = [i for i, line in enumerate(lines, start=1) if regex.search(line)]
+        # **行间时间预算**（2026-09-24）：pattern 来自模型，而 `re` 对灾难性回溯
+        # 没有上限——实测 `(a+)+$` 每加两个字符翻两番（n=24 → 0.85s、n=30 → 77s），
+        # 一次调用能把运行时冻住。这里在**每行之间**看一次墙钟，超预算就把已找到的
+        # 结果交出去并说明原因。
+        #
+        # **它挡得住什么、挡不住什么（别夸大）**：
+        # * 挡得住"很多行各花一点、累加起来很久"——最常见的慢法；
+        # * **挡不住"单行本身就炸"**：`re.search` 一旦进去就没有取消点，且回溯线程
+        #   占着 GIL（实测 `Event.wait(0.5)` 实际等了 74.79 秒才返回），进程内**无法**
+        #   中断它。那条路要根治得换引擎（re2）或把搜索放子进程——都不是这一改的
+        #   范围，见 worklog §279。
+        # 不谎称"完全防住"：让最坏情况从"无限期冻住"变成"单行最长可能很久"。
+        deadline = time.monotonic() + _regex_budget()
+        hits = []
+        for i, line in enumerate(lines, start=1):
+            if regex.search(line):
+                hits.append(i)
+            if time.monotonic() > deadline:
+                return (
+                    f"{path}：带 pattern 的搜索超过 {_regex_budget():g} 秒仍未跑完"
+                    f"（已扫 {i}/{total} 行）——这个正则在这个文件上太慢，"
+                    f"多半是**灾难性回溯**（嵌套量词，如 `(a+)+$`）。"
+                    f"换成更具体的模式（避免嵌套量词、用确定性的字符类），"
+                    f"或先缩小读取范围（按行取 window 再局部搜）。"
+                )
         if not hits:
             return (
                 f"{path} 共 {total} 行，无匹配 {pattern!r}。"
@@ -340,6 +382,11 @@ def search_files(pattern: str, directory: str = ".", glob: str = "*",
     if not root.exists():
         return f"directory 不存在: {directory}（解析为 {root}）。先确认目录路径。"
     matches: list[str] = []
+    # 行间时间预算（2026-09-24）：pattern 来自模型，`re` 对灾难性回溯没有上限。
+    # 见 `_regex_budget` 与 read_file 里那段说明——**挡得住"多行累加很慢"，
+    # 挡不住"单行本身就炸"**（进程内没法中断 `re`，别夸大）。
+    deadline = time.monotonic() + _regex_budget()
+    budget_blown = False
     for path in _walk(root, glob):
         if single_file is not None and path.resolve() != single_file.resolve():
             continue  # 指定了单个文件：只搜它
@@ -367,6 +414,21 @@ def search_files(pattern: str, directory: str = ".", glob: str = "*",
                     )
                     entry += f"  ｜上下文: {snippet}"
                 matches.append(entry)
+            # 每行看一次钟（内层）：单行炸不了的前提下，这条保证"多行累加"不会
+            # 无限跑下去。放在匹配之后、循环末尾，命中不丢。
+            if time.monotonic() > deadline:
+                budget_blown = True
+                break
+        if budget_blown:
+            break
+    if budget_blown:
+        return (
+            f"搜索超过 {_regex_budget():g} 秒仍未跑完（已扫到 {_display_rel(path).as_posix()}，"
+            f"已得 {len(matches)} 条命中）——这个正则太慢，多半是**灾难性回溯**"
+            f"（嵌套量词，如 `(a+)+$`）。换成更具体的模式（避免嵌套量词、用确定性的"
+            f"字符类），或缩小范围（directory/glob）。已找到的命中在下面。\n"
+            + "\n".join(matches[:limits.list_limit(_SEARCH_MAX_MATCHES)])
+        )
     if not matches:
         return (
             f"无匹配：pattern={pattern!r}, directory={directory!r}, glob={glob!r}"
