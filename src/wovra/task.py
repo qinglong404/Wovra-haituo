@@ -547,6 +547,19 @@ class Task:
     # 是否整理完毕、是否分裂，都是一轮一压缩"）：`maintenance._note_per_round` 的判据。
     # 加载期自愈：老会话里只要有任何一轮写成了段落，就按"已经进过水位那一批"认。
     notes_started: bool = False
+    # **本版不认识、但盘上有的顶层键**（2026-09-24 加）：`load` 会把不在
+    # dataclass 里的键丢掉（否则 `cls(**data)` 抛 TypeError），而丢掉是**不可逆**的
+    # ——`save` 写的是 `asdict(self)`，任何一次保存（工具跑完、轮闭合、留痕）都会把
+    # 那些键永久抹掉。实测：一份带本版不认识键的文件，`load` 一次再 `save`，键就没了。
+    #
+    # 留着它做什么：`load → save` **不该销毁自己看不懂的数据**。两种来源都会踩到：
+    # ① 用户手改/别的工具写过；② **更新版本的本程序写过这份文件**（那时本版回退运行
+    # 会把人家新加的状态抹掉）。存这里、`save` 时并回去，往返就无损了。
+    #
+    # **收集必须在"已删字段过滤"之后**（关键，别挪）：`acceptance_criteria` 这类
+    # 从 dataclass 删掉的旧字段也落在"未知键"里，若在过滤前收集、再把它们并回去，
+    # 等于把刚删掉的字段复活——那正是加载期过滤要防的事。
+    unknown_keys: dict = field(default_factory=dict)
     created_at: str = ""
     updated_at: str = ""
 
@@ -792,6 +805,16 @@ class Task:
         # 往后删字段/改字段都不必再回来改加载口。
         known_fields = {f.name for f in dataclass_fields(cls)}
         dropped = sorted(set(data) - known_fields)
+        # 先把"要保留的未知键"抄下来，再从 `data` 里去掉——**顺序是关键**：
+        # 此时 `dropped` 里既有"本版不认识的未来键"、也有"从 dataclass 删掉的旧
+        # 字段"，两者在数据上无法区分。`unknown_keys` 只收**看起来像数据的**：
+        # 删字段的遗留值多是空壳（实测 `acceptance_criteria` 全是 `[]`），而真正
+        # 有内容的未知键才值得留下（空壳留着只是噪声，且会把已删字段的"存在感"
+        # 带回来）。判据用"非空"，不猜字段语义。
+        carried = {
+            key: data[key] for key in dropped
+            if data.get(key) not in (None, "", [], {}, 0, False)
+        }
         for key in dropped:
             data.pop(key, None)
         # **列表元素的类型也要挡**（2026-09-24，外部评审查出）：顶层是对象还不
@@ -818,13 +841,23 @@ class Task:
                 )
         task = cls(**data)
         task._saved_sig = loaded_sig   # "我看到的是哪一版盘"（见 save() 里那段注释）
+        # 把保留下来的未知键挂上（`save` 时并回去，见字段定义处的说明）
+        if carried:
+            task.unknown_keys = carried
         if dropped:
-            task.record(
-                "maintenance",
-                "load：丢弃已删字段的遗留键（"
-                + "、".join(dropped)
-                + "）——字段已从 Task 删除，加载期兼容过滤",
-            )
+            # 痕迹要说清"哪些丢了、哪些留下了"（2026-09-24）：只报"丢弃"会让人
+            # 以为全没了，而其中有内容的那些其实原样留着（下次 save 并回去）。
+            lost = [k for k in dropped if k not in carried]
+            kept = [k for k in dropped if k in carried]
+            detail = "load：已删字段/未知键的加载期过滤——"
+            if lost:
+                detail += f"丢弃空壳（{'、'.join(lost)}）"
+            if kept:
+                detail += ("；" if lost else "") + (
+                    f"**保留有内容的未知键**（{'、'.join(kept)}）"
+                    "，save 时原样并回（本版不认识的数据不该被销毁）"
+                )
+            task.record("maintenance", detail)
             task.save()
         # Agent ID 体系迁移（2026-09-12 用户拍板：主 agent = `Main`，顶层域
         # `A`、`B`、`C`…——旧体系把主 agent 占成 `A`，顶层域只能是 `A-1`，
@@ -1006,10 +1039,18 @@ class Task:
         """
         directory = TASKS_ROOT / self.id
         directory.mkdir(parents=True, exist_ok=True)
+        # **保留下来的未知键要并回顶层**（2026-09-24）：`asdict(self)` 只会写出
+        # dataclass 的字段，这些键不在其中——不并回去就等于"load 收进来、save 丢掉"，
+        # 白留（见字段定义处的说明：往返不该销毁自己看不懂的数据）。
+        # 位置在 `asdict` **之后**：它们不是本类的字段，只能补在顶层字典上。
+        payload = asdict(self)
+        extra = payload.pop("unknown_keys", None) or {}
+        if isinstance(extra, dict):
+            for key, value in extra.items():
+                # 本版新长出来的同名字段以本版为准（不能被历史残值盖回去）
+                payload.setdefault(key, value)
         # 兜底清洗：任何环节漏掉代理字符，落盘前最后一道闸
-        data = sanitize_surrogates(
-            json.dumps(asdict(self), ensure_ascii=False, indent=2)
-        )
+        data = sanitize_surrogates(json.dumps(payload, ensure_ascii=False, indent=2))
         report = sanitize_surrogates(self._render_report())
         with _save_lock(self.id):
             _write_atomic(directory / "task.json", data)

@@ -141,8 +141,72 @@ def test_load_rejects_wrong_element_types_as_value_error(monkeypatch, tmp_path, 
     assert field in str(info.value), str(info.value)
 
 
-def test_create_and_save_load_roundtrip(monkeypatch, tmp_path):
+def test_unknown_keys_with_content_survive_a_load_save_roundtrip(monkeypatch, tmp_path):
+    """`load → save` 不该**销毁自己看不懂的数据**（2026-09-24 加）。
+
+    两种来源都会踩到：① 用户手改/别的工具写过这份文件；② **更新版本的本程序**
+    写过它（本版回退运行会把人家新加的状态抹掉）。丢掉的时机是任何一次保存——
+    `save` 写的是 `asdict(self)`，本版不认识的顶层键一个都不会被写出来。实测反例：
+    带 `future_feature` 的文件 `load` 一次再 `save`，键就没了、且无备份。
+
+    空壳（`[]`/`""`/`None`/`0`）**不保留**：它们是删字段的遗留值（实测
+    `acceptance_criteria` 全是 `[]`），留着只是噪声，还会把已删字段的"存在感"带回来。
+    """
     _use_tmp_root(monkeypatch, tmp_path)
+    task = Task.create(goal="g")
+    task.save()
+    path = tmp_path / task.id / "task.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.update({
+        "future_feature": {"enabled": True, "threshold": 0.7},   # 有内容 → 留
+        "another_new_thing": "有内容",                            # 有内容 → 留
+        "acceptance_criteria": [],                                # 空壳 → 丢
+        "legacy_thing": "",                                       # 空壳 → 丢
+    })
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    loaded = Task.load(task.id)
+    loaded.record("user_input", "顺便记一条")   # 触发一次真实保存
+    loaded.save()
+
+    after = json.loads(path.read_text(encoding="utf-8"))
+    assert after["future_feature"] == {"enabled": True, "threshold": 0.7}, after
+    assert after["another_new_thing"] == "有内容", after
+    assert "acceptance_criteria" not in after, after.keys()
+    assert "legacy_thing" not in after, after.keys()
+    # 承载字段本身不该出现在文件里（它不是数据，是搬运的容器）
+    assert "unknown_keys" not in after, after.keys()
+    # 本版字段照常生效（没被未知键那份影响）
+    assert after["goal"] == "g" and after["id"] == task.id
+
+    # 幂等：再走一圈也稳定（不会因为"保留"而越积越多或反复留痕）
+    again = Task.load(task.id)
+    again.save()
+    after2 = json.loads(path.read_text(encoding="utf-8"))
+    assert after2["future_feature"] == after["future_feature"], after2["future_feature"]
+    assert set(after2) == set(after), (set(after2) ^ set(after))
+
+
+def test_unknown_keys_never_override_a_real_field(monkeypatch, tmp_path):
+    """历史残值不许盖掉本版真字段（同日）：`setdefault` 而非覆盖。"""
+    _use_tmp_root(monkeypatch, tmp_path)
+    task = Task.create(goal="g")
+    task.save()
+    path = tmp_path / task.id / "task.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["goal"] = "被手改成别的目标"
+    data["stale_but_named_like_new"] = "真：本版没有这个字段"
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    loaded = Task.load(task.id)
+    assert loaded.goal == "被手改成别的目标"      # 真字段照读（不是被挡）
+    loaded.goal = "本版写的目标"
+    loaded.save()
+    after = json.loads(path.read_text(encoding="utf-8"))
+    assert after["goal"] == "本版写的目标", after["goal"]
+    assert after["stale_but_named_like_new"] == "真：本版没有这个字段"
+
+
 
     task = Task.create(
         goal="测试目标",
@@ -946,9 +1010,14 @@ def test_load_drops_removed_field_keys(monkeypatch, tmp_path):
     assert loaded.goal == "g"
     assert not hasattr(loaded, "acceptance_criteria")
     assert any(
-        "丢弃已删字段" in e.get("detail", "")
+        "加载期过滤" in e.get("detail", "")
         for e in loaded.history if e.get("kind") == "maintenance"
-    )
-    # 落盘生效：重新读盘后 JSON 里不再有这些键
-    raw = _json.loads((tmp_path / task.id / "task.json").read_text(encoding="utf-8"))
-    assert "acceptance_criteria" not in raw and "some_future_field" not in raw
+    ), loaded.history
+    # **有内容的未知键要留住、空壳丢掉**（2026-09-24 改）：`acceptance_criteria`
+    # 是空壳（`[]`）→ 丢；`some_future_field` 有内容 → 往返保留（`load → save`
+    # 不该销毁自己看不懂的数据，见 `Task.unknown_keys`）。
+    loaded.save()
+    after = _json.loads(path.read_text(encoding="utf-8"))
+    assert "acceptance_criteria" not in after, after.keys()
+    assert after.get("some_future_field") == {"x": 1}, after.get("some_future_field")
+    assert "unknown_keys" not in after, "承载字段本身不该写进文件"
