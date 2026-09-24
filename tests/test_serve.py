@@ -2491,3 +2491,30 @@ def test_cli_leftover_row_is_readable_by_the_consumer(tmp_path, monkeypatch):
     assert rows, f"没落账：{fresh.history}"
     assert "round=3" in rows[0]["detail"], rows[0]["detail"]
     assert serve.parse_usage_row(rows[0]["detail"]) is not None, rows[0]["detail"]
+
+
+def test_cancel_wakes_a_waiting_ask(server):
+    """⏹ 终止要能**叫醒"等用户回答"的那个 wait**（2026-09-24，外部评审查出）。
+
+    原先 `/cancel` 只置 `job["cancel"]=True`，而那个标志只在**检查点**被读
+    （步边界、流分片间、子进程轮询）——"等用户回答/审批"是阻塞在
+    `ev.wait(_ask_timeout())` 上的，**不看**这个标志。于是用户按 ⏹ 后前端显示
+    "已终止"，**轮线程却还卡着**，最长等到问用户超时（默认 1800 秒 = 30 分钟）。
+    """
+    import threading
+
+    serve._JOBS["jcancel"] = {
+        "job_id": "jcancel", "task_id": "s1", "status": "running",
+        "live": [], "_ev": threading.Event(),
+    }
+    try:
+        ev = serve._JOBS["jcancel"]["_ev"]
+        assert not ev.is_set()
+        code, body = _get(server + "/api/jobs/jcancel/cancel", method="POST", body={})
+        assert code == 200 and body["ok"] is True
+        assert serve._JOBS["jcancel"]["cancel"] is True
+        assert ev.is_set(), (
+            "取消没叫醒等回答的 wait——轮线程会一直卡到问用户超时（默认 30 分钟）"
+        )
+    finally:
+        serve._JOBS.pop("jcancel", None)

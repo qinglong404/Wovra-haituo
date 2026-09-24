@@ -226,3 +226,58 @@ def test_run_command_child_stdin_is_devnull(monkeypatch):
     assert captured.get("env", {}).get(
         tools_module.safety.NONINTERACTIVE_ENV
     ) == "1"
+def test_keyboard_interrupt_still_kills_the_child_tree(tmp_path, monkeypatch):
+    """Ctrl+C 中断本轮时**必须收掉前台命令的子进程**（2026-09-24，外部评审查出）。
+
+    协作式中断（网页 ⏹）走 abort 标志，轮询看得见；而 **CLI 的 Ctrl+C** 是在
+    `proc.wait()` 里直接抛 `KeyboardInterrupt`——原先异常穿透整个循环，
+    `_kill_process_tree` **一句都不执行**，子进程成活孤儿（实测：Ctrl+C 后
+    `PING.EXE` 仍在）。进程组免疫 Ctrl+C 的本意是"中断对话不带走**后台**任务"，
+    而 `run_command` 是**前台**命令，中断本轮就该收掉它。
+
+    **子进程 pid 由它自己写进文件**（不去 patch `subprocess.Popen`）：那条路会
+    连 `taskkill`/`tasklist` 内部起的进程一起拦下来，观察到的是一堆无关 pid
+    （本测试第一版就这么写错了，被 revert-验证照出来）。
+    """
+    import os as _os
+    import subprocess
+    import sys as _sys
+    import time as _time
+
+    from wovra import tools as tools_module
+    from wovra.cli.session import _process_alive
+    from wovra.tools import abort as abort_module, safety
+
+    monkeypatch.setattr(safety, "PROJECT_ROOT", tmp_path)
+    safety.bind_workspace(str(tmp_path))
+    monkeypatch.setenv(safety.NONINTERACTIVE_ENV, "1")
+
+    from wovra.tools import run_command
+
+    def _boom():
+        raise KeyboardInterrupt          # 等价于 Ctrl+C 穿透到轮询里
+
+    monkeypatch.setattr(abort_module, "abort_requested", _boom)
+
+    pid_file = tmp_path / "child.pid"
+    script = (f"import os,time; open(r'{pid_file}','w').write(str(os.getpid())); "
+              f"time.sleep(20)")
+    command = f'"{_sys.executable}" -c "{script}"'
+
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            run_command(command, timeout=30)
+    finally:
+        safety.unbind_workspace()
+
+    assert pid_file.exists(), "测试前提不成立：子进程没起来（没写出 pid）"
+    child_pid = int(pid_file.read_text(encoding="utf-8"))
+    for _ in range(30):                  # 最多等 3 秒让它退
+        if not _process_alive(child_pid):
+            break
+        _time.sleep(0.1)
+    alive = _process_alive(child_pid)
+    if alive:                            # 兜底清理，别留给下一条用例
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(child_pid)],
+                       capture_output=True)
+    assert not alive, f"Ctrl+C 后子进程还活着（孤儿，pid {child_pid}）"

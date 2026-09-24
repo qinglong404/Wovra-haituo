@@ -515,6 +515,13 @@ def _execute_turn(job_id: str, task_id: str, content: str) -> None:
                           "choices": choices or [], "multi": bool(multi)}
         got = ev.wait(_ask_timeout())
         job["pending"] = None
+        # **被终止叫醒 ≠ 用户答了**（2026-09-24）：`/cancel` 会 `ev.set()` 把这里
+        # 叫醒（否则轮线程要卡到问用户超时，默认 30 分钟）。但那时 `ev.wait()`
+        # 同样返回 True——不区分的话，确认闸门会把"被终止"当成"用户点了确定"。
+        # 现在按 cancel 标志如实回报 got=False，让消费方走"没回答"那条保守分支
+        # （确认类默认拒绝），随后轮在下一个检查点抛 KeyboardInterrupt 收成开放轮。
+        if job.get("cancel"):
+            return (state.get("answer") or ""), False
         return (state.get("answer") or ""), got
 
     def web_ask_user(question: str, choices: str = "", multi: bool = False) -> str:
@@ -2379,6 +2386,16 @@ class _Handler(BaseHTTPRequestHandler):
             if job["status"] not in ("queued", "running"):
                 return self._json({"error": "该作业已结束"}, 409)
             job["cancel"] = True
+            # **必须同时叫醒"等用户回答/确认"的那个 wait**（2026-09-24，外部评审查出）：
+            # `job["cancel"]` 只在**检查点**被读（步边界、流分片间、子进程轮询），
+            # 而"等用户回答/审批"是阻塞在 `ev.wait(_ask_timeout())` 上的——那个 wait
+            # 不看 cancel 标志。于是用户按 ⏹ 后前端显示"已终止"，**轮线程却还卡着**，
+            # 最长等到问用户超时（默认 1800 秒 = 30 分钟）。
+            # 叫醒之后 `_wait` 返回 got=False → 按"用户没回答"收口（确认类默认拒绝），
+            # 随后轮走到下一个检查点就抛 KeyboardInterrupt、正常收成开放轮。
+            _ev = job.get("_ev")
+            if _ev is not None:
+                _ev.set()
             return self._json({"ok": True})
         ma = re.fullmatch(r"/api/jobs/([^/]+)/answer", path)
         if ma:

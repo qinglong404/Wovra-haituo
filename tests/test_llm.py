@@ -117,3 +117,26 @@ def test_bad_param_still_recognized():
     assert _is_bad_param(Exception("unsupported parameter: thinking"))
     assert _is_bad_param(Exception("422 Unprocessable: extra_body is not supported"))
     assert _is_bad_param(Exception("unknown parameter: reasoning"))
+
+
+def test_missing_key_raises_LLMConfigError_not_bare_RuntimeError(monkeypatch):
+    """没配密钥要抛 `LLMConfigError`（2026-09-24，外部评审查出）。
+
+    CLI 的 `main()` 只捕 `LLMConfigError`，而 `LLMConfigError` 本身是
+    `RuntimeError` 的子类——原先这里抛**父类**，捕获点抓不到，于是"没配密钥"这件
+    **最常见的新手事故**以**整屏 traceback** 交付（文案写得挺好，只是被包在堆栈里）。
+    """
+    from wovra.llm import LLM, LLMConfigError
+
+    # 清掉所有可能提供密钥的来源
+    for var in ("Wovra_API_KEY", "WOVRA_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr("wovra.llm._load_dotenv_keys", lambda: None, raising=False)
+
+    with pytest.raises(LLMConfigError) as info:
+        LLM()
+    # 文案要能指路（用户照着就能修）
+    msg = str(info.value)
+    assert "Wovra_API_KEY" in msg and ".env" in msg, msg
+    # 且它确实仍是 RuntimeError 的子类（别把既有捕获点弄坏）
+    assert isinstance(info.value, RuntimeError)

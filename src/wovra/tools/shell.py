@@ -212,30 +212,45 @@ def run_command(command: str, timeout: int | None = None) -> str:
         # 停止本轮要能**立刻**生效（2026-09-16 用户实测：命令跑着时点停止，界面
         # 一直"停止中"，非得等命令自己跑完）。所以不再一把 `wait(wait)` 到底，而是
         # 短轮询：每轮问一次工具层的协作式中断标记，置真就整树强杀收摊。
+        #
+        # **整段包 try/finally 兜底杀树**（2026-09-24，外部评审查出）：上面那条
+        # 协作式中断走的是**网页 ⏹**（置 abort 标志，轮询看得见）；而 **CLI 的
+        # Ctrl+C** 是在 `proc.wait()` 里直接抛 `KeyboardInterrupt`——异常穿透整个
+        # 循环，`_kill_process_tree` **一句都不会执行**，子进程成活孤儿（实测：
+        # Ctrl+C 后 `PING.EXE` 仍在）。进程组免疫 Ctrl+C（见上面的 creationflags）
+        # 本意是"用户中断对话不带走后台任务"，但 `run_command` 是**前台**命令，
+        # 中断本轮就该把它收掉。finally 覆盖所有退出路径（中断/异常/正常返回），
+        # 已在别处杀过的再杀一次是幂等的。
         deadline = time.monotonic() + wait
-        while True:
-            if abort.abort_requested():
-                _kill_process_tree(proc.pid)
+        try:
+            while True:
+                if abort.abort_requested():
+                    _kill_process_tree(proc.pid)
+                    try:
+                        proc.wait(timeout=5)  # 整树已灭，这只是兜底限时
+                    except subprocess.TimeoutExpired:
+                        pass
+                    return (f"命令已被中止（用户停止本轮，整树已强杀）：{command[:200]}\n"
+                            f"输出未回显；需要重跑请在新的一轮里再发起。")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    _kill_process_tree(proc.pid)
+                    try:
+                        proc.wait(timeout=5)  # 整树已灭，这只是兜底限时
+                    except subprocess.TimeoutExpired:
+                        pass
+                    return (f"命令执行失败（超时 {wait} 秒被强制终止）：{command[:200]}\n"
+                            + _partial_output_note(out_f, err_f))
                 try:
-                    proc.wait(timeout=5)  # 整树已灭，这只是兜底限时
+                    proc.wait(timeout=min(_ABORT_POLL_SECONDS, remaining))
+                    break
                 except subprocess.TimeoutExpired:
-                    pass
-                return (f"命令已被中止（用户停止本轮，整树已强杀）：{command[:200]}\n"
-                        f"输出未回显；需要重跑请在新的一轮里再发起。")
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+                    continue
+        finally:
+            # 还活着就整树收掉（正常结束的这里 poll() 非 None，是空操作）。
+            # 覆盖 Ctrl+C / 任何异常穿透——那正是原先漏掉的那条路。
+            if proc.poll() is None:
                 _kill_process_tree(proc.pid)
-                try:
-                    proc.wait(timeout=5)  # 整树已灭，这只是兜底限时
-                except subprocess.TimeoutExpired:
-                    pass
-                return (f"命令执行失败（超时 {wait} 秒被强制终止）：{command[:200]}\n"
-                        + _partial_output_note(out_f, err_f))
-            try:
-                proc.wait(timeout=min(_ABORT_POLL_SECONDS, remaining))
-                break
-            except subprocess.TimeoutExpired:
-                continue
 
         out_f.seek(0)
         err_f.seek(0)

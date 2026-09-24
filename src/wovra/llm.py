@@ -206,7 +206,13 @@ class LLM:
         self._provider = {}
         _key, _base, _timeout = self._resolve()
         if not _key:
-            raise RuntimeError(
+            # **必须是 `LLMConfigError` 而不是裸 `RuntimeError`**（2026-09-24，
+            # 外部评审查出）：CLI 的 `main()` 只捕 `LLMConfigError`，而
+            # `LLMConfigError` 本身就是 `RuntimeError` 的子类——这里抛**父类**，
+            # 捕获点抓不到，于是"没配密钥"这件**最常见的新手事故**以**整屏
+            # traceback** 交付（文案其实写得挺好，只是被包在堆栈里）。
+            # 抛对的类型，用户看到的就是那一句话。
+            raise LLMConfigError(
                 "未配置 API 密钥。请在项目根目录 .env 中填写 Wovra_API_KEY，"
                 "或在配置页添加一个模型渠道商，也可以 LLM(api_key=...) 传入。"
             )

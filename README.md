@@ -401,18 +401,22 @@ hits reconciled line by line:
 
 | Command | What it does |
 |---|---|
-| `wovra run "<goal>"` | one-shot task (finishes settlement/split before exiting) |
-| `wovra chat [id]` | interactive session (input history, status bar, local commands) |
+| `wovra run <id> ["<instruction>"]` | advance an **existing** session by one turn (finishes settlement/split before exiting); the instruction is optional — omit it and the AI continues on its own. To start a new session use `wovra chat` |
+| `wovra chat [id]` | interactive session (input history, status bar, local commands); with no id it creates a new session |
 | `wovra list` · `wovra report <id>` · `wovra maint <id>` | list sessions · human-view report · maintenance ledger |
 | `wovra serve [--port N]` | start the Web UI |
 | `wovra delete <id>` | delete a session (and its local data) |
 | `wovra views ["<domain>"] [id]` | per-domain view material dump: with no domain it lists every domain (block counts, hit rounds, ownership); with one it prints that domain's material. The runtime no longer reassembles per domain under V4 — this is for inspecting history |
 
 Inside a session, **local commands** (`/` or `\` prefix, zero model cost): `/c`·`\c` **resume**
-the most recent open round (no new message injected), `/report`, `/todo`, `/maint`, `/bg`, `/help`.
+the most recent open round (no new message injected; a round that ended in `failed` can also be
+resumed), `/report`, `/todo`, `/maint`, `/undo` (undo the last open round), `/bg`, `/help`.
 `Ctrl+C` exits at the prompt and interrupts the running round otherwise (the round stays open and
-can be resumed). `approve` (ask before sensitive operations) / `auto` (let everything through,
-good for unattended runs) switches the safety mode.
+can be resumed).
+
+The **approve / auto** safety toggle lives in the Web UI (`wovra serve`), not as a CLI command —
+the CLI always runs in approve mode. In the Web UI, `approve` asks before sensitive operations
+while `auto` lets everything through (useful for unattended runs).
 
 ## Tooling and safety
 
