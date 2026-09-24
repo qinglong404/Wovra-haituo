@@ -2381,6 +2381,14 @@ class _MaintenanceMixin:
         用户口径（2026-09-17）："就地新建……它做完再补上自己的职责描述＋这轮整理"。它若忘了调
         `update_responsibility`，条目就一直是占位名——这里在轮闭合处兜底：拿它这一轮的段落
         （有产物的那条）当职责，并留痕写明这是**自动补的**（它自己没写）。
+
+        **顺带把 `status` 校准**（2026-09-24，外部评审查出）：`_spawn_agent` 建条目时
+        写死 `status="active"`，而**唯一会改它的** `split_lifecycle.apply_status` 只处理
+        "分域产物里点到名的域"——就地新建的 agent 不在其中。于是**它若此后一轮都没干
+        （路由没走它），条目永远停在 `active`**：自称在干活、实际什么也没做（实测复现）。
+        判据与 `apply_status` 同一条：**该域名下有命中轮 → active，否则 dormant**
+        （`split_lifecycle` 模块 docstring 明写"材料事实"）——这里只是把同一条判据用到
+        被漏掉的那条创建路径上。
         """
         if self.task is None or not round_:
             return
@@ -2390,6 +2398,23 @@ class _MaintenanceMixin:
                 continue
             if int(entry.get("spawned_at") or 0) > seq:
                 continue
+            # **status 校准**（先做，与有没有段落无关）：按"它名下有没有轮"重算。
+            # 有轮 = 它真接着活干过 → active；没有 = 建了没派上用场 → dormant。
+            # 这与 apply_status 同判据，故两边不会给出不同答案。
+            view_id = str(entry.get("id") or "")
+            has_round = any(
+                str((r or {}).get("active_view") or "") == view_id
+                for r in (self.rounds or [])
+            )
+            want = "active" if has_round else "dormant"
+            if view_id and entry.get("status") != want:
+                was = entry.get("status")
+                entry["status"] = want
+                self.task.record(
+                    "maintenance",
+                    f"新建域状态校准：{view_id} {was} → {want}"
+                    f"（{'名下有轮' if has_round else '名下没有任何轮'}）",
+                )
             sentence = str((note_module.note_segments(round_) or [{}])[0].get("sentence") or "")
             if not sentence:
                 continue

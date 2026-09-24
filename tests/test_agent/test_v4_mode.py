@@ -953,6 +953,39 @@ def test_spawned_agent_gets_its_duty_from_its_own_round(monkeypatch, tmp_path):
     assert any("自动补职责" in str(h.get("detail")) for h in task.history)
 
 
+def test_spawned_agent_status_is_reconciled_with_its_rounds(monkeypatch, tmp_path):
+    """就地新建的域，`status` 要按"它名下有没有轮"校准（2026-09-24，外部评审查出）。
+
+    `_spawn_agent` 建条目时写死 `status="active"`，而**唯一会改它的**
+    `split_lifecycle.apply_status` 只处理"分域产物里点到名的域"——就地新建的
+    不在其中。于是它若此后一轮都没干（路由没走它），条目**永远停在 active**：
+    自称在干活、实际什么也没做。
+
+    判据与 `apply_status` 同一条：**名下有命中轮 → active，否则 dormant**。
+    """
+    agent, task = _agent(monkeypatch, tmp_path, _rounds_with_file("a.py"))
+    agent.context_mode = "managed"
+    round_ = {"seq": 9, "active_view": "Main", "events": [], "route_hops": 0}
+    agent.rounds = [round_]
+    agent.current_round = round_
+    agent.route_to(agent="new", reason="收尾这摊活")
+    entry = next(e for e in task.registry if e["id"] == "A")
+    assert entry["status"] == "active"          # 建的时候是 active（接手本轮，合理）
+
+    # ① 它名下**没有**任何轮 → 应校准为 dormant（否则永远自称在干活）
+    agent._fill_spawned_agent_duties(round_)
+    assert entry["status"] == "dormant", (
+        f"建了没派上用场的域还自称 active：{entry['status']}"
+    )
+    assert any("新建域状态校准" in str(h.get("detail")) for h in task.history), \
+        "校准要留痕（不然不知道为什么变了）"
+
+    # ② 它名下**有**轮 → 保持/回到 active（两边判据一致）
+    round_["active_view"] = "A"
+    agent._fill_spawned_agent_duties(round_)
+    assert entry["status"] == "active", entry["status"]
+
+
 def test_serve_meta_exposes_awaiting_user(monkeypatch):
     """`awaiting_user` 上屏：serve 的轮元数据要把它透出去（前端据此渲染 ⏳ 行）。"""
     from wovra import serve as serve_module
@@ -1411,3 +1444,37 @@ def test_close_round_recomputes_view_observations(monkeypatch, tmp_path):
     agent._open_or_reuse_round("干活")
     agent.close_round()
     assert calls, "close_round 没有重算观测量（折档/回落后界面会一直显示旧数）"
+
+
+def test_prompt_does_not_contradict_itself_about_asking(monkeypatch):
+    """「开工前问清楚」与「不要做一半回来问」不许互相打架（2026-09-24）。
+
+    原文两句话挨着：①"先把细节问清楚、把范围收敛定死"、②"不要做一半回来问"
+    ——模型读到的是一条**自相矛盾**的要求（问了就违反②、不问就违反①），只能
+    各轮随机选一条，表现为"有时该问不问、有时做一半回来问"。
+    修法是把边界写死：**问只在开工前那一次**（一次问全），开工后真做不下去
+    用 `todo(defer_check)` 挂起、把其余做完再交代。
+    """
+    from wovra.cli.prompt import _system_prompt
+
+    text = _system_prompt("managed", "pre")
+    # 边界必须写明（否则又是"两句话都对、模型自己选"）
+    assert "一次问全" in text, "没说清'问'只该发生在开工前那一次"
+    assert "不许空手回来问" in text, "没把'开工后怎么做'接上"
+    assert "defer_check" in text, "没给'做不下去时'的正确出口"
+    # 原冲突句要已被替换掉
+    assert "先把细节问清楚" not in text, "旧的冲突措辞还在"
+
+
+def test_visual_acceptance_criterion_is_executable(monkeypatch):
+    """视觉验收判据要**模型做得到**（2026-09-24，外部评审查出）。
+
+    原句要求「E2E 检查**像素亮度**/配色」，而模型拿到的是图、不是像素数值——
+    那条判据它执行不了，只能含糊地"看过就算了"（等于没有判据）。换成它能真做的：
+    `screenshot` 看主体区域、`page_text` 核关键文字。
+    """
+    from wovra.cli.prompt import _system_prompt
+
+    text = _system_prompt("managed", "pre")
+    assert "像素亮度" not in text, "那条模型做不到的判据还在"
+    assert "page_text" in text and "不是纯黑/纯白" in text, text[-400:]
