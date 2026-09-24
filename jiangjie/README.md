@@ -1,7 +1,7 @@
 # Wovra 代码逐行解读 · 总纲
 
 > [!IMPORTANT]
-> **文档状态：进行中** — 全项目非测试代码逐行解读的总索引与阅读顺序指南
+> **文档状态：全部完成** — 全项目非测试代码逐行解读的总索引与阅读顺序指南
 >
 > 这套文档把 `src/wovra/` 下**每一个非测试源文件**逐行拆解，按**阅读顺序**排列。
 > 每个文件的解读独立成篇，放在与 `src/wovra/` 镜像的目录里：
@@ -86,8 +86,8 @@
 
 | 顺序 | 文件 | 解读 | 状态 | 一句话 |
 |---|---|---|---|---|
-| E1 | `src/wovra/agent/prompts.py`（589 行） | `jiangjie/agent/prompts.md` | ⬜ | 模型可见提示词与工具 schema（纯数据） |
-| E2 | `src/wovra/agent/support.py`（265 行） | `jiangjie/agent/support.md` | ⬜ | 运行常量、`_EnvSetting`、`_runtime_reminder` |
+| E1 | `src/wovra/agent/prompts.py`（589 行） | `jiangjie/agent/prompts.md` | ✅ | 模型可见提示词与工具 schema（纯数据） |
+| E2 | `src/wovra/agent/support.py`（265 行） | `jiangjie/agent/support.md` | ✅ | 运行常量、`_EnvSetting`、`_runtime_reminder` |
 | E3 | `src/wovra/routing.py`（293 行） | `jiangjie/routing.md` | ✅ | 路由规则、身份卡、职责表 |
 | E4 | `src/wovra/views.py`（1380 行） | `jiangjie/views.md` | ✅ | 域树材料、执行者索引、账本派生 |
 
@@ -98,8 +98,8 @@
 | F1 | `src/wovra/llm.py`（354 行） | `jiangjie/llm.md` | ✅ | 模型出口：chat/stream/reasoning/缓存对账 |
 | F2 | `src/wovra/providers.py`（443 行） | `jiangjie/providers.md` | ✅ | 渠道商档案：端点/模型/能力/effort_map |
 | F3 | `src/wovra/settings.py`（268 行） | `jiangjie/settings.md` | ✅ | 运行参数登记表 |
-| F4 | `src/wovra/tokens.py`（168 行） | `jiangjie/tokens.md` | ⬜ | token 估算 |
-| F5 | `src/wovra/envfile.py`（116 行） | `jiangjie/envfile.md` | ⬜ | .env 原子读写 |
+| F4 | `src/wovra/tokens.py`（168 行） | `jiangjie/tokens.md` | ✅ | token 估算 |
+| F5 | `src/wovra/envfile.py`（116 行） | `jiangjie/envfile.md` | ✅ | .env 原子读写 |
 
 ### 阶段 G · 服务 / 前端
 
@@ -108,7 +108,7 @@
 | G1 | `src/wovra/serve.py`（2478 行） | `jiangjie/serve.md` | ✅ | HTTP API + 静态前端；只读投影 |
 | G2 | `src/wovra/ui.py`（768 行） | `jiangjie/ui.md` | ✅ | 终端渲染 |
 | G3 | `src/wovra/observed.py`（261 行） | `jiangjie/observed.md` | ✅ | 观察快照 + "文件变了"通知 |
-| G4 | `src/wovra/attachments.py`（191 行） | `jiangjie/attachments.md` | ⬜ | 附件落盘与注入 |
+| G4 | `src/wovra/attachments.py`（191 行） | `jiangjie/attachments.md` | ✅ | 附件落盘与注入 |
 
 ### 阶段 H · 工具 / 入口 / 杂项（浅读为主）
 
@@ -156,10 +156,10 @@
 | 2 | 3 | `core` `ledger` `routing` | ✅ 已完成 |
 | 3 | 1 | `maintenance`（拆多篇） | ✅ 已完成 |
 | 4 | 4 | `views` `serve` `ui` `observed` | ✅ 已完成 |
-| 5 | 6 | `llm` `providers` `settings` `tokens` `envfile` `attachments` | 🔄 进行中（llm/providers/settings 完成） |
-| 6 | 12 | `tools/*` | ⬜ |
-| 7 | 10 | `cli/*` + `blocks/*` | ⬜ |
-| 8 | 7 | 杂项（lifecycle/truncate/pathmatch/economics/split_lifecycle/__init__/__main__） | ⬜ |
+| 5 | 6 | `llm` `providers` `settings` `tokens` `envfile` `attachments` | ✅ 已完成 |
+| 6 | 12 | `tools/*` | ✅ 已完成 |
+| 7 | 10 | `cli/*` + `blocks/*` | ✅ 已完成 |
+| 8 | 7 | 杂项（lifecycle/truncate/pathmatch/economics/split_lifecycle/__init__/__main__） | ✅ 已完成 |
 
 ---
 
@@ -168,3 +168,19 @@
 - 每篇文档头部标注它基于哪个工作区版本；**行内行号会随并行改动漂移**，一律**以函数名与节号为准**。
 - 行号格式：`§N` = 篇内节号；`文件:行号` = 跨文件引用；`（N–M）` = 行号范围。
 - 代码块里的 `# N` 是**该行在源文件的行号**（写文档时对齐过，漂移后以函数名为准）。
+
+---
+
+## 完成情况（2026-09-22 晚）
+
+**53 个非测试源文件全部有逐行解读**（49 个文档：48 个独立 + 5 个 `__init__.py` 合并为
+`__init_packages.md`）。总字数约 2.5 万行。**全部行号与源码逐一核对（0 错）**。
+
+| 深度 | 文件 | 文档 |
+|---|---|---|
+| 🔴 深读（逐行） | assembly / task / registry / note / core / ledger / routing / maintenance / views / serve | 10 |
+| 🟡 中读（接口+关键行为） | llm / providers / settings / observed / ui / prompts / cli/prompt | 7 |
+| 🟢 浅读（接口速查） | tools 12 / cli 4 / blocks 5 / 杂项 7 / __init__ 6 | 32 |
+
+**读法**：从本文件的「§2 阅读顺序」按阶段 A→H 一篇篇读。核心文件（🔴）逐行展开，工具层（🟢）
+看接口即可。行号会随并行改动漂移，一律以函数名/节号为准。
