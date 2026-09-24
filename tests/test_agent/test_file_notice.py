@@ -168,19 +168,24 @@ def test_stale_detection_is_per_agent(tmp_path, monkeypatch):
     ws = _workspace(tmp_path, monkeypatch)
     f = ws / "a.py"
     f.write_text("v1\n", encoding="utf-8")
-    safety_module.bind_agent("A")
-    files_module._observe_file(f)                 # A 看到的还是 v1
+    try:
+        safety_module.bind_agent("A")
+        files_module._observe_file(f)                 # A 看到的还是 v1
 
-    f.write_text("v2\n", encoding="utf-8")        # 别人改了
-    _bump_mtime(f)                                # 见 helper：紧邻两次写入同 mtime
-    safety_module.bind_agent("B")
-    files_module._observe_file(f)                 # B 现在观察的是 v2
+        f.write_text("v2\n", encoding="utf-8")        # 别人改了
+        _bump_mtime(f)                                # 见 helper：紧邻两次写入同 mtime
+        safety_module.bind_agent("B")
+        files_module._observe_file(f)                 # B 现在观察的是 v2
 
-    safety_module.bind_agent("A")
-    assert files_module._stale_error(f) is not None      # A 仍应见过期（旧实现这里是 None）
-    safety_module.bind_agent("B")
-    assert files_module._stale_error(f) is None          # B 是新鲜的
-    safety_module.bind_agent("")
+        safety_module.bind_agent("A")
+        assert files_module._stale_error(f) is not None  # A 仍应见过期（旧实现这里是 None）
+        safety_module.bind_agent("B")
+        assert files_module._stale_error(f) is None      # B 是新鲜的
+    finally:
+        # **必须 finally**（2026-09-24）：binding 是 thread-local，断言中途失败
+        # 会把 "A" 残留给后续测试（它参与观察快照的键）——表现为"单跑绿、整套
+        # 偶尔红"的顺序依赖。conftest 已加 autouse 兜底，这里再自己收一次。
+        safety_module.bind_agent("")
 
 
 def test_write_log_keeps_records_from_concurrent_writers(tmp_path, monkeypatch):

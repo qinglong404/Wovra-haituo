@@ -61,3 +61,20 @@ def _isolate_workspace_binding():
     safety_module.unbind_workspace()
     yield
     safety_module.unbind_workspace()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_agent_binding():
+    """每测试清掉**线程绑定的 agent 名**（2026-09-24 加）。
+
+    与上面那条同一根因、同一类泄漏：`safety._AGENT` 也是 `threading.local()`，
+    而它参与**文件观察快照的键**（`files._registry_key` = 工作区 + agent + 路径）。
+    有测试绑过 agent（如 `test_file_notice.py`）之后**中途失败**，残留的 agent 名
+    就会让后续测试的观察快照落到别人的键上——表现为"单跑绿、整套跑偶尔红"的
+    顺序依赖（本套测试此前抓到过一个这类 flake）。
+
+    处置与工作区那条对称：前后各清一次，绑定只在测试内部有效。
+    """
+    safety_module.bind_agent("")
+    yield
+    safety_module.bind_agent("")
