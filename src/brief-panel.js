@@ -98,7 +98,7 @@
         showStatus('正在生成洽谈简报…');
         const r = await fetch('/api/meeting-brief', {
           method:'POST', headers:{'Content-Type':'application/json','x-haitop-access-code':secret.value},
-          body:JSON.stringify({mail}), signal:AbortSignal.timeout(26000)
+          body:JSON.stringify({mail}), signal:AbortSignal.timeout(39000)
         });
         const data = await r.json();
         if (!r.ok) throw new Error(data.error ?? '在线生成失败。');

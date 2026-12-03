@@ -1,8 +1,8 @@
-// HaipTop's own case model. See README for the Wovra design reference.
+// HaiTop's own case model. See README for the Wovra design reference.
 export const sampleMail = [
   '主题：前海智慧园区项目洽谈',
   '发件人：云枢科技 王倩',
-  '候选时间：12月8日 14:00–15:00',
+  '候选时间：11月12日 14:00–16:00',
   '地点：深圳，云枢科技会议室',
   '议题：技术接口分工、交付范围、商务报价',
   '需准备：系统架构图、同类案例、初步报价表',
@@ -11,7 +11,7 @@ export const sampleMail = [
 export const revisedMail = [
   '主题：前海智慧园区项目洽谈改期',
   '发件人：云枢科技 王倩',
-  '候选时间：12月9日 10:00–11:00',
+  '候选时间：11月13日 10:00–11:00',
   '地点：深圳，云枢科技会议室',
   '议题：技术接口分工、交付范围、商务报价',
   '需准备：系统架构图、同类案例、初步报价表',
