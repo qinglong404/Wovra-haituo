@@ -1,0 +1,45 @@
+#haitop-brief-launch{position:fixed;z-index:45;right:max(calc((100vw - 736px)/2),16px);top:20px;display:flex;gap:8px;align-items:center;border:1px solid #4d7868;border-radius:10px;background:#153d33;color:#fffdf5;padding:11px 14px;box-shadow:0 10px 22px #0a2a2544;font:700 13px/1.25 "Microsoft YaHei",sans-serif;cursor:pointer}
+#haitop-brief-launch:hover{background:#23544a}
+#haitop-brief-launch[hidden],#haitop-brief-dialog [hidden]{display:none!important}
+#haitop-brief-dialog{box-sizing:border-box;position:fixed;inset:0;margin:auto;width:min(992px,calc(100% - 40px));max-width:none;max-height:calc(100dvh - 36px);padding:0;border:1px solid #cbdbd1;border-radius:18px;color:#18382f;background:#f8fbf7;box-shadow:0 24px 100px #102d2980;overflow:auto;font:14px/1.55 "Microsoft YaHei",system-ui,sans-serif}
+#haitop-brief-dialog::backdrop{background:#10292291;backdrop-filter:blur(4px)}
+#haitop-brief-dialog :where(button,input,textarea){font:inherit}
+#haitop-brief-dialog button{cursor:pointer}
+#haitop-brief-dialog button:disabled{cursor:default;opacity:.65}
+#haitop-brief-dialog .hb-header{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:21px 26px 19px;background:#eaf3ec;border-bottom:1px solid #d3ded5}
+#haitop-brief-dialog .hb-header h2{margin:2px 0 0;font-size:25px;line-height:1.35}
+#haitop-brief-dialog .hb-kicker{color:#4a6a60;font-weight:700;font-size:12px;letter-spacing:.04em}
+#hb-close{color:#234638;background:#f4f9f4;border:1px solid #bed1c4;border-radius:8px;width:37px;height:37px;font-size:23px!important;line-height:1!important}
+#hb-form{display:grid;grid-template-columns:minmax(0,0.93fr) minmax(0,1.07fr)}
+#hb-form h3{margin:0;font-size:19px;line-height:1.45}
+#haitop-brief-dialog .hb-side{display:flex;flex-direction:column;gap:11px;padding:24px;background:#f1f6f1;border-right:1px solid #d4dfd5}
+#haitop-brief-dialog .hb-label{font-weight:700}
+#haitop-brief-dialog .hb-samples{display:flex;gap:8px;flex-wrap:wrap}
+#haitop-brief-dialog .hb-samples button,#haitop-brief-dialog .hb-secondary{border:1px solid #bed0c3;border-radius:7px;background:#fff;color:#285548;padding:6px 10px}
+#hb-mail{width:100%;box-sizing:border-box;min-height:185px;resize:vertical;background:#fff;border:1px solid #bfcec3;border-radius:9px;padding:11px;color:#17382e;line-height:1.7}
+#hb-code{box-sizing:border-box;width:100%;height:37px;border:1px solid #bfcec3;border-radius:8px;padding:6px 9px;background:#fff;color:#17382e}
+#haitop-brief-dialog .hb-modes{margin:0;border:0;padding:2px 0 0;display:flex;gap:14px}
+#haitop-brief-dialog .hb-modes legend{font-weight:700;margin-bottom:3px}
+#haitop-brief-dialog .hb-modes input{accent-color:#245d49}
+#haitop-brief-dialog .hb-modes label:has(input:disabled){color:#778681}
+#hb-generate{background:#215844;border:0;width:100%;border-radius:8px;padding:9px 12px;color:white;font-weight:700!important}
+#hb-status{min-height:22px;color:#45665a;font-size:12px}
+#hb-result{min-width:0;padding:24px;color:#18382f}
+#hb-result > p{color:#537065}
+#haitop-brief-dialog .hb-result-head{display:flex;flex-wrap:wrap;gap:7px 12px;justify-content:space-between;align-items:center;margin-bottom:12px}
+#haitop-brief-dialog .hb-badge{color:#245647;font-size:11px;font-weight:700;background:#e5f1e9;border-radius:4px;padding:4px 7px}
+#haitop-brief-dialog .hb-fields{display:grid;grid-template-columns:80px minmax(0,1fr);gap:0 10px;margin:0 0 16px}
+#haitop-brief-dialog .hb-fields :where(dt,dd){margin:0;padding:7px 0;border-bottom:1px solid #dee7dd;overflow-wrap:anywhere}
+#haitop-brief-dialog .hb-fields dt{color:#45665a;font-weight:700}
+#haitop-brief-dialog .hb-fields small{font-size:11px;line-height:1.38;color:#5b7066;display:block;margin-top:2px}
+#haitop-brief-dialog .hb-diff{padding:8px 11px;background:#fff3d8;color:#694317;border-left:3px solid #bf7832;margin-bottom:10px;overflow-wrap:anywhere}
+#haitop-brief-dialog .hb-diff p{margin:3px 0 0;font-size:12px}
+#haitop-brief-dialog .hb-history{margin-top:14px;color:#45665a;font-size:12px}
+#haitop-brief-dialog :focus-visible,#haitop-brief-launch:focus-visible{outline:2px solid #297959;outline-offset:3px}
+@media(max-width:640px){
+  #haitop-brief-launch{top:auto;bottom:76px;right:12px;padding:8px 11px}
+  #haitop-brief-dialog{width:calc(100% - 20px);max-height:calc(100dvh - 20px)}
+  #haitop-brief-dialog .hb-header,#hb-result,#haitop-brief-dialog .hb-side{padding:15px}
+  #hb-form{grid-template-columns:minmax(0,1fr)}
+  #haitop-brief-dialog .hb-side{border-right:0;border-bottom:1px solid #d4dfd5}
+}
