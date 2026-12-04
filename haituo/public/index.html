@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#f4f1e9">
 <meta name="format-detection" content="telephone=no">
-<title>海拓 · 企业智能工作台（答辩演示）</title>
+<title>Wovra Workdesk · 企业智能工作台</title>
 <style>
 /* 海拓 · 企业智能工作台 */
 :root {
@@ -1986,7 +1986,7 @@ function homeHeader() {
   return '<header class="home-top">' +
     '<div class="brand">' +
     '<div class="brand-mark">' + logoMark() + '</div>' +
-    '<div class="brand-text"><span class="brand-name">海拓</span><span class="brand-sub">HAITOP OS</span></div>' +
+    '<div class="brand-text"><span class="brand-name">Wovra</span><span class="brand-sub">WORKDESK</span></div>' +
     '</div>' +
     '<div class="top-actions">' +
     '<button class="icon-btn" data-action="open-notifications" aria-label="通知">' + icon('bell') +
@@ -2064,7 +2064,7 @@ function renderHome() {
   const stage = stageCopy(state.flow);
   return homeHeader() +
     '<section class="hero">' +
-    '<div class="hero-topline"><span class="live-dot"></span><span>海拓伙伴 · 在线</span>' +
+    '<div class="hero-topline"><span class="live-dot"></span><span>Wovra 伙伴 · 在线</span>' +
     '<span class="right">11月5日 · 周四 · 上海' + (unread ? '<span class="badge quiet" style="position:static;box-shadow:none;margin-left:2px">' + unread + '</span>' : '') + '</span></div>' +
     '<div class="hero-orb">' + icon('spark') + '</div>' +
     '<h1>' + greeting() + '，' + DATA.user.short + '</h1>' +
@@ -2105,13 +2105,13 @@ function renderHome() {
 
     '<section class="section">' +
     '<div class="agent-note">' +
-    '<div class="row"><div class="agent-orb">' + icon('spark') + '</div><div class="grow"><h4>海拓伙伴 · 今日建议</h4><div class="tiny muted">基于 18 个数据源与你的日程</div></div>' +
+    '<div class="row"><div class="agent-orb">' + icon('spark') + '</div><div class="grow"><h4>Wovra 伙伴 · 今日建议</h4><div class="tiny muted">基于 18 个数据源与你的日程</div></div>' +
     '<span class="status-pill green">在线</span></div>' +
     '<p>' + agentNoteCopy() + '</p>' +
     '<a class="note-action" href="#/opp/yunshu">' + (state.flow === 'done' ? '查看协同记录' : '查看风险与依据') + icon('arrow-up-right') + '</a>' +
     '</div></section>' +
 
-    '<div class="about-foot">海拓伙伴 · 让每一次见面，都有准备<br>本应用为产品演示，数据均为虚构</div>';
+    '<div class="about-foot">Wovra 伙伴 · 让每一次见面，都有准备<br>本应用为产品演示，数据均为虚构</div>';
 }
 
 function agentNoteCopy() {
@@ -2524,7 +2524,7 @@ function scheduleInviteConfirmation() {
     state.flow = 'confirmed';
     save();
     pushNotification({ key: 'confirmed', icon: 'check', title: '王倩已确认洽谈时间', text: '11月12日 14:00 · 云枢科技深圳总部', route: '#/brief' });
-    if (state.notifyEnabled) nativeNotify('海拓伙伴 · 邀约已确认', '王倩已确认 11月12日 14:00 在深圳见面', '/brief');
+    if (state.notifyEnabled) nativeNotify('Wovra 伙伴 · 邀约已确认', '王倩已确认 11月12日 14:00 在深圳见面', '/brief');
     if (routeInfo().page === 'brief') {
       renderApp({ keepScroll: true });
       toast('王倩已确认，11 月 12 日 14:00 见');
@@ -2767,7 +2767,7 @@ function renderTrip() {
     '</div></section>' +
 
     '<div class="detail-section"><div class="oa-actions" style="padding:0"><a class="btn btn-primary" href="#/messages/group">' + icon('chat') + '同步给项目组</a><a class="btn btn-outline" href="#/calendar">' + icon('calendar') + '查看日历</a></div></div>' +
-    '<div class="about-foot">祝洽谈顺利 · 海拓伙伴会持续跟进</div>' +
+    '<div class="about-foot">祝洽谈顺利 · Wovra 伙伴会持续跟进</div>' +
     '</div>';
 }
 
@@ -2781,7 +2781,7 @@ function tripEvent(time, title, sub, tag, iconName) {
 function renderWork() {
   const done = state.flow === 'done';
   const unread = unreadMails();
-  const bannerTitle = done ? '7 项差旅协同已完成' : (state.flow === 'replied' ? '云枢回复了，伙伴已排好下一步' : '海拓伙伴正在替你盯着 12 个商机');
+  const bannerTitle = done ? '7 项差旅协同已完成' : (state.flow === 'replied' ? '云枢回复了，伙伴已排好下一步' : 'Wovra 伙伴正在替你盯着 12 个商机');
   const bannerCopy = done ? '机票、酒店、OA、审批与报销单都已同步，查看完整协同记录。' : '今天有 2 场会议、3 个商机待推进。关键节点我会主动提醒你。';
   return tabPageHead('工作台', '11 月 5 日 · 周四 · 上海',
     '<a class="icon-btn ring" href="#/calendar" aria-label="日历">' + icon('calendar') + '</a>' +
@@ -2995,7 +2995,7 @@ function renderMessages() {
     '<button class="icon-btn ring" data-action="open-radar" aria-label="发起沟通">' + icon('plus') + '</button>') +
     '<div class="msg-search">' + icon('search') + '<input placeholder="搜索同事、群组或消息" aria-label="搜索"></div>' +
     '<div class="thread-list">' + items + '</div>' +
-    '<div class="calendar-note" style="margin-top:16px">' + icon('spark') + '<span>海拓伙伴会在关键节点自动同步进展，重要信息不会淹在消息里。</span></div>' +
+    '<div class="calendar-note" style="margin-top:16px">' + icon('spark') + '<span>Wovra 伙伴会在关键节点自动同步进展，重要信息不会淹在消息里。</span></div>' +
     '<div class="about-foot">海拓通讯 · 演示环境中的同事与消息均为虚构</div>';
 }
 
@@ -3022,7 +3022,7 @@ function bubbleFor(msg, isGroup) {
 }
 
 function agentChatCard(card) {
-  return '<div class="msg-agent"><div class="agent-head">' + icon('spark') + (card.label || '海拓伙伴 · 自动同步') + '</div>' +
+  return '<div class="msg-agent"><div class="agent-head">' + icon('spark') + (card.label || 'Wovra 伙伴 · 自动同步') + '</div>' +
     '<div class="agent-text">' + card.text + '</div>' +
     (card.lines ? '<div class="agent-lines">' + card.lines.map(function (l) { return '<div class="agent-line"><span>' + l[0] + '</span><b>' + l[1] + '</b></div>'; }).join('') + '</div>' : '') +
     (card.approval ? '<div class="approval-mini"><div class="row"><div class="mini-ico">' + icon('clipboard') + '</div><div class="grow"><div class="mini-title">' + card.approval.title + '</div><div class="mini-sub">' + card.approval.sub + '</div></div><span class="status-pill ' + (state.oaApproved ? 'green' : 'gold') + '">' + (state.oaApproved ? '已通过' : '审批中') + '</span></div></div>' : '') +
@@ -3036,11 +3036,11 @@ function baseChatMessages(threadId) {
     msgs.push({ from: '林小雨', text: '云枢的资质我先过了一遍，技术栈能对上。弱点是他们华南以外的交付团队偏薄，这次去深圳正好当面确认。', time: '09:05' });
     msgs.push({ from: 'me', text: '收到。这周把洽谈时间定下来，下周我们一起去。', time: '09:08' });
     if (atLeast('invited')) {
-      msgs.push({ agent: { label: '海拓伙伴 · 已发邀约', text: '已代你向王倩发出 11/12 14:00 的洽谈邀约，并同步到项目群。', lines: [['时间', '11月12日 14:00–16:00'], ['地点', '深圳南山 · 云枢总部'], ['同行', '林小雨']], cta: { href: '#/brief', text: '查看洽谈背景' } }, time: '10:05' });
+      msgs.push({ agent: { label: 'Wovra 伙伴 · 已发邀约', text: '已代你向王倩发出 11/12 14:00 的洽谈邀约，并同步到项目群。', lines: [['时间', '11月12日 14:00–16:00'], ['地点', '深圳南山 · 云枢总部'], ['同行', '林小雨']], cta: { href: '#/brief', text: '查看洽谈背景' } }, time: '10:05' });
     }
     if (state.flow === 'done') {
       msgs.push({ agent: {
-        label: '海拓伙伴 · 差旅协同完成',
+        label: 'Wovra 伙伴 · 差旅协同完成',
         text: '出差申请、机酒、会议与报销单已全部安排好。',
         lines: [['去程', flightById(state.selectedFlight).outCode + ' 11/12 08:10'], ['酒店', hotelById(state.selectedHotel).name + ' 1 晚'], ['OA', state.oaApproved ? '已审批通过' : '待张明远审批']],
         approval: { title: '出差申请 · BT-20261112-018', sub: '深圳 · 云枢科技洽谈 · ¥' + bookingTotals().oa.toLocaleString('en-US') },
@@ -3056,14 +3056,14 @@ function baseChatMessages(threadId) {
     }
     if (atLeast('confirmed')) {
       msgs.push({ from: '王倩', text: '好的，12 号下午见。我会安排技术负责人周衡一起参加，也会有同事在一楼接待。', time: '10:07' });
-      msgs.push({ agent: { label: '海拓伙伴 · 日程已锁定', text: '洽谈已加入双方日历，并提醒林小雨预留时间。', lines: [['时间', '11/12 14:00–16:00'], ['地点', '云枢科技深圳总部'], ['参会', '4 人']], cta: { href: '#/calendar', text: '查看日历' } }, time: '10:08' });
+      msgs.push({ agent: { label: 'Wovra 伙伴 · 日程已锁定', text: '洽谈已加入双方日历，并提醒林小雨预留时间。', lines: [['时间', '11/12 14:00–16:00'], ['地点', '云枢科技深圳总部'], ['参会', '4 人']], cta: { href: '#/calendar', text: '查看日历' } }, time: '10:08' });
     }
   } else if (threadId === 'zhang') {
     msgs.push({ from: '张明远', text: '启明，云枢这条线抓紧推进，Q4 就靠它了。供应商锁定别拖。', time: '昨天 18:30' });
     msgs.push({ from: 'me', text: '明白，已发投标邀请，下周约了去深圳面谈。', time: '昨天 18:42' });
     if (state.flow === 'done') {
       msgs.push({ agent: {
-        label: '海拓伙伴 · 出差审批',
+        label: 'Wovra 伙伴 · 出差审批',
         text: '出差申请已自动填报并提交，请张总审批。',
         approval: { title: '深圳出差 · 云枢科技洽谈', sub: '11/12–11/13 · ¥' + bookingTotals().oa.toLocaleString('en-US') },
         lines: [['同行', '林小雨'], ['关联商机', '前海智慧园区项目']],
@@ -3354,7 +3354,7 @@ function renderOADetail() {
   ];
   return detailHead('出差申请', { right: '<button class="head-btn plain" data-action="toast" data-text="申请单已生成 PDF" aria-label="更多">' + icon('download') + '</button>' }) +
     '<div class="page detail-page">' +
-    '<div class="oa-detail-status"><div class="status-top"><div><h3>深圳出差 · 云枢科技项目洽谈</h3><div class="number">BT-20261112-018 · 由海拓伙伴自动填报</div></div><span class="status-pill ' + (approved ? 'green' : 'gold') + '">' + (approved ? '审批通过' : '审批中') + '</span></div>' +
+    '<div class="oa-detail-status"><div class="status-top"><div><h3>深圳出差 · 云枢科技项目洽谈</h3><div class="number">BT-20261112-018 · 由Wovra 伙伴自动填报</div></div><span class="status-pill ' + (approved ? 'green' : 'gold') + '">' + (approved ? '审批通过' : '审批中') + '</span></div>' +
     '<p>' + (approved ? '张明远已审批通过，申请已同步至财务与行政，行程保持不变。' : '已提交张明远审批，审批结果会实时同步到项目群。') + '</p></div>' +
 
     '<div class="approval-track">' + approvalSteps.map(function (s) {
@@ -3525,7 +3525,7 @@ function renderMe() {
     '<button class="setting-row" data-action="toast" data-text="演示版不包含真实账号或数据"><span class="s-ico">' + icon('lock') + '</span><span class="s-label">数据与演示说明</span><span class="chev">' + icon('chevron-right') + '</span></button>' +
     '</div>' +
 
-    '<div class="agent-note" style="margin:20px 20px 0"><div class="row"><div class="agent-orb">' + icon('spark') + '</div><div class="grow"><h4>海拓伙伴 · 演示版</h4><div class="tiny muted">全部功能为虚构演示</div></div></div>' +
+    '<div class="agent-note" style="margin:20px 20px 0"><div class="row"><div class="agent-orb">' + icon('spark') + '</div><div class="grow"><h4>Wovra 伙伴 · 演示版</h4><div class="tiny muted">全部功能为虚构演示</div></div></div>' +
     '<p>这是为产品演示制作的可安装界面原型。商机、供应商、同事、航班与审批流程均为虚构数据，不会产生真实交易。</p></div>' +
     '<div class="about-foot">海拓 OS · Enterprise 1.0<br>让每一次见面，都有准备</div>';
 }
@@ -3556,7 +3556,7 @@ function showBanner(opts) {
   if (!bannerEl) return;
   clearTimeout(bannerTimer);
   clearTimeout(bannerRemoveTimer);
-  const label = opts.label || '海拓伙伴';
+  const label = opts.label || 'Wovra 伙伴';
   bannerEl.innerHTML = '<div class="notif-banner" data-action="open-banner" data-route="' + esc(opts.route || '#/home') + '" role="button" tabindex="0">' +
     '<div class="brand-mark">' + logoMark() + '</div>' +
     '<div class="nb-body"><div class="nb-top"><span class="nb-title">' + esc(label) + '</span><span class="nb-time">现在</span></div>' +
@@ -3866,7 +3866,7 @@ function scheduleSystemNotification() {
     if (granted) {
       if (nativeAvailable() && typeof window.HaiTop.notifyDelayed === 'function') {
         try {
-          window.HaiTop.notifyDelayed('海拓伙伴 · 云枢科技回复了', '王倩想约你聊聊前海项目，点击查看', '/reply', 10);
+          window.HaiTop.notifyDelayed('Wovra 伙伴 · 云枢科技回复了', '王倩想约你聊聊前海项目，点击查看', '/reply', 10);
           toast('10 秒后发送手机通知，可以先切到桌面');
           return;
         } catch (e) {}
@@ -3890,7 +3890,7 @@ function sendTestNotification() {
   promptNotificationPermission(function (granted) {
     if (!granted) return;
     closeSheet();
-    nativeNotify('海拓伙伴 · 通知测试', '手机通知工作正常，重要商机进展会这样提醒你。', '/home');
+    nativeNotify('Wovra 伙伴 · 通知测试', '手机通知工作正常，重要商机进展会这样提醒你。', '/home');
     toast('测试通知已发送');
   });
 }
@@ -3920,13 +3920,13 @@ function triggerReply(opts) {
   setTimeout(function () {
     showBanner({
       route: '#/reply',
-      label: '海拓伙伴 · 商机提醒',
+      label: 'Wovra 伙伴 · 商机提醒',
       text: '<b>云枢科技 王倩</b>回复了投标邀请，想让下周四当面聊。',
       cta: '点击处理这条回复'
     });
   }, 260);
   if (state.notifyEnabled && !opts.skipNative) {
-    nativeNotify('海拓伙伴 · 云枢科技回复了', '王倩希望约你聊聊前海项目，点击查看', '/reply');
+    nativeNotify('Wovra 伙伴 · 云枢科技回复了', '王倩希望约你聊聊前海项目，点击查看', '/reply');
   }
 }
 

@@ -1,6 +1,6 @@
-# 海拓 AI 2.0 网页与方法仓库
+# Wovra Workdesk（企业智能工作台）网页与源码仓库
 
-海拓把供应商邮件整理成带原文依据的洽谈简报。样例可更换成改期邮件，页面会保留本次会话中的处理记录、标出时间或地点变更，并把新一版简报交回人工确认。原型里的机酒、OA、会议、日历和报销继续使用模拟数据。
+Wovra Workdesk 把供应商邮件整理成带原文依据的洽谈简报。样例可更换成改期邮件，页面会保留本次会话中的处理记录、标出时间或地点变更，并把新一版简报交回人工确认。原型里的机酒、OA、会议、日历和报销继续使用模拟数据。
 
 ## 启动
 
@@ -19,7 +19,7 @@
 
 - `src/workflow.mjs` 包含邮件字段、简报版本、改期提示和人工确认。
 - `src/gateway.mjs` 实现 HiAgent 的建会话与问答、返回解析和邮件原文校验。
-- `src/brief-panel.*` 是海拓新增的简报界面。由 `node build.mjs` 合并进原有单页原型。
+- `src/brief-panel.*` 是工作台新增的简报界面。由 `node build.mjs` 合并进原有单页原型。
 - `tests/brief.test.mjs` 验证改期、人工确认、访问校验和 HiAgent 请求格式。运行 `node --test`。
 
-海拓流程设计参考组员项目 [Wovra](https://github.com/qinglong404/Wovra-archive) 的任务状态、历史记录和人工介入机制。此仓库实现面向洽谈业务的状态、版本管理与复核交互。
+Wovra Workdesk 的流程设计构建在 [Wovra](https://github.com/qinglong404/Wovra-Suite) 的任务状态、历史记录和人工介入机制之上。此应用实现面向洽谈业务的状态、版本管理与复核交互。
