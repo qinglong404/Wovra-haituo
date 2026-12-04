@@ -14,13 +14,12 @@ The goal is to make AI work **manageable, observable, steerable, and recoverable
 
 ---
 
-## Wovra Workdesk — Business Workdesk Application
+## Wovra-haituo — Business Application (Haituo AI 2.0)
 
-[`haituo/`](haituo/) hosts **Wovra Workdesk** (企业智能工作台), a business-facing application built on the Wovra runtime. It turns supplier emails into negotiation briefs with quotes traceable to the original text, flags rescheduling and its ripple effects, and routes every new version back to human review.
+[`haituo/`](haituo/) hosts **Wovra-haituo**, published in-repo as **Wovra Workdesk** (企业智能工作台) — the source of the competition entry "海拓 AI 2.0". A companion agent drives one business opportunity across 9 simulated systems from "supplier reply" to "trip booked"; humans only sign off at 4 checkpoints. Understanding is delegated to HiAgent (falling back to any OpenAI-compatible API), while orchestration is built on Wovra's task model ported to the browser: an append-only event ledger, stage acceptance, and exported `task.json` files loadable by Wovra's native `Task.load`.
 
-- Its flow design is built on Wovra's task-state, history, and human-confirmation mechanisms; the application code lives in [`haituo/`](haituo/).
-- **Live demo** (static page with built-in fictional samples): <https://qinglong404.github.io/Wovra-Suite/>
-- Online mode requires an authorized HiAgent application — see [`haituo/README.md`](haituo/README.md).
+- **Live demo** (static stage page with built-in fictional samples): <https://qinglong404.github.io/Wovra-haituo/>
+- Method notes: [`haituo/METHOD.md`](haituo/METHOD.md); online mode credentials — see [`haituo/README.md`](haituo/README.md).
 
 ---
 

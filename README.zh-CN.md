@@ -14,13 +14,12 @@ Wovra 不把 AI 智能体视为一段不断累积上下文的连续对话，而�
 
 ---
 
-## Wovra Workdesk —— 企业智能工作台
+## Wovra-haituo —— 业务应用（海拓 AI 2.0）
 
-[`haituo/`](haituo/) 是 **Wovra Workdesk**（企业智能工作台）的业务应用：把供应商邮件整理成带原文依据的洽谈简报，识别改期及其影响事项，并把新版本交回人工复核。
+[`haituo/`](haituo/) 是 **Wovra-haituo**（仓库内以 **Wovra Workdesk**·企业智能工作台 发布，即参赛作品「海拓 AI 2.0」的源码）：伙伴智能体在 9 个模拟业务系统之间，把一条商机从「对方回复」推进到「出差落地」，人只在 4 个关键节点拍板。理解交给 HiAgent（可退回任何 OpenAI 兼容接口），编排建在移植到浏览器的 Wovra 任务模型上：只追加的事件账本、阶段验收，导出的 `task.json` 可被 Wovra 原生 `Task.load` 直接加载。
 
-- 流程设计构建在 Wovra 的任务状态、历史记录与人工介入机制之上；应用代码位于 [`haituo/`](haituo/)。
-- **在线演示**（静态页，内置虚构样例）：<https://qinglong404.github.io/Wovra-Suite/>
-- 在线模式需调用已授权的 HiAgent 应用，见 [`haituo/README.md`](haituo/README.md)。
+- **在线演示**（静态舞台页，内置虚构样例）：<https://qinglong404.github.io/Wovra-haituo/>
+- 方法说明见 [`haituo/METHOD.md`](haituo/METHOD.md)；在线模式凭据见 [`haituo/README.md`](haituo/README.md)。
 
 ---
 
