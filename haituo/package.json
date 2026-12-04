@@ -1,0 +1,15 @@
+{
+  "name": "haitop-ai2",
+  "version": "2.0.0",
+  "private": true,
+  "description": "海拓 AI 2.0 · 商机推进伙伴：理解交给海尔 HiAgent，编排交给 Wovra 任务模型，关键节点由人拍板",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test",
+    "start": "node server.mjs"
+  }
+}
