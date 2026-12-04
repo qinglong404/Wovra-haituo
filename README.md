@@ -14,6 +14,16 @@ The goal is to make AI work **manageable, observable, steerable, and recoverable
 
 ---
 
+## Haituo AI 2.0 — Competition Subproject
+
+[`haituo/`](haituo/) hosts **Haituo AI 2.0**, a business-process prototype entered in a campus maker-AI competition (business-process track). It turns supplier emails into negotiation briefs with quotes traceable to the original text, flags rescheduling and its ripple effects, and routes every new version back to human review.
+
+- Its flow design borrows Wovra's task-state, history, and human-confirmation mechanisms; the business logic itself is independent and lives in [`haituo/`](haituo/) (history preserved in the subtree).
+- **Live demo** (static page with built-in fictional samples): <https://qinglong404.github.io/Wovra-archive/>
+- Online mode requires an authorized HiAgent application — see [`haituo/README.md`](haituo/README.md).
+
+---
+
 ## Why Wovra?
 
 Current AI agents are becoming increasingly capable of completing complex tasks autonomously.
